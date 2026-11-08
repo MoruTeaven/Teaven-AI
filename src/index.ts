@@ -1,6 +1,7 @@
 import { authenticate } from "./auth/api-key";
 import { errorResponse, emptyResponse, jsonResponse, withCors } from "./http/response";
-import { invalidRequest, notFound } from "./http/errors";
+import { invalidRequest, notFound, toApiError } from "./http/errors";
+import { sendAlert } from "./alerts/notify";
 import { handleAdminRequest } from "./routes/admin";
 import { handleAccountRequest } from "./routes/account";
 import { handleChatCompletions } from "./routes/chat-completions";
@@ -29,6 +30,16 @@ export default {
     } catch (error) {
       const errUrl = new URL(request.url);
       console.error(`[${requestId}] ${request.method} ${errUrl.pathname}:`, error);
+      // 仅对 5xx 服务端异常发告警（4xx 是业务错误，不告警）
+      if (toApiError(error).status >= 500) {
+        const alertKey = `http:${request.method}:${errUrl.pathname}`;
+        void sendAlert(
+          env,
+          alertKey,
+          `[Teaven AI] ${request.method} ${errUrl.pathname} 异常`,
+          `请求 ID: ${requestId}\n方法: ${request.method}\n路径: ${errUrl.pathname}\n状态: ${toApiError(error).status}\n错误: ${error instanceof Error ? error.stack || error.message : String(error)}`
+        );
+      }
       return errorResponse(error, requestId, request);
     }
   },
@@ -41,6 +52,12 @@ export default {
         message.ack();
       } catch (err) {
         console.error(`[consumer] unhandled error for task ${message.body.task_id}:`, err);
+        void sendAlert(
+          env,
+          "queue:unhandled",
+          `[Teaven AI] 队列处理异常 task ${message.body.task_id}`,
+          `任务 ID: ${message.body.task_id}\n错误: ${err instanceof Error ? err.stack || err.message : String(err)}`
+        );
         message.retry();
       }
     }));

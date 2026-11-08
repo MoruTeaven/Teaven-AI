@@ -44,6 +44,9 @@ OPENAI_COMPATIBLE_API_KEY=sk-replace-me
 | `MODEL_CONFIG_JSON` | 覆盖默认上游实例和上游模型配置。 | 可选 | 自动生成一个默认上游和默认模型 |
 | `PROVIDER_SECRET_ALLOWLIST` | 允许被 `credential_id: "env:SECRET_NAME"` 引用的上游 Secret 名称，逗号分隔。未配置时仅允许常见上游凭证命名，并禁止 `ADMIN_TOKEN`、`USER_CENTER_TOKEN`、`DEV_API_KEY` 等内部 Secret。 | 可选 | 默认安全白名单规则 |
 | `ALLOW_INLINE_PROVIDER_CREDENTIALS` | 是否允许在配置中直接写上游 API Key。生产环境不建议启用。 | 可选 | `false` |
+| `ALERT_EMAIL_TO` | 异常邮件告警的收件人邮箱。未配置时不发告警。 | 可选 | 无 |
+| `TEAVEN_EMAIL_API_KEY` | Teaven Email 服务的 API Key（Bearer），用于发送告警邮件。未配置时不发告警。 | 可选 | 无 |
+| `TEAVEN_EMAIL_BASE_URL` | Teaven Email 服务入口地址。 | 可选 | `https://email.chenyande.com` |
 
 ## 配置分层
 
@@ -634,3 +637,21 @@ curl -X POST http://localhost:8787/v1/async/images/generations \
 | `credential_id` | API 凭证配置引用 | `"env:MOARK_API_KEY"` |
 
 默认创建路径为 `/async/images/generations`，默认轮询路径为 `/task/{task_id}`。如果上游路径发生变化，可在 upstream 的 `config` 中覆盖：`create_url`、`poll_url`，或 `create_path`、`poll_path`。`poll_url` / `poll_path` 中可使用 `{task_id}` 占位符。
+
+## 异常邮件告警
+
+网关对接 [Teaven Email](https://email.chenyande.com) 在异常时发送邮件提醒。配置以下三个环境变量即可启用：
+
+| 变量 | 作用 | 默认值 |
+| --- | --- | --- |
+| `ALERT_EMAIL_TO` | 告警收件人邮箱 | 未配置则不发告警 |
+| `TEAVEN_EMAIL_API_KEY` | Teaven Email 的 API Key（需 `SEND_MAIL` 权限） | 未配置则不发告警 |
+| `TEAVEN_EMAIL_BASE_URL` | Teaven Email 服务入口 | `https://email.chenyande.com` |
+
+触发范围：
+
+- **HTTP 5xx 异常**：请求处理过程中抛出 5xx 错误（内部错误、上游错误、Provider 不可用）时发送。4xx 业务错误不告警。同一 `方法+路径` 在 7 分钟窗口内只告一次。
+- **队列处理异常**：Queue Consumer 处理任务时发生未捕获异常。同一 key 在 7 分钟窗口内只告一次。
+- **任务终态失败/过期**：异步任务进入 `failed` 或 `expired` 终态时发送。同一任务 ID 只告一次。
+
+去重窗口为 7 分钟，避免异常风暴刷爆邮箱。告警发送失败只写日志，不影响主流程。未配置 `ALERT_EMAIL_TO` 或 `TEAVEN_EMAIL_API_KEY` 时，所有告警静默跳过。

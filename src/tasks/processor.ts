@@ -18,6 +18,7 @@ import { claimTask, saveTask } from "../tasks/store";
 import { recordTaskUsage } from "../admin/store";
 import { recordCredentialUsage } from "../admin/credentials-store";
 import { createId } from "../utils/ids";
+import { sendAlert } from "../alerts/notify";
 
 /** 最多轮询次数，超过后任务标记为 expired */
 const MAX_POLL_ATTEMPTS = 300;
@@ -363,6 +364,20 @@ async function persistTask(env: Env, task: AsyncTaskRecord, startedAt: number): 
       Date.now() - startedAt,
       task.requested_model
     );
+    // 任务失败/过期时发告警邮件（去重键按任务 ID，同一任务终态只告一次）
+    if (task.status === "failed" || task.status === "expired") {
+      const errorDesc = task.error
+        ? typeof task.error === "object" && task.error !== null && "message" in task.error
+          ? String((task.error as { message?: unknown }).message)
+          : JSON.stringify(task.error)
+        : "无错误详情";
+      void sendAlert(
+        env,
+        `task:${task.id}`,
+        `[Teaven AI] 任务${task.status === "expired" ? "过期" : "失败"} ${task.id}`,
+        `任务 ID: ${task.id}\n状态: ${task.status}\n模型: ${task.requested_model || "未知"}\n类型: ${task.type}\n错误: ${errorDesc}\n时间: ${task.completed_at || new Date().toISOString()}`
+      );
+    }
   }
 }
 

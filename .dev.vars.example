@@ -10,3 +10,9 @@ CLOUDFLARE_ACCOUNT_ID=replace-with-account-id
 CLOUDFLARE_API_TOKEN=replace-with-cloudflare-api-token
 MOARK_API_KEY=replace-me
 ALLOW_INLINE_PROVIDER_CREDENTIALS=true
+
+# --- 异常邮件告警（对接 Teaven Email）---
+# 未配置 ALERT_EMAIL_TO 或 TEAVEN_EMAIL_API_KEY 时静默跳过，不发告警。
+ALERT_EMAIL_TO=me@MoruTeaven.com
+TEAVEN_EMAIL_API_KEY=replace-me
+TEAVEN_EMAIL_BASE_URL=https://email.chenyande.com
