@@ -25,7 +25,11 @@ export function createD1Pg(pool: SqlExecutor) {
           return { results: r.rows as T[] };
         },
         async run<T = unknown>(): Promise<{ results: T[]; meta: { changes: number } }> {
-          const r = await pool.query(text, bindings);
+          const isMutation = /^\s*(UPDATE|INSERT|DELETE)/i.test(text);
+          const q = isMutation && !/\bRETURNING\b/i.test(text)
+            ? text.replace(/;\s*$/, "").trimEnd() + " RETURNING 1"
+            : text;
+          const r = await pool.query(q, bindings);
           return { results: [] as T[], meta: { changes: r.rowCount ?? 0 } };
         },
       };

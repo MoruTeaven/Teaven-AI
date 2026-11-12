@@ -18,7 +18,13 @@ async function main() {
   const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 10 });
   const env = buildEnv({
     executor: createPgExecutor(pool),
-    files: createR2S3(createS3(), process.env.S3_BUCKET || ""),
+    files: createR2S3({
+      endpoint: process.env.S3_ENDPOINT || "",
+      bucket: process.env.S3_BUCKET || "",
+      region: process.env.S3_REGION || "us-east-1",
+      accessKeyId: process.env.S3_ACCESS_KEY_ID || "",
+      secretAccessKey: process.env.S3_SECRET_ACCESS_KEY || "",
+    }),
     vars: processEnvVars(),
   });
   const port = Number(process.env.PORT) || 3009;
