@@ -31,18 +31,13 @@ export function createPgExecutor(pool: {
   };
 }
 
-/**
- * 判断是否为「连接级」瞬时错误——这类错误发生在查询真正执行前，
- * 重试是幂等安全的；写操作的数据错误（约束冲突等）不在其中。
- */
+/** 判断是否为「连接级」瞬时错误（发生在数据写入前，重试幂等安全）。 */
 function isConnectionLevelError(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
   const code = String((error as { code?: unknown }).code ?? "");
-  // postgres.js 连接类错误码
   if (code === "CONNECTION_CLOSED" || code === "CONNECTION_DESTROYED" || code === "CONNECTION_ENDED") {
     return true;
   }
-  // celld/Workers 下底层 socket 已被中间层关闭时的措辞
   const message = String((error as { message?: unknown }).message ?? "").toLowerCase();
   return (
     message.includes("socket is closed") ||
@@ -53,36 +48,50 @@ function isConnectionLevelError(error: unknown): boolean {
   );
 }
 
+const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 /**
  * postgres.js 适配（celld / Workers 形态）。
  *
- * `sql.unsafe(text, args)` 的签名与 pg 的 `query(text, values)` 对齐：
- * 同样接收 `$n` 占位符与参数数组，同样以行数组表达结果（pg 包一层 `{ rows }`）。
+ * 关键设计：不持有固定的 pool 引用，而是每次查询经 `getSql()` 取当前连接池。
+ * celld 下 postgres.js 的连接池容易取出已被 HAProxy / isolate 回收的死 socket
+ * （polyfill 的 writer.write 直接 reject "socket is closed"）。这类错误发生时
+ * 数据并未写入 socket，重试幂等安全；但**同一批死连接会被连续取到**，单纯
+ * 重放查询往往再次失败。因此在连接级错误时调用 `onStale()` 丢弃整个旧连接池，
+ * 下一次尝试拿到全新连接，从根本上消除 stale socket。
  *
- * 连接级错误（socket is closed 等）：postgres.js 会把死连接移出池并自动重连，
- * 因此这里对**只读查询**做一次重试即可消除间歇性 500；写操作不重试，避免
- * 查询已发出后重放造成重复写入。
+ * 写操作同样适用：错误发生在 socket 写入之前，查询未真正送达服务端。
  */
-export function createPostgresExecutor(sql: {
-  unsafe(text: string, args?: unknown[]): Promise<any[]>;
-}): SqlExecutor {
+export function createPostgresExecutor(
+  getSql: () => { unsafe(text: string, args?: unknown[]): Promise<any[]> },
+  onStale?: () => void
+): SqlExecutor {
+  const MAX_ATTEMPTS = 4;
+  const RETRY_DELAYS_MS = [50, 150, 300];
+
   async function run<T = any>(text: string, values: unknown[]): Promise<QueryResultLike<T>> {
-    const rows = await sql.unsafe(text, values);
+    const rows = await getSql().unsafe(text, values);
     const count = (rows as { count?: number }).count;
     return { rows: rows as T[], rowCount: typeof count === "number" ? count : rows.length };
   }
 
   return {
     async query<T = any>(text: string, values: unknown[] = []) {
-      try {
-        return await run<T>(text, values);
-      } catch (error) {
-        // 仅对只读 SELECT 的连接级错误重试一次；写操作重放有重复执行风险。
-        if (/^\s*SELECT\b/i.test(text) && isConnectionLevelError(error)) {
+      let lastError: unknown;
+      for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+        try {
           return await run<T>(text, values);
+        } catch (error) {
+          lastError = error;
+          if (!isConnectionLevelError(error) || attempt === MAX_ATTEMPTS - 1) {
+            throw error;
+          }
+          // 丢弃旧池（含全部 stale 连接），让下次尝试建立全新连接。
+          try { onStale?.(); } catch { /* 重置失败不影响重试 */ }
+          await delay(RETRY_DELAYS_MS[attempt] ?? 100);
         }
-        throw error;
       }
+      throw lastError;
     },
   };
 }
