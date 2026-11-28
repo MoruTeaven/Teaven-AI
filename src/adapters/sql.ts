@@ -53,24 +53,23 @@ const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 /**
  * postgres.js 适配（celld / Workers 形态）。
  *
- * 关键设计：不持有固定的 pool 引用，而是每次查询经 `getSql()` 取当前连接池。
- * celld 下 postgres.js 的连接池容易取出已被 HAProxy / isolate 回收的死 socket
- * （polyfill 的 writer.write 直接 reject "socket is closed"）。这类错误发生时
- * 数据并未写入 socket，重试幂等安全；但**同一批死连接会被连续取到**，单纯
- * 重放查询往往再次失败。因此在连接级错误时调用 `onStale()` 丢弃整个旧连接池，
- * 下一次尝试拿到全新连接，从根本上消除 stale socket。
+ * `sql.unsafe(text, args)` 的签名与 pg 的 `query(text, values)` 对齐：
+ * 同样接收 `$n` 占位符与参数数组，同样以行数组表达结果（pg 包一层 `{ rows }`）。
  *
- * 写操作同样适用：错误发生在 socket 写入之前，查询未真正送达服务端。
+ * 连接级错误（socket is closed / CONNECTION_DESTROYED）：celld 下中间层会回收
+ * 空闲连接，postgres.js 取到死 socket 时由底层 writer.write 直接 reject，数据
+ * 未真正送达服务端，重试幂等安全。**不销毁连接池**——postgres.js 会自行把死
+ * 连接移出队列并重连；中途置空池会让并发查询（如 overview 的 Promise.all）
+ * 拿不到稳定连接而挂起。这里只做**带递增延迟的重试**，给池自我恢复的时间。
  */
-export function createPostgresExecutor(
-  getSql: () => { unsafe(text: string, args?: unknown[]): Promise<any[]> },
-  onStale?: () => void
-): SqlExecutor {
+export function createPostgresExecutor(sql: {
+  unsafe(text: string, args?: unknown[]): Promise<any[]>;
+}): SqlExecutor {
   const MAX_ATTEMPTS = 4;
   const RETRY_DELAYS_MS = [50, 150, 300];
 
   async function run<T = any>(text: string, values: unknown[]): Promise<QueryResultLike<T>> {
-    const rows = await getSql().unsafe(text, values);
+    const rows = await sql.unsafe(text, values);
     const count = (rows as { count?: number }).count;
     return { rows: rows as T[], rowCount: typeof count === "number" ? count : rows.length };
   }
@@ -86,10 +85,6 @@ export function createPostgresExecutor(
           if (!isConnectionLevelError(error) || attempt === MAX_ATTEMPTS - 1) {
             throw error;
           }
-          // 连接级错误发生在数据写入 socket 之前（底层 writer.write 直接
-          // reject），查询未真正送达服务端，因此读/写都可安全重试。
-          // 丢弃旧池（含全部 stale 连接），让下次尝试建立全新连接。
-          try { onStale?.(); } catch { /* 重置失败不影响重试 */ }
           await delay(RETRY_DELAYS_MS[attempt] ?? 100);
         }
       }
