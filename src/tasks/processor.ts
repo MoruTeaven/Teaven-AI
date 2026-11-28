@@ -778,9 +778,13 @@ async function deliverCallback(env: Env, task: AsyncTaskRecord, processId: strin
       completed_at: task.completed_at
     };
 
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (env.WEBHOOK_SECRET) {
+      headers["X-Webhook-Secret"] = env.WEBHOOK_SECRET;
+    }
     const response = await fetch(task.callback_url, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify(payload)
     });
 

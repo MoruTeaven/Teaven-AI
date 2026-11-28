@@ -30,9 +30,7 @@ export async function pollTaskQueue(env: Env, pool: SqlExecutor): Promise<void> 
        LIMIT $2`,
       [now, POLL_BATCH]
     );
-    for (const row of r.rows) {
-      processTask(env, row.id as string).catch(() => {});
-    }
+    await Promise.all(r.rows.map((row) => processTask(env, row.id as string).catch(() => {})));
   } catch (err) {
     console.error("[poller] scan failed:", err);
   }

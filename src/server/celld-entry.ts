@@ -3,6 +3,7 @@ import gateway from "../index";
 import { createPostgresExecutor } from "../adapters/sql";
 import { pollTaskQueue } from "../adapters/task-queue";
 import { buildEnv } from "./env-factory";
+import { createR2S3 } from "../adapters/r2-s3";
 import type { Env } from "../types";
 import type { AsyncTaskQueueMessage } from "../types";
 
@@ -53,6 +54,11 @@ const SCALAR_VARS = [
   "CLOUDFLARE_API_TOKEN",
   "FILES_PUBLIC_BASE_URL",
   "API_ORIGIN",
+  "FILES_S3_ENDPOINT",
+  "FILES_S3_REGION",
+  "FILES_S3_BUCKET",
+  "FILES_S3_ACCESS_KEY_ID",
+  "FILES_S3_SECRET_ACCESS_KEY",
 ] as const;
 
 /** 每 isolate 一份：连接池与适配器都要复用，不能每次请求重建。 */
@@ -76,19 +82,32 @@ function getSql(bindings: Bindings) {
 function getEnv(bindings: Bindings): Env {
   if (cachedEnv) return cachedEnv;
 
-  if (!bindings.FILES) {
-    throw new Error("缺少 FILES 绑定：请在 wrangler.json 的 r2_buckets 中声明");
-  }
-
   const vars: Record<string, string | undefined> = {};
   for (const key of SCALAR_VARS) {
     const value = bindings[key];
     if (typeof value === "string") vars[key] = value;
   }
 
+  // 三分离：业务文件优先走独立 S3 桶（不落 celld fleet），未配置时回退 celld 原生 R2 绑定。
+  let files: unknown;
+  if (vars.FILES_S3_BUCKET && vars.FILES_S3_ENDPOINT) {
+    files = createR2S3({
+      endpoint: vars.FILES_S3_ENDPOINT,
+      bucket: vars.FILES_S3_BUCKET,
+      region: vars.FILES_S3_REGION || "us-east-1",
+      accessKeyId: vars.FILES_S3_ACCESS_KEY_ID ?? "",
+      secretAccessKey: vars.FILES_S3_SECRET_ACCESS_KEY ?? "",
+    });
+  } else {
+    if (!bindings.FILES) {
+      throw new Error("缺少 FILES 绑定：请在 wrangler.json 的 r2_buckets 中声明");
+    }
+    files = bindings.FILES;
+  }
+
   cachedEnv = buildEnv({
     executor: createPostgresExecutor(getSql(bindings)),
-    files: bindings.FILES,
+    files,
     vars,
   });
   return cachedEnv;

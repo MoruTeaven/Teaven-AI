@@ -43,7 +43,8 @@ export function createPostgresExecutor(sql: {
   return {
     async query<T = any>(text: string, values: unknown[] = []) {
       const rows = await sql.unsafe(text, values);
-      return { rows: rows as T[], rowCount: rows.length };
+      const count = (rows as { count?: number }).count;
+      return { rows: rows as T[], rowCount: typeof count === "number" ? count : rows.length };
     },
   };
 }
