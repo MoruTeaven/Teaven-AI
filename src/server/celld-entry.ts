@@ -37,6 +37,10 @@ type Bindings = Record<string, unknown> & {
   PG_DATABASE?: string;
   PG_USER?: string;
   PG_PASSWORD?: string;
+  /** 连接池大小，默认 7；内存吃紧可调小 */
+  PG_POOL_MAX?: string;
+  /** 空闲连接回收秒数，默认 20，必须明显小于 HAProxy/Patroni 空闲超时 */
+  PG_IDLE_TIMEOUT?: string;
 };
 
 const SCALAR_VARS = [
@@ -59,6 +63,7 @@ const SCALAR_VARS = [
   "FILES_S3_BUCKET",
   "FILES_S3_ACCESS_KEY_ID",
   "FILES_S3_SECRET_ACCESS_KEY",
+  "WEBHOOK_SECRET",
 ] as const;
 
 /** 每 isolate 一份：连接池与适配器都要复用，不能每次请求重建。 */
@@ -73,8 +78,20 @@ function getSql(bindings: Bindings) {
     database: bindings.PG_DATABASE ?? "postgres",
     user: bindings.PG_USER ?? "postgres",
     password: bindings.PG_PASSWORD ?? "",
-    // celld 里默认 max=3；这里与 Node 形态对齐到 10，内存吃紧时调小
-    max: Number(bindings.PG_POOL_MAX ?? 10),
+    // 池大小收敛到 7：admin 后台一次并发 7 个请求 + 任务轮询共用同一池，
+    // 过大只会放大 celld 下 socket 竞争；内存吃紧可经 PG_POOL_MAX 调小。
+    max: Number(bindings.PG_POOL_MAX ?? 7),
+    // ── 连接健康：修复间歇性 500「socket is closed」 ──
+    // HAProxy/Patroni 与 celld isolate 回收都会关闭空闲连接，而 postgres.js
+    // 默认 idle_timeout=null（客户端永不主动回收），会复用已死的 socket。
+    // 让客户端先于中间层回收空闲连接，配合 sql.ts 的连接级重试彻底消除。
+    idle_timeout: Number(bindings.PG_IDLE_TIMEOUT ?? 17), // 秒，明显短于中间层空闲超时
+    connect_timeout: 10,
+    max_lifetime: 600,
+    keep_alive: 30,
+    onclose(connId: number) {
+      console.warn(`[pg] connection ${connId} closed by peer`);
+    },
   });
   return cachedSql;
 }

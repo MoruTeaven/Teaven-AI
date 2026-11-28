@@ -43,6 +43,7 @@ const SCALAR_VARS = [
   "CLOUDFLARE_API_TOKEN",
   "FILES_PUBLIC_BASE_URL",
   "API_ORIGIN",
+  "WEBHOOK_SECRET",
 ] as const;
 
 export function buildEnv({ executor, files, vars }: EnvSource): Env {

@@ -21,6 +21,8 @@ export interface Env {
   CLOUDFLARE_API_TOKEN?: string;
   FILES_PUBLIC_BASE_URL?: string;
   API_ORIGIN?: string;
+  /** 异步任务终态回调的 X-Webhook-Secret 头；未配置则不带该头 */
+  WEBHOOK_SECRET?: string;
   // --- 异常邮件告警（对接 Teaven Email）---
   /** 告警收件人邮箱，未配置时不发告警 */
   ALERT_EMAIL_TO?: string;

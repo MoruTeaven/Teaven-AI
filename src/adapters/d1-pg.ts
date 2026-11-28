@@ -15,6 +15,9 @@ export function createD1Pg(pool: SqlExecutor) {
       const text = toPgPlaceholders(sql);
       let bindings: unknown[] = [];
       const stmt = {
+        // 供 batch() 读取已绑定的语句；不属于 D1 公开 API。
+        get _text() { return text; },
+        get _bindings() { return bindings; },
         bind(...values: unknown[]) { bindings = values; return stmt; },
         async first<T>(): Promise<T | null> {
           const r = await pool.query(text, bindings);
@@ -25,17 +28,36 @@ export function createD1Pg(pool: SqlExecutor) {
           return { results: r.rows as T[] };
         },
         async run<T = unknown>(): Promise<{ results: T[]; meta: { changes: number } }> {
-          const isMutation = /^\s*(UPDATE|INSERT|DELETE)/i.test(text);
-          const q = isMutation && !/\bRETURNING\b/i.test(text)
-            ? text.replace(/;\s*$/, "").trimEnd() + " RETURNING 1"
-            : text;
+          const q = withReturning(text);
           const r = await pool.query(q, bindings);
           return { results: [] as T[], meta: { changes: r.rowCount ?? 0 } };
         },
       };
       return stmt;
     },
+
+    /**
+     * D1 batch：顺序执行一组已绑定语句。
+     * SqlExecutor 无事务抽象，这里逐条执行（调用点写操作均幂等，用 ON CONFLICT）。
+     * 返回每条语句的 results，形状对齐 D1 的 batch 返回值。
+     */
+    async batch<T = unknown>(statements: Array<{ _text: string; _bindings: unknown[] }>): Promise<T[]> {
+      const out: T[] = [];
+      for (const stmt of statements) {
+        const r = await pool.query(withReturning(stmt._text), stmt._bindings);
+        out.push(r.rows as T);
+      }
+      return out;
+    },
   };
+}
+
+/** 写语句补 RETURNING 1，便于 node-postgres / postgres.js 都能拿到受影响行数。 */
+function withReturning(text: string): string {
+  const isMutation = /^\s*(UPDATE|INSERT|DELETE)/i.test(text);
+  return isMutation && !/\bRETURNING\b/i.test(text)
+    ? text.replace(/;\s*$/, "").trimEnd() + " RETURNING 1"
+    : text;
 }
 
 function toPgPlaceholders(sql: string): string {

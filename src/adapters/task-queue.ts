@@ -17,6 +17,24 @@ import type { Env, AsyncTaskQueueMessage } from "../types";
  */
 const POLL_INTERVAL_MS = 5000;
 const POLL_BATCH = 20;
+/** 并发处理上限：避免一次扫出 20 个任务就把 celld 的 PG 连接池打满。 */
+const PROCESS_CONCURRENCY = 5;
+
+/** 有界并发地处理任务 ID 列表。 */
+async function processBounded(env: Env, ids: string[], concurrency: number): Promise<void> {
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(concurrency, ids.length) }, async () => {
+    while (cursor < ids.length) {
+      const id = ids[cursor++];
+      try {
+        await processTask(env, id);
+      } catch (err) {
+        console.error(`[poller] processTask ${id} failed:`, err);
+      }
+    }
+  });
+  await Promise.all(workers);
+}
 
 /** 扫一轮到期任务。Node 形态由定时器调用，celld 形态由 scheduled handler 调用。 */
 export async function pollTaskQueue(env: Env, pool: SqlExecutor): Promise<void> {
@@ -30,7 +48,11 @@ export async function pollTaskQueue(env: Env, pool: SqlExecutor): Promise<void> 
        LIMIT $2`,
       [now, POLL_BATCH]
     );
-    await Promise.all(r.rows.map((row) => processTask(env, row.id as string).catch(() => {})));
+    await processBounded(
+      env,
+      r.rows.map((row) => row.id as string),
+      PROCESS_CONCURRENCY
+    );
   } catch (err) {
     console.error("[poller] scan failed:", err);
   }

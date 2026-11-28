@@ -32,19 +32,57 @@ export function createPgExecutor(pool: {
 }
 
 /**
+ * 判断是否为「连接级」瞬时错误——这类错误发生在查询真正执行前，
+ * 重试是幂等安全的；写操作的数据错误（约束冲突等）不在其中。
+ */
+function isConnectionLevelError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const code = String((error as { code?: unknown }).code ?? "");
+  // postgres.js 连接类错误码
+  if (code === "CONNECTION_CLOSED" || code === "CONNECTION_DESTROYED" || code === "CONNECTION_ENDED") {
+    return true;
+  }
+  // celld/Workers 下底层 socket 已被中间层关闭时的措辞
+  const message = String((error as { message?: unknown }).message ?? "").toLowerCase();
+  return (
+    message.includes("socket is closed") ||
+    message.includes("connection closed") ||
+    message.includes("connection terminated") ||
+    message.includes("connection reset") ||
+    message.includes("write after end")
+  );
+}
+
+/**
  * postgres.js 适配（celld / Workers 形态）。
  *
  * `sql.unsafe(text, args)` 的签名与 pg 的 `query(text, values)` 对齐：
  * 同样接收 `$n` 占位符与参数数组，同样以行数组表达结果（pg 包一层 `{ rows }`）。
+ *
+ * 连接级错误（socket is closed 等）：postgres.js 会把死连接移出池并自动重连，
+ * 因此这里对**只读查询**做一次重试即可消除间歇性 500；写操作不重试，避免
+ * 查询已发出后重放造成重复写入。
  */
 export function createPostgresExecutor(sql: {
   unsafe(text: string, args?: unknown[]): Promise<any[]>;
 }): SqlExecutor {
+  async function run<T = any>(text: string, values: unknown[]): Promise<QueryResultLike<T>> {
+    const rows = await sql.unsafe(text, values);
+    const count = (rows as { count?: number }).count;
+    return { rows: rows as T[], rowCount: typeof count === "number" ? count : rows.length };
+  }
+
   return {
     async query<T = any>(text: string, values: unknown[] = []) {
-      const rows = await sql.unsafe(text, values);
-      const count = (rows as { count?: number }).count;
-      return { rows: rows as T[], rowCount: typeof count === "number" ? count : rows.length };
+      try {
+        return await run<T>(text, values);
+      } catch (error) {
+        // 仅对只读 SELECT 的连接级错误重试一次；写操作重放有重复执行风险。
+        if (/^\s*SELECT\b/i.test(text) && isConnectionLevelError(error)) {
+          return await run<T>(text, values);
+        }
+        throw error;
+      }
     },
   };
 }
