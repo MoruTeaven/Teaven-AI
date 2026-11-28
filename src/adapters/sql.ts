@@ -31,64 +31,26 @@ export function createPgExecutor(pool: {
   };
 }
 
-/** 判断是否为「连接级」瞬时错误（发生在数据写入前，重试幂等安全）。 */
-function isConnectionLevelError(error: unknown): boolean {
-  if (!error || typeof error !== "object") return false;
-  const code = String((error as { code?: unknown }).code ?? "");
-  if (code === "CONNECTION_CLOSED" || code === "CONNECTION_DESTROYED" || code === "CONNECTION_ENDED") {
-    return true;
-  }
-  const message = String((error as { message?: unknown }).message ?? "").toLowerCase();
-  return (
-    message.includes("socket is closed") ||
-    message.includes("connection closed") ||
-    message.includes("connection terminated") ||
-    message.includes("connection reset") ||
-    message.includes("write after end")
-  );
-}
-
-const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
 /**
  * postgres.js 适配（celld / Workers 形态）。
  *
  * `sql.unsafe(text, args)` 的签名与 pg 的 `query(text, values)` 对齐：
  * 同样接收 `$n` 占位符与参数数组，同样以行数组表达结果（pg 包一层 `{ rows }`）。
  *
- * 连接级错误（socket is closed / CONNECTION_DESTROYED）：celld 下中间层会回收
- * 空闲连接，postgres.js 取到死 socket 时由底层 writer.write 直接 reject，数据
- * 未真正送达服务端，重试幂等安全。**不销毁连接池**——postgres.js 会自行把死
- * 连接移出队列并重连；中途置空池会让并发查询（如 overview 的 Promise.all）
- * 拿不到稳定连接而挂起。这里只做**带递增延迟的重试**，给池自我恢复的时间。
+ * stale 连接的根因在连接配置层解决（celld-entry.ts 的 idle_timeout），这里保持
+ * 简单直接，不引入重试——重试里的异步等待会与 celld isolate 的回收周期叠加，
+ * 反而造成并发请求挂起。
  */
 export function createPostgresExecutor(sql: {
   unsafe(text: string, args?: unknown[]): Promise<any[]>;
 }): SqlExecutor {
-  const MAX_ATTEMPTS = 4;
-  const RETRY_DELAYS_MS = [50, 150, 300];
-
-  async function run<T = any>(text: string, values: unknown[]): Promise<QueryResultLike<T>> {
-    const rows = await sql.unsafe(text, values);
-    const count = (rows as { count?: number }).count;
-    return { rows: rows as T[], rowCount: typeof count === "number" ? count : rows.length };
-  }
-
   return {
     async query<T = any>(text: string, values: unknown[] = []) {
-      let lastError: unknown;
-      for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-        try {
-          return await run<T>(text, values);
-        } catch (error) {
-          lastError = error;
-          if (!isConnectionLevelError(error) || attempt === MAX_ATTEMPTS - 1) {
-            throw error;
-          }
-          await delay(RETRY_DELAYS_MS[attempt] ?? 100);
-        }
-      }
-      throw lastError;
+      const rows = await sql.unsafe(text, values);
+      // postgres.js 的 Result 自带 count（受影响行数），node-postgres 用 rowCount。
+      // 无 RETURNING 的写操作 rows.length=0，必须读 count 才拿得到真实行数。
+      const count = (rows as { count?: number }).count;
+      return { rows: rows as T[], rowCount: typeof count === "number" ? count : rows.length };
     },
   };
 }
