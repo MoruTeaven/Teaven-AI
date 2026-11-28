@@ -47,6 +47,7 @@ OPENAI_COMPATIBLE_API_KEY=sk-replace-me
 | `ALERT_EMAIL_TO` | 异常邮件告警的收件人邮箱。未配置时不发告警。 | 可选 | 无 |
 | `TEAVEN_EMAIL_API_KEY` | Teaven Email 服务的 API Key（Bearer），用于发送告警邮件。未配置时不发告警。 | 可选 | 无 |
 | `TEAVEN_EMAIL_BASE_URL` | Teaven Email 服务入口地址。 | 可选 | `https://email.chenyande.com` |
+| `API_ORIGIN` | 对外可访问的完整 origin（如 `https://model.chenyande.com`）。仅用于用户中心文档示例的 URL 展示，不参与同源校验。同源校验按主机名 + 端口比较，可容忍反向代理终止 TLS 带来的 http/https 差异。 | 可选 | 无（按当前请求 URL 生成） |
 
 ## 配置分层
 
