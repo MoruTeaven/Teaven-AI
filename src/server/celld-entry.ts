@@ -79,17 +79,16 @@ function newSql(bindings: Bindings) {
     database: bindings.PG_DATABASE ?? "postgres",
     user: bindings.PG_USER ?? "postgres",
     password: bindings.PG_PASSWORD ?? "",
-    // 池大小收敛到 7：admin 后台一次并发 7 个请求 + 任务轮询共用同一池，
-    // 过大只会放大 celld 下 socket 竞争；内存吃紧可经 PG_POOL_MAX 调小。
-    max: Number(bindings.PG_POOL_MAX ?? 7),
+    // admin 后台一次并发 7 个请求 + 任务轮询共用同一池，池太小会排队并放大
+    // 连接被 HAProxy 销毁的概率；保持 10，内存吃紧可经 PG_POOL_MAX 调小。
+    max: Number(bindings.PG_POOL_MAX ?? 10),
     // ── 连接健康：修复间歇性 500「socket is closed」 ──
     // HAProxy/Patroni 与 celld isolate 回收都会关闭空闲连接，而 postgres.js
     // 默认 idle_timeout=null（客户端永不主动回收），会复用已死的 socket。
     // 让客户端先于中间层回收空闲连接，配合 sql.ts 的「整池重建」重试彻底消除。
-    idle_timeout: Number(bindings.PG_IDLE_TIMEOUT ?? 17), // 秒，明显短于中间层空闲超时
+    idle_timeout: Number(bindings.PG_IDLE_TIMEOUT ?? 20), // 秒，明显短于中间层空闲超时
     connect_timeout: 10,
     max_lifetime: 600,
-    keep_alive: 30,
   });
 }
 
@@ -99,13 +98,13 @@ function getSql(): ReturnType<typeof postgres> {
   return cachedSql;
 }
 
-/** 丢弃整池（含全部 stale 连接），下次查询会重新建池。 */
+/**
+ * 丢弃整池引用（含全部 stale 连接），下次查询会重新建池。
+ * 不调用 old.end()：并发请求可能仍持有旧池的连接，强制 end 会打断在途查询
+ * 导致请求挂起（curl 000）。旧池交由 GC 回收即可。
+ */
 function resetSql(): void {
-  const old = cachedSql;
   cachedSql = null;
-  if (old) {
-    try { void old.end({ timeout: 1 }).catch(() => {}); } catch { /* 忽略 */ }
-  }
 }
 
 function getEnv(bindings: Bindings): Env {

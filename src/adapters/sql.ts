@@ -86,6 +86,8 @@ export function createPostgresExecutor(
           if (!isConnectionLevelError(error) || attempt === MAX_ATTEMPTS - 1) {
             throw error;
           }
+          // 连接级错误发生在数据写入 socket 之前（底层 writer.write 直接
+          // reject），查询未真正送达服务端，因此读/写都可安全重试。
           // 丢弃旧池（含全部 stale 连接），让下次尝试建立全新连接。
           try { onStale?.(); } catch { /* 重置失败不影响重试 */ }
           await delay(RETRY_DELAYS_MS[attempt] ?? 100);
