@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS users (
   nickname        TEXT NOT NULL DEFAULT '',   -- 0007
   role            TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('owner','admin','member')),
   status          TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','disabled')),
+  enabled_models  TEXT,   -- 用户自主启用的模型别名白名单 JSON 数组；NULL 表示全部启用
   created_at      TEXT NOT NULL DEFAULT (to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS')),
   updated_at      TEXT NOT NULL DEFAULT (to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS'))
 );
@@ -214,3 +215,16 @@ CREATE TABLE IF NOT EXISTS kv_store (
   expires_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_kv_expires ON kv_store(expires_at);
+
+-- ============================================================
+-- users.enabled_models —— 用户自主启用的模型白名单（追加迁移，兼容已部署库）
+-- ============================================================
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_name = 'users' AND column_name = 'enabled_models'
+  ) THEN
+    ALTER TABLE users ADD COLUMN enabled_models TEXT;
+  END IF;
+END $$;

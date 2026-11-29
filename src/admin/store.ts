@@ -34,6 +34,8 @@ export interface AdminUser {
   nickname?: string;
   role: "owner" | "admin" | "member";
   status: "active" | "disabled";
+  /** 用户自主启用的模型别名白名单；未设置/空数组表示全部启用 */
+  enabled_models?: string[];
   created_at: string;
   updated_at: string;
 }
@@ -303,8 +305,8 @@ export async function saveAdminUser(env: Env, user: AdminUser): Promise<void> {
           ON CONFLICT(id) DO UPDATE SET updated_at = excluded.updated_at
         `).bind(user.organization_id, "", user.created_at, user.updated_at),
         env.DB.prepare(`
-          INSERT INTO users (id, organization_id, email, name, nickname, role, status, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          INSERT INTO users (id, organization_id, email, name, nickname, role, status, enabled_models, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(id) DO UPDATE SET
             organization_id = excluded.organization_id,
             email = excluded.email,
@@ -312,6 +314,7 @@ export async function saveAdminUser(env: Env, user: AdminUser): Promise<void> {
             nickname = excluded.nickname,
             role = excluded.role,
             status = excluded.status,
+            enabled_models = excluded.enabled_models,
             updated_at = excluded.updated_at
         `).bind(
           user.id,
@@ -321,6 +324,7 @@ export async function saveAdminUser(env: Env, user: AdminUser): Promise<void> {
           user.nickname || "",
           user.role,
           user.status,
+          user.enabled_models ? JSON.stringify(user.enabled_models) : null,
           user.created_at,
           user.updated_at
         )
@@ -907,6 +911,7 @@ function adminUserFromRow(row: D1Row): AdminUser {
     nickname: optionalString(row.nickname),
     role: stringValue(row.role) as AdminUser["role"],
     status: stringValue(row.status) as AdminUser["status"],
+    enabled_models: parseStringArray(row.enabled_models),
     created_at: stringValue(row.created_at),
     updated_at: stringValue(row.updated_at)
   };

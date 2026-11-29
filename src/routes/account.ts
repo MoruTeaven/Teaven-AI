@@ -188,15 +188,18 @@ async function handleAccountProfile(user: AdminUser, env: Env, requestId: string
   const userApiKeyIds = new Set(apiKeys.map((apiKey) => apiKey.id));
   const usage = summarizeUsage(usageRecords.filter((record) => record.organization_id === user.organization_id && userApiKeyIds.has(record.api_key_id)));
   const userTasks = tasks.slice(0, DEFAULT_TASK_LIMIT);
+  // 首次使用（从未配置过）默认全部启用；一旦用户手动配置过则严格按白名单
+  const enabledModels = normalizeEnabledModels(user.enabled_models);
   const models = listModels(config)
-    .filter((model) => model.status !== "disabled")
+    .filter((model) => model.status === "active")
     .map((model) => ({
       id: model.alias,
       modality: model.modality,
       supports_stream: model.supports_stream !== false,
       supports_async: model.supports_async !== false,
       image_mode: model.image_mode || null,
-      status: model.status || "active"
+      status: model.status || "active",
+      enabled: !enabledModels || enabledModels.includes(model.alias)
     }));
 
   return jsonResponse(
@@ -226,6 +229,9 @@ async function handleUpdateAccountProfile(user: AdminUser, request: Request, env
   }
   if (body.nickname !== undefined) {
     user.nickname = optionalBodyString(body.nickname, "nickname");
+  }
+  if (body.enabled_models !== undefined) {
+    user.enabled_models = normalizeEnabledModels(body.enabled_models);
   }
   user.updated_at = new Date().toISOString();
   await saveAdminUser(env, user);
@@ -789,6 +795,7 @@ function publicUser(user: AdminUser): Record<string, unknown> {
     nickname: user.nickname || null,
     role: user.role,
     status: user.status,
+    enabled_models: user.enabled_models || [],
     created_at: user.created_at,
     updated_at: user.updated_at
   };
@@ -967,6 +974,28 @@ function normalizeAllowedModels(value: unknown): string[] | undefined {
     return item.trim();
   });
   return models.length > 0 ? [...new Set(models)] : undefined;
+}
+
+/**
+ * 用户自主启用的模型白名单。
+ * - undefined / null 表示不限制（全部启用）
+ * - 空数组表示全部弃用（一个有启用）
+ * - 非空数组表示只启用列出的模型
+ */
+function normalizeEnabledModels(value: unknown): string[] | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (!Array.isArray(value)) {
+    throw invalidRequest("enabled_models 必须是字符串数组", "enabled_models");
+  }
+  const models = value.map((item) => {
+    if (typeof item !== "string" || item.trim() === "") {
+      throw invalidRequest("enabled_models 必须是字符串数组", "enabled_models");
+    }
+    return item.trim();
+  });
+  return [...new Set(models)];
 }
 
 function normalizeExpiresAt(value: unknown): string | null {
@@ -1353,6 +1382,10 @@ function renderAccountAppHtml(env: Env): string {
     .full { grid-column: 1 / -1; }
     .stack { display: grid; gap: 10px; }
     .list { display: grid; gap: 10px; }
+    #modelList { display: flex; flex-wrap: wrap; gap: 8px; }
+    button.model-toggle { cursor: pointer; opacity: 0.55; }
+    button.model-toggle.ok { opacity: 1; }
+    button.model-toggle:hover { opacity: 0.85; border-color: var(--line-strong); }
     .item {
       display: grid; gap: 10px; min-width: 0; padding: 14px;
       background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
@@ -1590,8 +1623,11 @@ function renderAccountAppHtml(env: Env): string {
       <section id="models" class="section">
          <div class="grid">
            <div class="card span-8">
-             <div class="card-head"><h3>可用模型</h3></div>
+             <div class="card-head"><h3>我的模型</h3>
+                <p class="subtitle">点击标签启用或弃用模型。这里只列出管理员启用的模型；你的选择会立即影响接口与 API 调用。</p>
+              </div>
              <div id="modelList" class="list"></div>
+              <div id="modelSaveStatus" class="status" style="margin-top:8px;"></div>
            </div>
          </div>
        </section>
@@ -1905,7 +1941,10 @@ Content-Type: application/json</code></pre></div>
 
      function renderModels() {
         $('#keyModels').innerHTML = state.models.map((model) => '<option value="' + escapeHtml(model.id) + '">' + escapeHtml(model.id) + ' · ' + escapeHtml(modalityText(model.modality)) + '</option>').join('');
-        $('#modelList').innerHTML = state.models.length ? state.models.map((model) => '<div class="item"><header><strong>' + escapeHtml(model.id) + '</strong><span class="badge ok">' + escapeHtml(modalityText(model.modality)) + '</span>' + (model.modality === 'image' && model.image_mode ? '<span class="badge">' + escapeHtml(imageModeText(model.image_mode)) + '</span>' : '') + '</header><span class="muted">流式：' + (model.supports_stream ? '支持' : '不支持') + ' · 异步：' + (model.supports_async ? '支持' : '不支持') + '</span></div>').join('') : '<div class="notice">暂无可用模型。</div>';
+        $('#modelList').innerHTML = state.models.length ? state.models.map((model) => {
+           var enabled = model.enabled !== false;
+           return '<button type="button" class="badge model-toggle ' + (enabled ? 'ok' : '') + '" data-model-toggle="' + escapeHtml(model.id) + '" title="点击' + (enabled ? '弃用' : '启用') + '">' + escapeHtml(model.id) + ' · ' + escapeHtml(modalityText(model.modality)) + ' · ' + (enabled ? '已启用' : '已弃用') + '</button>';
+         }).join('') : '<div class="notice">暂无管理员启用的模型。</div>';
       }
 
       function renderTestModels() {
@@ -2711,6 +2750,24 @@ Content-Type: application/json</code></pre></div>
     });
 
     document.addEventListener('click', async (event) => {
+      const modelToggle = event.target.closest('[data-model-toggle]');
+      if (modelToggle) {
+        const alias = modelToggle.dataset.modelToggle;
+        const model = state.models.find((m) => m.id === alias);
+        if (!model) return;
+        const nextEnabled = model.enabled === false;
+        const enabledAliases = state.models.filter((m) => (m.id === alias ? nextEnabled : m.enabled !== false)).map((m) => m.id);
+        $('#modelSaveStatus').textContent = '正在保存...';
+        try {
+          await api('/account/api/profile', { method: 'PATCH', body: JSON.stringify({ enabled_models: enabledAliases }) });
+          await load();
+          $('#modelSaveStatus').textContent = '已保存：' + (nextEnabled ? '启用' : '弃用') + ' ' + alias;
+        } catch (err) {
+          $('#modelSaveStatus').textContent = '保存失败：' + (err && err.message ? err.message : '未知错误');
+        }
+        return;
+      }
+
       const closeKeyModalButton = event.target.closest('[data-key-modal-close]');
       if (closeKeyModalButton) {
         closeKeyModal();

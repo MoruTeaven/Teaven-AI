@@ -82,6 +82,7 @@ export async function authenticate(request: Request, env: Env): Promise<AuthCont
   return {
     organization_id: managedKey.organization_id,
     api_key_id: managedKey.id,
-    allowed_models: managedKey.allowed_models
+    allowed_models: managedKey.allowed_models,
+    enabled_models: user.enabled_models
   };
 }

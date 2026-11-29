@@ -35,7 +35,10 @@ export interface Env {
 export interface AuthContext {
   organization_id: string;
   api_key_id: string;
+  /** API Key 侧的模型白名单；空表示不限制 */
   allowed_models?: string[];
+  /** 用户自主启用的模型白名单；未设置表示不限制，空数组表示全部弃用 */
+  enabled_models?: string[];
 }
 
 export type Modality = "text" | "image" | "video" | "file";

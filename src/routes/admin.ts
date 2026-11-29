@@ -2423,6 +2423,7 @@ const ADMIN_APP_HTML = `<!doctype html>
     .status { color: var(--muted); font-size: 13px; min-height: 20px; }
     .status.ok { color: var(--ok); }
     .status.error { color: var(--danger); }
+    .badge-list { display: flex; flex-wrap: wrap; gap: 4px; }
     .badge {
       display: inline-flex;
       align-items: center;
@@ -2612,6 +2613,10 @@ const ADMIN_APP_HTML = `<!doctype html>
               <button id="open-model-modal" type="button">添加模型</button>
             </div>
             <div id="models-list" class="entity-grid"></div>
+          </div>
+          <div class="card span-12">
+            <div class="card-head"><h3>管理员启用的模型</h3><p class="subtitle">以标签形式展示所有状态为「启用」的模型；用户中心仅能选择这些模型。</p></div>
+            <div id="admin-enabled-models" class="badge-list"></div>
           </div>
           <div class="card span-12">
             <h3>模型 JSON 编辑器</h3>
@@ -3066,6 +3071,9 @@ const ADMIN_APP_HTML = `<!doctype html>
 
       function renderModels() {
         var list = document.getElementById('models-list');
+        var enabledStrip = document.getElementById('admin-enabled-models');
+        var activeModels = (state.models || []).filter(function (m) { return (m.status || 'active') === 'active'; });
+        if (enabledStrip) enabledStrip.innerHTML = activeModels.length ? activeModels.map(function (m) { return '<span class="badge ok">' + esc(m.alias) + ' · ' + esc(modalityText(m.modality)) + '</span>'; }).join('') : '<span class="status">暂无启用的模型。</span>';
         var providers = (state.overview && state.overview.providers) || [];
         var modelUpstreams = document.getElementById('model-upstreams');
         if (modelUpstreams) modelUpstreams.innerHTML = renderUpstreams((state.overview && state.overview.upstreams) || []);
