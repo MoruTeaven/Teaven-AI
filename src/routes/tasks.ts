@@ -8,6 +8,7 @@ import { getTask, getTaskByIdempotencyKey, listTasksByOrganization, saveTask } f
 import type { AsyncTaskRecord, AuthContext, Env } from "../types";
 import { createId } from "../utils/ids";
 import { optionalHttpsUrl, readJsonObject, requireObject, requireString } from "../utils/request";
+import { userEnabledModelAllows } from "../utils/model-access";
 
 const DEFAULT_STORAGE_TTL_SECONDS = 24 * 60 * 60;
 
@@ -37,6 +38,9 @@ export async function handleCreateTask(request: Request, env: Env, auth: AuthCon
   // 权限校验：检查用户请求的原始 model 字段（可能是组别名）
   if (auth.allowed_models && !auth.allowed_models.includes(requestedModelName)) {
     throw permissionDenied(`API key cannot access model: ${requestedModelName}`);
+  }
+  if (!userEnabledModelAllows(auth, requestedModelName)) {
+    throw permissionDenied(`Model is disabled for this account: ${requestedModelName}`);
   }
 
   if (idempotencyKey) {

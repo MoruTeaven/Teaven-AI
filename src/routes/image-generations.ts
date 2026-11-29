@@ -7,6 +7,7 @@ import type { AuthContext, CredentialLimit, Env, GatewayConfig, ImageGenerationR
 import { readJsonObject, requireString, resolveImageInputs, resolveImageInput } from "../utils/request";
 import { rewriteModelInJsonResponse } from "../utils/model-rewrite";
 import { resolveImageSize } from "../utils/image-size";
+import { userEnabledModelAllows } from "../utils/model-access";
 
 export async function handleImageGenerations(
   request: Request,
@@ -43,6 +44,9 @@ export async function handleImageGenerations(
   // 权限校验：检查用户请求的原始 model 字段（可能是组别名）
   if (auth.allowed_models && !auth.allowed_models.includes(requestedModelName)) {
     throw permissionDenied(`API key cannot access model: ${requestedModelName}`);
+  }
+  if (!userEnabledModelAllows(auth, requestedModelName)) {
+    throw permissionDenied(`Model is disabled for this account: ${requestedModelName}`);
   }
 
   const config = await loadGatewayConfig(env);
