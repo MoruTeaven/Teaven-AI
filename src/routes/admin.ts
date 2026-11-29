@@ -34,6 +34,7 @@ import { createProviderRegistry, isAllowedProviderSecretName, resolveProviderCre
 import type { ProviderPluginManifest } from "../providers/types";
 import { appendTaskEvent, lastTaskEvent, taskDiagnostics } from "../tasks/events";
 import { publicTaskOutput } from "../tasks/output";
+import { isHttpBaseUrl } from "../tasks/url-safety";
 import { getTask, listTasks, saveTask } from "../tasks/store";
 import type {
   AsyncTaskRecord,
@@ -1106,10 +1107,8 @@ async function handleUpdateSettings(request: Request, env: Env, requestId: strin
       settings.files_public_base_url = undefined;
     } else {
       const url = requireString(body.files_public_base_url, "files_public_base_url");
-      try {
-        new URL(url);
-      } catch {
-        throw invalidRequest("files_public_base_url 必须是有效的 URL", "files_public_base_url");
+      if (!isHttpBaseUrl(url)) {
+        throw invalidRequest("files_public_base_url 必须是有效的 http(s) URL", "files_public_base_url");
       }
       settings.files_public_base_url = url;
     }
@@ -3284,7 +3283,7 @@ const ADMIN_APP_HTML = `<!doctype html>
             images.map(function (item, index) {
               var src = imageOutputSrc(item);
               var label = item.stored ? '已转存' : (item.source === 'upstream' ? '上游 URL' : '图片');
-              var openLink = item.url ? '<a href="' + esc(item.url) + '" target="_blank" rel="noreferrer">打开原图</a>' : '<span class="muted">Base64</span>';
+              var openLink = isSafeMediaUrl(item.url) ? '<a href="' + esc(item.url) + '" target="_blank" rel="noreferrer">打开原图</a>' : '<span class="muted">无可用链接</span>';
               return '<article class="image-preview-card"><img src="' + esc(src) + '" alt="生成图片 ' + (index + 1) + '" loading="lazy"><footer><span>' + esc(label) + ' #' + (index + 1) + '</span>' + openLink + '</footer></article>';
             }).join('') +
             '</div>';
@@ -3297,9 +3296,30 @@ const ADMIN_APP_HTML = `<!doctype html>
       }
 
       function imageOutputSrc(item) {
-        if (item.url) return item.url;
+        if (isSafeMediaUrl(item.url)) return item.url;
         var value = String(item.b64_json || '');
-        return value.startsWith('data:') ? value : 'data:image/png;base64,' + value;
+        if (/^data:image\\//i.test(value)) return value;
+        if (/^[a-z0-9+/=\\r\\n]+$/i.test(value)) return 'data:image/png;base64,' + value;
+        return 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=';
+      }
+
+      // 协议白名单：仅放行 http(s)、站内相对路径、data:image、blob:；
+      // 拒绝 file:/javascript: 等，避免浏览器拒绝加载或脚本执行。
+      function isSafeMediaUrl(value) {
+        if (typeof value !== 'string') return false;
+        var trimmed = value.trim();
+        if (!trimmed) return false;
+        // 协议相对 URL（//host）会继承当前协议，可能被伪装，拒绝
+        if (trimmed.charAt(0) === '/' && trimmed.charAt(1) === '/') return false;
+        if (trimmed.charAt(0) === '/') return true;
+        if (/^data:image\\//i.test(trimmed)) return true;
+        if (/^blob:/i.test(trimmed)) return true;
+        try {
+          var protocol = new URL(trimmed).protocol;
+          return protocol === 'http:' || protocol === 'https:';
+        } catch (e) {
+          return false;
+        }
       }
 
       function formatTaskEventSummary(event) {

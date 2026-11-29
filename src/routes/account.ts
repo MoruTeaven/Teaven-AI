@@ -2198,7 +2198,7 @@ Content-Type: application/json</code></pre></div>
           return '<div class="image-preview-grid">' + images.map((item, index) => {
             const src = imageOutputSrc(item);
             const label = item.stored ? '已转存' : (item.source === 'upstream' ? '上游 URL' : '图片');
-            const openLink = item.url ? '<a href="' + escapeHtml(item.url) + '" target="_blank" rel="noreferrer">打开原图</a>' : '<span class="muted">Base64</span>';
+            const openLink = isSafeMediaUrl(item.url) ? '<a href="' + escapeHtml(item.url) + '" target="_blank" rel="noreferrer">打开原图</a>' : '<span class="muted">无可用链接</span>';
             return '<article class="image-preview-card"><img src="' + escapeHtml(src) + '" alt="生成图片 ' + (index + 1) + '" loading="lazy"><footer><span>' + escapeHtml(label) + ' #' + (index + 1) + '</span>' + openLink + '</footer></article>';
           }).join('') + '</div>';
         }
@@ -2208,9 +2208,29 @@ Content-Type: application/json</code></pre></div>
       }
 
       function imageOutputSrc(item) {
-        if (item.url) return item.url;
+        if (isSafeMediaUrl(item.url)) return item.url;
         const value = String(item.b64_json || '');
-        return value.startsWith('data:') ? value : 'data:image/png;base64,' + value;
+        if (/^data:image\\//i.test(value)) return value;
+        if (/^[a-z0-9+/=\\r\\n]+$/i.test(value)) return 'data:image/png;base64,' + value;
+        return 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=';
+      }
+
+      // 协议白名单：仅放行 http(s)、站内相对路径、data:image、blob:；
+      // 拒绝 file:/javascript: 等，避免浏览器拒绝加载或脚本执行。
+      function isSafeMediaUrl(value) {
+        if (typeof value !== 'string') return false;
+        const trimmed = value.trim();
+        if (!trimmed) return false;
+        if (trimmed.charAt(0) === '/' && trimmed.charAt(1) === '/') return false;
+        if (trimmed.charAt(0) === '/') return true;
+        if (/^data:image\\//i.test(trimmed)) return true;
+        if (/^blob:/i.test(trimmed)) return true;
+        try {
+          const protocol = new URL(trimmed).protocol;
+          return protocol === 'http:' || protocol === 'https:';
+        } catch (e) {
+          return false;
+        }
       }
 
       function taskTypeText(value) {
@@ -2566,7 +2586,7 @@ Content-Type: application/json</code></pre></div>
           images.map((item, index) => {
             const src = imageOutputSrc(item);
             const label = item.stored ? '已转存' : (item.source === 'upstream' ? '上游 URL' : '图片');
-            const openLink = item.url ? '<a href="' + escapeHtml(item.url) + '" target="_blank" rel="noreferrer">打开原图</a>' : '<span class="muted">Base64</span>';
+            const openLink = isSafeMediaUrl(item.url) ? '<a href="' + escapeHtml(item.url) + '" target="_blank" rel="noreferrer">打开原图</a>' : '<span class="muted">无可用链接</span>';
             return '<article class="image-preview-card"><img src="' + escapeHtml(src) + '" alt="生成图片 ' + (index + 1) + '" loading="lazy"><footer><span>' + escapeHtml(label) + ' #' + (index + 1) + '</span>' + openLink + '</footer></article>';
           }).join('') +
           '</div></div>';
