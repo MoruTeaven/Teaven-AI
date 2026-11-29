@@ -1185,6 +1185,7 @@ function publicModel(model: ModelConfig, env: Env): Record<string, unknown> {
     status: model.status || "active",
     price: model.price || null,
     price_unit: model.price_unit || null,
+    custom_fields: model.custom_fields || null,
     routes: model.routes.map((route) => ({
       upstream_id: route.upstream_id,
       upstream_name: route.upstream_name || null,
@@ -1233,6 +1234,7 @@ function publicUpstream(upstream: UpstreamConfig, config: GatewayConfig, env: En
     name: upstream.name || upstream.id,
     plugin_id: upstream.plugin_id,
     base_url: upstream.base_url || null,
+    custom_fields: upstream.custom_fields || null,
     credential_id: redactCredentialId(upstream.credential_id),
     credential_id_plain: upstream.credential_id || null,
     credential_configured: isCredentialIdConfigured(env, upstream.credential_id),
@@ -1252,7 +1254,8 @@ function publicUpstream(upstream: UpstreamConfig, config: GatewayConfig, env: En
       supported_image_sizes: model.supported_image_sizes || null,
       priority: model.priority ?? null,
       weight: model.weight ?? null,
-      status: model.status || "active"
+      status: model.status || "active",
+      custom_fields: model.custom_fields || null
     }))
   };
 }
@@ -1422,7 +1425,8 @@ function normalizeModelInput(value: unknown): AdminModelMutation {
     weight: optionalNumber(input.weight, "weight"),
     status: normalizeModelStatus(input.status),
     price: typeof input.price === "string" ? input.price : undefined,
-    price_unit: input.price_unit === "per_1m_tokens" || input.price_unit === "per_call" ? input.price_unit : undefined
+    price_unit: input.price_unit === "per_1m_tokens" || input.price_unit === "per_call" ? input.price_unit : undefined,
+    custom_fields: optionalObject(input.custom_fields, "custom_fields")
   };
 
   return { upstream_id, model };
@@ -1548,6 +1552,7 @@ function readUpstreamInput(input: Record<string, unknown>): Omit<UpstreamConfig,
     credential_id: optionalBodyString(upstream.credential_id, "credential_id"),
     credentials: readUpstreamCredentials(upstream.credentials),
     config: optionalObject(upstream.config, "config"),
+    custom_fields: optionalObject(upstream.custom_fields, "custom_fields"),
     status: normalizeUpstreamStatus(upstream.status)
   };
 }
@@ -2730,6 +2735,7 @@ const ADMIN_APP_HTML = `<!doctype html>
           <label>API Key（默认凭证，凭证池为空时使用）<input id="upstream-admin-credential" value="env:OPENAI_COMPATIBLE_API_KEY" placeholder="env:MY_SECRET 或直接填写 sk-..."></label>
 <span class="muted" style="font-size:11px;" id="upstream-admin-credential-hint"></span>
           <label>状态<select id="upstream-admin-status"><option value="active">启用</option><option value="degraded">降级</option><option value="disabled">停用</option></select></label>
+          <label style="grid-column: 1 / -1;">自定义字段（JSON 对象，作用于该上游所有模型）<textarea id="upstream-admin-custom-fields" rows="4" placeholder='{"app_id":"xxx","enable_thinking":true}' style="width:100%;font-family:monospace;resize:vertical;"></textarea><span class="muted" style="font-size:11px;">注入到上游请求体；模型级自定义字段优先级更高，用户请求同名字段优先级最高。model / messages / stream 不可覆盖。</span></label>
         </div>
         <div class="credentials-pool-panel" style="margin-top: 18px; border-top: 1px dashed var(--border, #ddd); padding-top: 14px;">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 8px;">
@@ -2795,6 +2801,7 @@ const ADMIN_APP_HTML = `<!doctype html>
           <label>价格<input id="model-price" placeholder="例如: 0.5"></label>
           <label>计费单位<select id="model-price-unit"><option value="per_1m_tokens">元 / 1M Token</option><option value="per_call">元 / 次</option></select></label>
           <label>所属上游<select id="model-upstream-select"></select></label>
+          <label style="grid-column: 1 / -1;">自定义字段（JSON 对象，仅作用于该模型）<textarea id="model-custom-fields" rows="4" placeholder='{"enable_thinking":true}' style="width:100%;font-family:monospace;resize:vertical;"></textarea><span class="muted" style="font-size:11px;">注入到上游请求体；优先于上游级自定义字段，用户请求同名字段优先级最高。model / messages / stream 不可覆盖。</span></label>
         </div>
         <div id="image-sizes-section" style="margin-top: 14px; display: none;">
           <div style="display:flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
@@ -3138,6 +3145,7 @@ const ADMIN_APP_HTML = `<!doctype html>
           '<div class="entity-row"><span>状态</span><span class="badge ' + statusClass(model.status) + '">' + esc(statusText(model.status)) + '</span></div>' +
           '<div class="entity-row"><span>流式</span><strong>' + (model.supports_stream !== false ? '支持' : '不支持') + '</strong></div>' +
           '<div class="entity-row"><span>价格</span><strong>' + priceText(model.price, model.price_unit) + '</strong></div>' +
+          '<div class="entity-row"><span>自定义字段</span><pre class="json-view" style="margin:0;">' + esc(JSON.stringify(model.custom_fields || {}, null, 2)) + '</pre></div>' +
           '<div class="entity-row"><span>路由数</span><strong>' + esc((model.routes || []).length) + '</strong></div>' +
         '</div>' +
         '<div><h3>路由明细</h3><div class="table-wrap"><table><thead><tr><th>上游</th><th>上游模型</th><th>插件</th><th>API Key</th><th>状态</th><th>优先级</th><th>权重</th></tr></thead><tbody>' + routeRows + '</tbody></table></div></div>' +
@@ -3397,8 +3405,11 @@ const ADMIN_APP_HTML = `<!doctype html>
       async function saveModelFromForm() {
         var upstream_id = document.getElementById('model-upstream-select').value;
         if (!upstream_id) { setStatus('请先选择所属上游', 'error'); return; }
+        var customFields;
+        try { customFields = parseCustomFields('model-custom-fields', '自定义字段'); }
+        catch (error) { setStatus(error.message, 'error'); return; }
         var modality = value('model-modality');
-        var model = { upstream_id: upstream_id, alias: value('model-alias'), provider_model: value('route-provider-model'), modality: modality, model_type: value('model-type'), supports_stream: modality === 'image' ? false : value('model-stream') === 'true', image_mode: modality === 'image' ? value('model-image-mode') : undefined, status: value('model-status'), priority: Number(value('route-priority') || 1), weight: 100, price: value('model-price'), price_unit: value('model-price-unit') };
+        var model = { upstream_id: upstream_id, alias: value('model-alias'), provider_model: value('route-provider-model'), modality: modality, model_type: value('model-type'), supports_stream: modality === 'image' ? false : value('model-stream') === 'true', image_mode: modality === 'image' ? value('model-image-mode') : undefined, status: value('model-status'), priority: Number(value('route-priority') || 1), weight: 100, price: value('model-price'), price_unit: value('model-price-unit'), custom_fields: customFields };
         if (modality === 'image') {
           var imageSizes = collectImageSizes();
           if (imageSizes.length > 0) {
@@ -3611,7 +3622,10 @@ const ADMIN_APP_HTML = `<!doctype html>
 
       async function saveUpstreamFromForm() {
         var existingId = value('upstream-admin-id');
-        var upstream = { upstream_id: existingId || undefined, id: existingId || undefined, name: value('upstream-admin-name'), plugin_id: value('upstream-admin-plugin'), base_url: value('upstream-admin-base-url'), credential_id: value('upstream-admin-credential'), status: value('upstream-admin-status'), credentials: collectCredentialsFromForm() };
+        var customFields;
+        try { customFields = parseCustomFields('upstream-admin-custom-fields', '自定义字段'); }
+        catch (error) { setStatus(error.message, 'error'); return; }
+        var upstream = { upstream_id: existingId || undefined, id: existingId || undefined, name: value('upstream-admin-name'), plugin_id: value('upstream-admin-plugin'), base_url: value('upstream-admin-base-url'), credential_id: value('upstream-admin-credential'), status: value('upstream-admin-status'), credentials: collectCredentialsFromForm(), custom_fields: customFields };
         await api('/admin/api/upstreams', { method: 'POST', body: JSON.stringify({ upstream: upstream }) });
         await loadAll();
         setStatus('上游已保存：' + upstream.name, 'ok');
@@ -3628,6 +3642,7 @@ const ADMIN_APP_HTML = `<!doctype html>
         var credHint = document.getElementById('upstream-admin-credential-hint');
         if (credHint) credHint.textContent = '';
         document.getElementById('upstream-admin-status').value = 'active';
+        document.getElementById('upstream-admin-custom-fields').value = '';
         renderCredentialsList([]);
       }
 
@@ -3780,6 +3795,7 @@ const ADMIN_APP_HTML = `<!doctype html>
         document.getElementById('route-priority').value = '1';
         document.getElementById('model-price').value = '';
         document.getElementById('model-price-unit').value = 'per_1m_tokens';
+        document.getElementById('model-custom-fields').value = '';
         populateUpstreamSelect();
         document.getElementById('model-upstream-select').value = '';
         document.getElementById('image-sizes-list').innerHTML = '';
@@ -3951,10 +3967,10 @@ const ADMIN_APP_HTML = `<!doctype html>
         }
       }
 
-      function fillModelEditor(alias, editing) { var model = state.models.find(function (item) { return item.alias === alias; }); if (!model) return; state.editingModelAlias = editing ? alias : null; var route = model.routes && model.routes[0] ? model.routes[0] : {}; document.getElementById('model-json').value = JSON.stringify(toModelInput(model), null, 2); document.getElementById('model-alias').value = model.alias; document.getElementById('model-modality').value = model.modality; document.getElementById('model-type').value = model.model_type || 'ai'; toggleImageModeField(model.modality); toggleImageSizesSection(model.modality); toggleStreamField(model.modality); document.getElementById('model-image-mode').value = model.image_mode || 'text-to-image'; document.getElementById('model-status').value = model.status; document.getElementById('model-stream').value = String(model.supports_stream !== false); var select = document.getElementById('model-upstream-select'); if (select.options.length > 1) { select.value = route.upstream_id || ''; } document.getElementById('route-provider-model').value = route.provider_model || ''; document.getElementById('route-priority').value = route.priority || 1; document.getElementById('model-price').value = model.price || ''; document.getElementById('model-price-unit').value = model.price_unit || 'per_1m_tokens'; document.getElementById('image-sizes-list').innerHTML = ''; if (model.modality === 'image' && model.supported_image_sizes) { model.supported_image_sizes.forEach(function (preset) { appendImageSizeRow(preset); }); } }
+      function fillModelEditor(alias, editing) { var model = state.models.find(function (item) { return item.alias === alias; }); if (!model) return; state.editingModelAlias = editing ? alias : null; var route = model.routes && model.routes[0] ? model.routes[0] : {}; document.getElementById('model-json').value = JSON.stringify(toModelInput(model), null, 2); document.getElementById('model-alias').value = model.alias; document.getElementById('model-modality').value = model.modality; document.getElementById('model-type').value = model.model_type || 'ai'; toggleImageModeField(model.modality); toggleImageSizesSection(model.modality); toggleStreamField(model.modality); document.getElementById('model-image-mode').value = model.image_mode || 'text-to-image'; document.getElementById('model-status').value = model.status; document.getElementById('model-stream').value = String(model.supports_stream !== false); var select = document.getElementById('model-upstream-select'); if (select.options.length > 1) { select.value = route.upstream_id || ''; } document.getElementById('route-provider-model').value = route.provider_model || ''; document.getElementById('route-priority').value = route.priority || 1; document.getElementById('model-price').value = model.price || ''; document.getElementById('model-price-unit').value = model.price_unit || 'per_1m_tokens'; document.getElementById('model-custom-fields').value = model.custom_fields ? JSON.stringify(model.custom_fields, null, 2) : ''; document.getElementById('image-sizes-list').innerHTML = ''; if (model.modality === 'image' && model.supported_image_sizes) { model.supported_image_sizes.forEach(function (preset) { appendImageSizeRow(preset); }); } }
       function viewModel(alias) { state.selectedModelAlias = alias; renderModelDetail(); setStatus('正在查看模型：' + alias, 'ok'); }
-      function toModelInput(model) { var route = model.routes && model.routes[0] ? model.routes[0] : {}; return { original_alias: model.alias, upstream_id: route.upstream_id, alias: model.alias, provider_model: route.provider_model, modality: model.modality, model_type: model.model_type || 'ai', supports_stream: model.supports_stream, image_mode: model.image_mode || null, supported_image_sizes: model.supported_image_sizes || null, status: model.status, priority: route.priority, weight: route.weight, price: model.price || '', price_unit: model.price_unit || '' }; }
-      function fillUpstreamEditor(id) { var upstreams = (state.overview && state.overview.upstreams) || []; var upstream = upstreams.find(function (item) { return item.id === id; }); if (!upstream) return; document.getElementById('upstream-admin-id').value = upstream.id || ''; document.getElementById('upstream-admin-name').value = upstream.name || ''; document.getElementById('upstream-admin-plugin').value = upstream.plugin_id || ''; document.getElementById('upstream-admin-base-url').value = upstream.base_url || ''; document.getElementById('upstream-admin-credential').value = upstream.credential_id_plain || upstream.credential_id || ''; var credHint = document.getElementById('upstream-admin-credential-hint'); credHint.textContent = ''; document.getElementById('upstream-admin-status').value = upstream.status || 'active'; renderCredentialsList(upstream.credentials || []); }
+      function toModelInput(model) { var route = model.routes && model.routes[0] ? model.routes[0] : {}; return { original_alias: model.alias, upstream_id: route.upstream_id, alias: model.alias, provider_model: route.provider_model, modality: model.modality, model_type: model.model_type || 'ai', supports_stream: model.supports_stream, image_mode: model.image_mode || null, supported_image_sizes: model.supported_image_sizes || null, status: model.status, priority: route.priority, weight: route.weight, price: model.price || '', price_unit: model.price_unit || '', custom_fields: model.custom_fields || null }; }
+      function fillUpstreamEditor(id) { var upstreams = (state.overview && state.overview.upstreams) || []; var upstream = upstreams.find(function (item) { return item.id === id; }); if (!upstream) return; document.getElementById('upstream-admin-id').value = upstream.id || ''; document.getElementById('upstream-admin-name').value = upstream.name || ''; document.getElementById('upstream-admin-plugin').value = upstream.plugin_id || ''; document.getElementById('upstream-admin-base-url').value = upstream.base_url || ''; document.getElementById('upstream-admin-credential').value = upstream.credential_id_plain || upstream.credential_id || ''; var credHint = document.getElementById('upstream-admin-credential-hint'); credHint.textContent = ''; document.getElementById('upstream-admin-status').value = upstream.status || 'active'; document.getElementById('upstream-admin-custom-fields').value = upstream.custom_fields ? JSON.stringify(upstream.custom_fields, null, 2) : ''; renderCredentialsList(upstream.credentials || []); }
       function viewUpstream(id) { var upstream = findOverviewUpstream(id); if (!upstream) { setStatus('未找到上游：' + id, 'error'); return; } var raw = findConfigUpstream(id) || upstream; var name = upstream.name || upstream.id; document.getElementById('upstream-view-title').textContent = '查看上游：' + name; document.getElementById('upstream-view-content').innerHTML = renderUpstreamDetail(upstream, raw); document.getElementById('upstream-view-json').textContent = JSON.stringify(toUpstreamDetailJson(upstream, raw), null, 2); openModal('upstream-view-modal', 'upstream-view-title', '查看上游：' + name); }
       function renderUpstreamDetail(upstream, raw) { var providers = (state.overview && state.overview.providers) || []; var plugin = findProvider(providers, upstream.plugin_id); var models = (raw && raw.models) || upstream.models || []; var modelRows = models.length ? models.map(function (model) { return '<tr><td><code>' + esc(model.alias) + '</code></td><td><code>' + esc(model.provider_model) + '</code></td><td>' + esc(modalityText(model.modality)) + '</td><td>' + (model.modality === 'image' ? esc(imageModeText(model.image_mode)) : '-') + '</td><td><span class="badge ' + statusClass(model.status || 'active') + '">' + esc(statusText(model.status || 'active')) + '</span></td><td>' + (model.supports_stream !== false ? '支持' : '不支持') + '</td><td>' + esc(model.priority == null ? '未设置' : model.priority) + '</td><td>' + esc(model.weight == null ? '未设置' : model.weight) + '</td><td>' + priceText(model.price, model.price_unit) + '</td></tr>'; }).join('') : '<tr><td colspan="9" class="empty">暂无模型。</td></tr>'; var credentials = upstream.credentials || []; var credRows = credentials.length ? credentials.map(function (cred) { var limits = Array.isArray(cred.limits) ? cred.limits : []; var limitText = limits.length ? limits.map(function (l) { return windowText(l.window) + '：' + (l.max_requests == null ? '∞ req' : (l.max_requests + ' req')) + ' / ' + (l.max_tokens == null ? '∞ tok' : (l.max_tokens + ' tok')); }).join('；') : '无限制'; return '<tr><td><code>' + esc(cred.id) + '</code>' + (cred.label ? '<br><span class="muted">' + esc(cred.label) + '</span>' : '') + '</td><td><code>' + esc(cred.credential_id || '未配置') + '</code><br><span class="badge ' + (cred.credential_configured ? 'ok' : 'danger') + '">' + (cred.credential_configured ? '已配置' : '缺少') + '</span></td><td>' + esc(cred.weight == null ? 1 : cred.weight) + '</td><td><span class="badge ' + statusClass(cred.status || 'active') + '">' + esc(statusText(cred.status || 'active')) + '</span></td><td style="font-size:12px;">' + esc(limitText) + '</td></tr>'; }).join('') : '<tr><td colspan="5" class="empty">未配置多凭证池，使用上方默认 API Key。</td></tr>'; return '<div class="entity-meta">' +
           '<div class="entity-row"><span>ID</span><code>' + esc(upstream.id) + '</code></div>' +
@@ -3965,6 +3981,7 @@ const ADMIN_APP_HTML = `<!doctype html>
           '<div class="entity-row"><span>默认 API Key</span><div><code>' + esc(upstream.credential_id || '未配置') + '</code><br><span class="badge ' + (upstream.credential_configured ? 'ok' : 'danger') + '">' + (upstream.credential_configured ? '已配置' : '缺少') + '</span></div></div>' +
           '<div class="entity-row"><span>多凭证池</span><strong>' + esc(upstream.credentials_count == null ? 0 : upstream.credentials_count) + ' 个</strong></div>' +
           '<div class="entity-row"><span>状态</span><span class="badge ' + statusClass(upstream.status) + '">' + esc(statusText(upstream.status)) + '</span></div>' +
+          '<div class="entity-row"><span>自定义字段</span><pre class="json-view" style="margin:0;">' + esc(JSON.stringify(upstream.custom_fields || {}, null, 2)) + '</pre></div>' +
           '<div class="entity-row"><span>模型</span><strong>' + esc(upstream.models_active + '/' + upstream.models_total) + '</strong></div>' +
           '<div class="entity-row"><span>活跃路由</span><strong>' + esc(upstream.routes_active == null ? 0 : upstream.routes_active) + '</strong></div>' +
         '</div>' +
@@ -3985,6 +4002,18 @@ const ADMIN_APP_HTML = `<!doctype html>
       function meta(label, value) { return '<div><span class="badge">' + esc(label) + '</span><strong>' + esc(value == null ? '' : value) + '</strong></div>'; }
       function renderExample(req) { if (!req) return '暂无示例'; var quote = String.fromCharCode(39); return 'curl -X ' + req.method + ' "' + location.origin + req.endpoint + '"\\n  -H "Authorization: Bearer <DEV_API_KEY>"\\n  -H "Content-Type: application/json"\\n  -d ' + quote + JSON.stringify(req.body, null, 2) + quote; }
       function value(id) { return document.getElementById(id).value.trim(); }
+
+      // 解析「自定义字段」文本框：留空表示不注入；必须是 JSON 对象，否则抛错阻止保存。
+      function parseCustomFields(id, label) {
+        var raw = value(id);
+        if (!raw) return undefined;
+        var parsed;
+        try { parsed = JSON.parse(raw); } catch (error) { throw new Error(label + ' 不是合法 JSON：' + error.message); }
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new Error(label + ' 必须是 JSON 对象');
+        }
+        return parsed;
+      }
       function yesNo(value) { return value ? '已绑定' : '未绑定'; }
       function taskStoreText(value) { return value === 'kv' ? 'KV' : value === 'memory' ? '内存' : value; }
       function priceText(price, unit) { if (!price) return '未设置'; var p = esc(price); if (unit === 'per_call') return p + ' 元 / 次'; return p + ' 元 / 1M Token'; }

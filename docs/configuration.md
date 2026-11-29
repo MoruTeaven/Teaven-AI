@@ -62,8 +62,8 @@ OPENAI_COMPATIBLE_API_KEY=sk-replace-me
 | 层级 | 保存内容 | 示例 | 用户是否可见 |
 | --- | --- | --- | --- |
 | 插件 | 协议转换、流式解析、任务状态映射、错误归一。 | `openai-compatible`、`modelark` | 否 |
-| 上游实例 | 插件、base URL、凭证引用、区域、协议参数、状态。 | `openai-main`、`siliconflow-cn` | 否 |
-| 上游模型 | 对外模型名、上游真实模型名、能力、优先级和权重，不含密钥和域名。 | `fast-chat` -> `Qwen/Qwen2.5-72B-Instruct` | 别名可见 |
+| 上游实例 | 插件、base URL、凭证引用、区域、协议参数、状态、上游级自定义字段。 | `openai-main`、`siliconflow-cn` | 否 |
+| 上游模型 | 对外模型名、上游真实模型名、能力、优先级和权重，不含密钥和域名；可带模型级自定义字段。 | `fast-chat` -> `Qwen/Qwen2.5-72B-Instruct` | 别名可见 |
 
 配置示例：
 
@@ -251,6 +251,56 @@ PROVIDER_SECRET_ALLOWLIST=OPENAI_COMPATIBLE_API_KEY,CLOUDFLARE_API_TOKEN
 }
 ```
 
+## 自定义字段注入（custom_fields）
+
+部分 OpenAI 兼容上游要求在请求体里带自有参数（例如 `app_id`、`enable_thinking`、`channel` 等），而这些字段不属于平台对外统一的 OpenAI 兼容接口。为此可在配置的两个层级声明 `custom_fields`，网关转发 `/v1/chat/completions` 时自动把它们合并进上游请求体：
+
+- **上游级** `upstream.custom_fields`：作用于该上游下的所有模型。
+- **模型级** `upstream.models[].custom_fields`：只作用于该模型条目，优先于上游级同名项。
+
+合并优先级（由低到高）：**上游级 → 模型级 → 用户请求体**。配置提供默认值，调用方显式传入的同名字段始终生效。`model`、`messages`、`stream` 属于协议核心字段，禁止由配置注入——`model` 由路由阶段改写为上游真实模型名，不受请求或配置影响。
+
+`custom_fields` 必须是 JSON 对象（非数组），留空或 `{}` 表示不注入。管理后台「上游」和「模型」编辑弹窗均提供「自定义字段」文本框，可直接以 JSON 编辑；高级用户也可在 `MODEL_CONFIG_JSON` 中声明。
+
+配置示例：给硅基流动上游统一注入 `app_id`，并给某个模型单独开启思考模式：
+
+```json
+{
+  "upstreams": [
+    {
+      "id": "siliconflow-cn",
+      "plugin_id": "openai-compatible",
+      "base_url": "https://api.siliconflow.cn/v1",
+      "credential_id": "env:SILICONFLOW_API_KEY",
+      "custom_fields": { "app_id": "my-app" },
+      "status": "active",
+      "models": [
+        {
+          "alias": "deep-chat",
+          "provider_model": "deepseek-ai/DeepSeek-V3",
+          "modality": "text",
+          "custom_fields": { "enable_thinking": true },
+          "status": "active"
+        }
+      ]
+    }
+  ]
+}
+```
+
+用户正常调用即可，无需感知注入字段：
+
+```json
+{
+  "model": "deep-chat",
+  "messages": [{ "role": "user", "content": "hello" }]
+}
+```
+
+实际发给上游的请求体会额外带上 `app_id: "my-app"` 和 `enable_thinking: true`。若用户在请求中显式传了 `enable_thinking: false`，则以用户的值为准。
+
+注意：`custom_fields` 仅用于补充上游私有参数，不应写入密钥等敏感信息（密钥请走 `credential_id`）。该能力目前作用于 OpenAI 兼容文本接口；图片等异步任务仍使用 `provider_params` 透传。
+
 ## 什么时候需要改这些变量
 
 | 场景 | 应该改什么 |
@@ -278,6 +328,7 @@ PROVIDER_SECRET_ALLOWLIST=OPENAI_COMPATIBLE_API_KEY,CLOUDFLARE_API_TOKEN
 | `credential_id` | upstream | 上游凭证位置或凭证记录 ID（默认凭证，凭证池为空时使用）。 |
 | `credentials` | upstream | 多凭证池数组（可选）。配置后调用时按权重随机挑选可用 key，超额自动跳过。详见下方「多凭证池与配额上限」章节。 |
 | `config` | upstream | 协议相关的非密钥配置，例如 region、api_version、poll_interval_seconds。 |
+| `custom_fields` | upstream | 上游级自定义字段（JSON 对象），转发时注入请求体，作用于该上游下所有模型。详见「自定义字段注入」。 |
 | `models` | upstream | 添加到该上游实例下的模型条目数组。 |
 | `alias` | upstream model | 对用户暴露的模型名。 |
 | `provider_model` | upstream model | 上游真实模型名。 |
@@ -286,6 +337,7 @@ PROVIDER_SECRET_ALLOWLIST=OPENAI_COMPATIBLE_API_KEY,CLOUDFLARE_API_TOKEN
 | `priority` | upstream model | 同一别名跨多个上游时的优先级。 |
 | `weight` | upstream model | 同一优先级下的权重。 |
 | `status` | upstream/upstream model | `disabled` 会禁用上游或模型条目。未设置视为 active。 |
+| `custom_fields` | upstream model | 模型级自定义字段（JSON 对象），转发时注入请求体，优先于上游级。详见「自定义字段注入」。 |
 
 示例：对外暴露 `fast-chat`，实际调用上游 `gpt-4o-mini`：
 

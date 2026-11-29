@@ -309,6 +309,7 @@ export function listModels(config: GatewayConfig): ModelConfig[] {
           status: upstreamModel.status || "active",
           price: upstreamModel.price,
           price_unit: upstreamModel.price_unit,
+          custom_fields: upstreamModel.custom_fields,
           routes: [route]
         });
       }
@@ -389,6 +390,7 @@ export function validateGatewayConfig(config: GatewayConfig): void {
     }
 
     validateUpstreamCredentials(upstream.id, upstream);
+    validateCustomFields(`upstream ${upstream.id}`, upstream.custom_fields);
 
     for (const model of upstream.models) {
       if (typeof model.alias !== "string" || model.alias.length === 0) {
@@ -403,6 +405,7 @@ export function validateGatewayConfig(config: GatewayConfig): void {
       if (model.model_type !== undefined && !["ai", "traditional"].includes(model.model_type)) {
         throw new Error(`model ${model.alias} 的 model_type 无效`);
       }
+      validateCustomFields(`model ${model.alias}`, model.custom_fields);
 
       const existing = aliases.get(model.alias);
       const supportsStream = model.supports_stream !== false;
@@ -416,6 +419,19 @@ export function validateGatewayConfig(config: GatewayConfig): void {
   }
 
   validateModelGroups(config, aliases);
+}
+
+/**
+ * custom_fields 必须是普通 JSON 对象（非数组、非 null）。
+ * 允许空对象：等价于不注入。
+ */
+function validateCustomFields(owner: string, value: unknown): void {
+  if (value === undefined) {
+    return;
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`${owner} 的 custom_fields 必须是对象`);
+  }
 }
 
 function validateUpstreamCredentials(upstreamId: string, upstream: UpstreamConfig): void {
@@ -602,6 +618,8 @@ function toProviderRoute(upstream: UpstreamConfig, model: UpstreamModelConfig): 
     credential_id: defaultCredential,
     base_url: upstream.base_url,
     config: upstream.config,
+    upstream_custom_fields: upstream.custom_fields,
+    model_custom_fields: model.custom_fields,
     modality: model.modality,
     supports_stream: model.supports_stream !== false,
     supports_async: model.supports_async !== false,

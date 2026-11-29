@@ -133,6 +133,12 @@ export interface UpstreamModelConfig {
   status?: UpstreamModelStatus;
   price?: string;
   price_unit?: PriceUnit;
+  /**
+   * 模型级自定义字段：转发到上游时注入请求体。
+   * 与上游级 custom_fields 合并，模型级优先；用户请求中的同名字段优先级最高。
+   * 不能覆盖 model / messages / stream 等网关核心字段。
+   */
+  custom_fields?: Record<string, unknown>;
 }
 
 export interface UpstreamConfig {
@@ -147,6 +153,12 @@ export interface UpstreamConfig {
    */
   credentials?: UpstreamCredential[];
   config?: Record<string, unknown>;
+  /**
+   * 上游级自定义字段：转发到该上游时注入请求体，作用于该上游下所有模型。
+   * 与模型级 custom_fields 合并时模型级优先；用户请求中的同名字段优先级最高。
+   * 不能覆盖 model / messages / stream 等网关核心字段。
+   */
+  custom_fields?: Record<string, unknown>;
   status?: UpstreamStatus;
   models: UpstreamModelConfig[];
 }
@@ -159,6 +171,10 @@ export interface ProviderRouteConfig {
   credential_id?: string;
   base_url?: string;
   config?: Record<string, unknown>;
+  /** 上游级自定义字段（转发时注入请求体） */
+  upstream_custom_fields?: Record<string, unknown>;
+  /** 模型级自定义字段（转发时注入请求体，优先于上游级） */
+  model_custom_fields?: Record<string, unknown>;
   modality: Modality;
   supports_stream?: boolean;
   supports_async?: boolean;
@@ -184,6 +200,8 @@ export interface ModelConfig {
   status?: ModelStatus;
   price?: string;
   price_unit?: PriceUnit;
+  /** 模型级自定义字段（与首个路由保持一致，便于后台展示） */
+  custom_fields?: Record<string, unknown>;
   routes: ProviderRouteConfig[];
 }
 

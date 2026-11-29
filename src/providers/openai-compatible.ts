@@ -2,6 +2,7 @@ import { jsonResponse } from "../http/response";
 import { upstreamError } from "../http/errors";
 import type { ChatCompletionRequest, Env, ImageGenerationRequest } from "../types";
 import type { ProviderPlugin, ProviderPluginManifest, ProviderRequestContext } from "./types";
+import { mergeCustomFields } from "./custom-fields";
 
 const MANIFEST: ProviderPluginManifest = {
   id: "openai-compatible",
@@ -61,10 +62,13 @@ async function forwardChatCompletion(request: ChatCompletionRequest, context: Pr
 
   const baseUrl = context.credential.base_url || "https://api.openai.com/v1";
   const upstreamUrl = joinUrl(baseUrl, "/chat/completions");
-  const upstreamRequest = {
-    ...request,
-    model: context.route.provider_model
-  };
+  const upstreamRequest = mergeCustomFields(
+    request,
+    context.route.upstream_custom_fields,
+    context.route.model_custom_fields
+  );
+  // model 由路由阶段决定：无论配置/用户传了什么，都以 provider_model 为准。
+  upstreamRequest.model = context.route.provider_model;
 
   const upstream = await fetch(upstreamUrl, {
     method: "POST",
