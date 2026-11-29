@@ -69,10 +69,11 @@ const SCALAR_VARS = [
 /** 每 isolate 一份：连接池与适配器都要复用，不能每次请求重建。 */
 let cachedSql: ReturnType<typeof postgres> | null = null;
 let cachedEnv: Env | null = null;
+/** 记录 bindings，供 onStale 之后重建连接池使用（同一 isolate 内恒定）。 */
+let currentBindings: Bindings | null = null;
 
-function getSql(bindings: Bindings) {
-  if (cachedSql) return cachedSql;
-  cachedSql = postgres({
+function newSql(bindings: Bindings) {
+  return postgres({
     host: bindings.PG_HOST ?? "127.0.0.1",
     port: Number(bindings.PG_PORT ?? 5432),
     database: bindings.PG_DATABASE ?? "postgres",
@@ -84,16 +85,30 @@ function getSql(bindings: Bindings) {
     // ── 连接健康：修复间歇性 500「socket is closed」 ──
     // HAProxy/Patroni 与 celld isolate 回收都会关闭空闲连接，而 postgres.js
     // 默认 idle_timeout=null（客户端永不主动回收），会复用已死的 socket。
-    // 让客户端先于中间层回收空闲连接，配合 sql.ts 的连接级重试彻底消除。
+    // 让客户端先于中间层回收空闲连接，配合 sql.ts 的超时+重建池重试彻底消除。
     idle_timeout: Number(bindings.PG_IDLE_TIMEOUT ?? 20), // 秒，明显短于中间层空闲超时
     connect_timeout: 10,
     max_lifetime: 600,
   });
+}
+
+/** 供 executor 每次查询取用（无参，绑定已缓存在 currentBindings）。 */
+function getSql(): ReturnType<typeof postgres> {
+  if (!cachedSql) cachedSql = newSql(currentBindings ?? {});
   return cachedSql;
+}
+
+/**
+ * stale 连接/查询超时时丢弃整池引用，下次查询会建全新连接。
+ * 不 end 旧池：在途查询仍持有旧池引用，强制 end 会打断它们导致挂起；GC 回收即可。
+ */
+function resetSql(): void {
+  cachedSql = null;
 }
 
 function getEnv(bindings: Bindings): Env {
   if (cachedEnv) return cachedEnv;
+  currentBindings = bindings;
 
   const vars: Record<string, string | undefined> = {};
   for (const key of SCALAR_VARS) {
@@ -119,7 +134,7 @@ function getEnv(bindings: Bindings): Env {
   }
 
   cachedEnv = buildEnv({
-    executor: createPostgresExecutor(getSql(bindings)),
+    executor: createPostgresExecutor(getSql, resetSql),
     files,
     vars,
   });
@@ -142,6 +157,6 @@ export default {
   async scheduled(_event: unknown, bindings: Bindings): Promise<void> {
     // CF Worker 形态没有 PG 绑定，同一份配置被 CF 侧触发时静默跳过
     if (!bindings.PG_HOST) return;
-    await pollTaskQueue(getEnv(bindings), createPostgresExecutor(getSql(bindings)));
+    await pollTaskQueue(getEnv(bindings), createPostgresExecutor(getSql, resetSql));
   },
 };
