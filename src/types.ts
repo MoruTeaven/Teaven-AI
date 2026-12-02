@@ -51,6 +51,13 @@ export type Modality = "text" | "image" | "video" | "file";
 export type ModelType = "ai" | "traditional";
 
 /**
+ * 思考链分类。
+ * - standard:  标准模型，不输出思考链
+ * - reasoning: 推理模型，输出思考链（如 DeepSeek-R1、Claude Thinking 等）
+ */
+export type ReasoningType = "standard" | "reasoning";
+
+/**
  * 图片生成模式标签。
  * - text-to-image: 仅支持文生图
  * - image-to-image: 仅支持图生图
@@ -122,6 +129,7 @@ export interface UpstreamModelConfig {
   provider_model: string;
   modality: Modality;
   model_type?: ModelType;
+  reasoning_type?: ReasoningType;
   supports_stream?: boolean;
   supports_async?: boolean;
   /** 图片生成模式标签，仅 modality 为 image 时有效 */
@@ -176,6 +184,7 @@ export interface ProviderRouteConfig {
   /** 模型级自定义字段（转发时注入请求体，优先于上游级） */
   model_custom_fields?: Record<string, unknown>;
   modality: Modality;
+  reasoning_type?: ReasoningType;
   supports_stream?: boolean;
   supports_async?: boolean;
   /** 图片生成模式标签，仅 modality 为 image 时有效 */
@@ -191,6 +200,7 @@ export interface ModelConfig {
   alias: string;
   modality: Modality;
   model_type?: ModelType;
+  reasoning_type?: ReasoningType;
   supports_stream?: boolean;
   supports_async?: boolean;
   /** 图片生成模式标签，仅 modality 为 image 时有效 */

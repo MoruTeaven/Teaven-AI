@@ -195,6 +195,7 @@ async function handleAccountProfile(user: AdminUser, env: Env, requestId: string
     .map((model) => ({
       id: model.alias,
       modality: model.modality,
+      reasoning_type: model.reasoning_type || "standard",
       supports_stream: model.supports_stream !== false,
       supports_async: model.supports_async !== false,
       image_mode: model.image_mode || null,
@@ -1943,7 +1944,7 @@ Content-Type: application/json</code></pre></div>
         $('#keyModels').innerHTML = state.models.map((model) => '<option value="' + escapeHtml(model.id) + '">' + escapeHtml(model.id) + ' · ' + escapeHtml(modalityText(model.modality)) + '</option>').join('');
         $('#modelList').innerHTML = state.models.length ? state.models.map((model) => {
            var enabled = model.enabled !== false;
-           return '<button type="button" class="badge model-toggle ' + (enabled ? 'ok' : '') + '" data-model-toggle="' + escapeHtml(model.id) + '" title="点击' + (enabled ? '弃用' : '启用') + '">' + escapeHtml(model.id) + ' · ' + escapeHtml(modalityText(model.modality)) + ' · ' + (enabled ? '已启用' : '已弃用') + '</button>';
+           return '<button type="button" class="badge model-toggle ' + (enabled ? 'ok' : '') + '" data-model-toggle="' + escapeHtml(model.id) + '" title="点击' + (enabled ? '弃用' : '启用') + '">' + escapeHtml(model.id) + ' · ' + escapeHtml(modalityText(model.modality)) + (model.reasoning_type === 'reasoning' ? ' · 思考链' : '') + ' · ' + (enabled ? '已启用' : '已弃用') + '</button>';
          }).join('') : '<div class="notice">暂无管理员启用的模型。</div>';
       }
 

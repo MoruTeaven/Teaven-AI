@@ -302,6 +302,7 @@ export function listModels(config: GatewayConfig): ModelConfig[] {
           alias: upstreamModel.alias,
           modality: upstreamModel.modality,
           model_type: upstreamModel.model_type || "ai",
+          reasoning_type: upstreamModel.reasoning_type || "standard",
           supports_stream: upstreamModel.supports_stream !== false,
           supports_async: upstreamModel.supports_async !== false,
           image_mode: upstreamModel.image_mode,
@@ -404,6 +405,9 @@ export function validateGatewayConfig(config: GatewayConfig): void {
       }
       if (model.model_type !== undefined && !["ai", "traditional"].includes(model.model_type)) {
         throw new Error(`model ${model.alias} 的 model_type 无效`);
+      }
+      if (model.reasoning_type !== undefined && !["standard", "reasoning"].includes(model.reasoning_type)) {
+        throw new Error(`model ${model.alias} 的 reasoning_type 无效`);
       }
       validateCustomFields(`model ${model.alias}`, model.custom_fields);
 
@@ -621,6 +625,7 @@ function toProviderRoute(upstream: UpstreamConfig, model: UpstreamModelConfig): 
     upstream_custom_fields: upstream.custom_fields,
     model_custom_fields: model.custom_fields,
     modality: model.modality,
+    reasoning_type: model.reasoning_type || "standard",
     supports_stream: model.supports_stream !== false,
     supports_async: model.supports_async !== false,
     image_mode: model.image_mode,

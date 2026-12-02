@@ -34,6 +34,7 @@ export async function handleListModels(
       owned_by: "teaven",
       modality: model.modality,
       model_type: model.model_type || "ai",
+      reasoning_type: model.reasoning_type || "standard",
       is_group: false,
       image_mode: model.image_mode || null,
       supported_image_sizes: model.supported_image_sizes || null,
