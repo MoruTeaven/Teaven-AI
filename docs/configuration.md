@@ -693,6 +693,141 @@ curl -X POST http://localhost:8787/v1/async/images/generations \
 
 默认创建路径为 `/async/images/generations`，默认轮询路径为 `/task/{task_id}`。如果上游路径发生变化，可在 upstream 的 `config` 中覆盖：`create_url`、`poll_url`，或 `create_path`、`poll_path`。`poll_url` / `poll_path` 中可使用 `{task_id}` 占位符。
 
+## ModelScope（魔搭社区）配置
+
+`modelscope` 用于对接 [魔搭社区 API-Inference](https://www.modelscope.cn/docs/model-service/API-Inference/intro)，同一个插件同时覆盖文本和图片两条链路：
+
+| 能力 | 上游接口 | 网关入口 |
+| --- | --- | --- |
+| 文本对话 | `POST /v1/chat/completions`（OpenAI 兼容，支持 SSE） | `POST /v1/chat/completions` |
+| 图片生成/编辑 | `POST /v1/images/generations` + `GET /v1/tasks/{task_id}` | `POST /v1/async/images/generations` |
+
+魔搭只以异步任务出图：带 `X-ModelScope-Async-Mode: true` 提交后仅返回 `task_id`，网关再以 `X-ModelScope-Task-Type: image_generation` 轮询任务，成功后从 `output_images` 取结果。因此魔搭的图片模型必须走异步任务入口，不能用同步的 `/v1/images/generations`，也不要用 `openai-compatible` 插件硬转发。
+
+### 前置条件
+
+- 魔搭账号已绑定阿里云并完成实名认证，否则 API-Inference 不可用。
+- 在 <https://modelscope.cn/my/myaccesstoken> 创建 Access Token。
+- 模型需在 [AIGC 模型列表](https://www.modelscope.cn/aigc/models)（图片）中支持 API 调用，文本模型以模型页面的 API-Inference 示例为准。
+
+### 环境变量
+
+```bash
+PROVIDER_SECRET_ALLOWLIST=...,MODELSCOPE_API_KEY
+MODELSCOPE_API_KEY=your-modelscope-access-token
+```
+
+`MODELSCOPE_API_KEY` 必须同时出现在 `PROVIDER_SECRET_ALLOWLIST` 中，否则 `env:MODELSCOPE_API_KEY` 会被拒绝。
+
+### 配置示例
+
+```json
+{
+  "upstreams": [
+    {
+      "id": "modelscope-cn",
+      "name": "魔搭社区",
+      "plugin_id": "modelscope",
+      "base_url": "https://api-inference.modelscope.cn/v1",
+      "credential_id": "env:MODELSCOPE_API_KEY",
+      "status": "active",
+      "models": [
+        {
+          "alias": "Qwen3.5-35B-A3B",
+          "provider_model": "Qwen/Qwen3.5-35B-A3B",
+          "modality": "text",
+          "supports_stream": true,
+          "priority": 1,
+          "weight": 100,
+          "status": "active"
+        },
+        {
+          "alias": "Qwen-Image",
+          "provider_model": "Qwen/Qwen-Image",
+          "modality": "image",
+          "image_mode": "text-to-image",
+          "priority": 1,
+          "weight": 100,
+          "status": "active"
+        },
+        {
+          "alias": "Qwen-Image-Edit",
+          "provider_model": "Qwen/Qwen-Image-Edit",
+          "modality": "image",
+          "image_mode": "both",
+          "priority": 1,
+          "weight": 100,
+          "status": "active"
+        }
+      ]
+    }
+  ]
+}
+```
+
+`base_url` 填根域名 `https://api-inference.modelscope.cn`、带版本段 `https://api-inference.modelscope.cn/v1` 或误填成完整生图地址都可以，插件会归一成服务根地址再拼路径。
+
+图生图需要模型在魔搭侧支持图片编辑，且模型 `image_mode` 不能是 `text-to-image`（否则网关会直接拒绝带图请求）。上传参考图时插件会把 `image` 映射成 `image_url`：单张传字符串，多张传数组，支持公网 URL 和 base64 data URI。
+
+### 请求示例
+
+文本：
+
+```bash
+curl -X POST http://localhost:3010/v1/chat/completions \
+  -H "Authorization: Bearer dev-only-change-me" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "Qwen3.5-35B-A3B",
+    "messages": [{"role": "user", "content": "用一句话介绍魔搭社区"}],
+    "stream": true
+  }'
+```
+
+图片（异步任务）：
+
+```bash
+curl -X POST http://localhost:3010/v1/async/images/generations \
+  -H "Authorization: Bearer dev-only-change-me" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "Qwen-Image",
+    "prompt": "A golden cat sitting on a windowsill, soft morning light",
+    "width": 1024,
+    "height": 1024,
+    "steps": 30,
+    "guidance_scale": 4,
+    "store_output": false
+  }'
+```
+
+返回 `202` 和平台 `task_id`，之后用 `GET /v1/tasks/{task_id}` 查询；任务成功时 `output` 里是上游图片 URL（`store_output: true` 时转存到 R2）。
+
+### 参数映射
+
+| 平台标准字段 | `modelscope` 上游字段 | 说明 |
+| --- | --- | --- |
+| `prompt` | `prompt` | 必填，英文提示词效果通常更好 |
+| `negative_prompt` | `negative_prompt` | 空字符串不下发 |
+| `width` + `height` | `size`（`WxH`） | 也可直接传 `size` 字符串 |
+| `steps` | `steps` | 上游范围 1~100 |
+| `guidance_scale` | `guidance` | 上游范围 1.5~20 |
+| `seed` | `seed` | 范围 0~2^31-1 |
+| `image` | `image_url` | 图生图，仅图片编辑模型支持 |
+| `loras` | `loras` | 最多 6 个，权重之和为 1.0 |
+| `image_count` / `n` | 不映射 | 魔搭单任务只产出一张图，批量请多次提交 |
+| `mask` / `strength` | 不映射 | 上游没有遮罩与重绘强度参数 |
+| `response_format` | 不映射 | 上游固定返回图片 URL |
+
+不在此表内的上游私有参数（例如某个模型特有的开关）通过 `provider_params` 透传，`model`、`prompt` 始终以平台路由为准。
+
+### 现状与限制
+
+- 轮询间隔 5 秒，单个任务最多轮询 300 次（约 25 分钟）；上游 `PENDING`/`RUNNING` 继续等待，`SUCCEED` 取结果，`FAILED` 失败，`CANCELED` 取消。
+- 提交阶段就被上游判 `FAILED`（额度不足、模型不可用、提示词超长等）时，网关直接把该次任务创建标记为失败并带上上游原始错误，不会返回一个永远完成不了的 `task_id`。
+- 视频（`/v1/videos/generations`）与音频（`/v1/audios/generations`）协议结构相同，但网关任务处理目前只实现了 `image` 类型，等任务层支持后在本插件内补齐即可。
+- 上游路径变更时可在 upstream 的 `config` 覆盖 `create_url`、`poll_url`，或 `create_path`、`poll_path`；`poll_url`/`poll_path` 支持 `{task_id}` 占位符，`task_type` 可覆盖 `X-ModelScope-Task-Type` 请求头。
+
 ## 异常邮件告警
 
 网关对接 [Teaven Email](https://email.chenyande.com) 在异常时发送邮件提醒。配置以下三个环境变量即可启用：

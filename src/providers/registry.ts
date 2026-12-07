@@ -3,6 +3,7 @@ import type { Env, ProviderRouteConfig } from "../types";
 import { createCloudflareWorkersAIPlugin } from "./cloudflare-workers-ai";
 import { createOpenAICompatiblePlugin } from "./openai-compatible";
 import { createMoarkAsyncPlugin } from "./moark-async";
+import { createModelScopePlugin } from "./modelscope";
 import type { ProviderCredential, ProviderPlugin } from "./types";
 
 const BLOCKED_PROVIDER_SECRET_NAMES = new Set([
@@ -44,6 +45,7 @@ export function createProviderRegistry(env: Env): ProviderRegistry {
   registry.register(createOpenAICompatiblePlugin(env));
   registry.register(createCloudflareWorkersAIPlugin(env));
   registry.register(createMoarkAsyncPlugin(env));
+  registry.register(createModelScopePlugin(env));
   return registry;
 }
 

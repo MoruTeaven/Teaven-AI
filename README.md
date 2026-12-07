@@ -60,7 +60,7 @@ Teaven AI Gateway 是一个多租户 AI 基础设施项目。它面向平台用�
 - 凭证配置：上游 Key、签名密钥、endpoint、区域等。
 - 默认模型映射：可选，用于快速把上游模型注册为平台模型别名。
 
-官方或内置插件可以先提供 OpenAI 兼容、Cloudflare Workers AI、硅基流动、模力方舟等实现；其他供应商，例如讯飞星辰或私有模型服务，也应通过同一插件接口接入。
+官方或内置插件可以先提供 OpenAI 兼容、Cloudflare Workers AI、模力方舟、魔搭社区（ModelScope）等实现；其他供应商，例如讯飞星辰或私有模型服务，也应通过同一插件接口接入。
 
 新增上游不应改变对外 API、任务状态、计费格式和错误格式。接入顺序应是先新增或启用对应 Provider Plugin，再配置上游实例，最后在上游实例下添加模型别名和上游真实模型名。
 
@@ -848,25 +848,26 @@ Cookie: teaven_account_session=<session>
 
 Provider 参数映射：
 
-| 平台标准字段 | `moark-async` 上游字段 | `openai-compatible` 上游字段 |
-| --- | --- | --- |
-| `prompt` | `prompt` | `prompt` |
-| `image` | `reference_image` | `image`（multipart/form-data） |
-| `mask` | `mask_image` | `mask`（multipart/form-data） |
-| `strength` | `strength` | `strength` |
-| `width` | `width` | `size`（格式：`{width}x{height}`） |
-| `height` | `height` | `size`（格式：`{width}x{height}`） |
-| `image_count` | `num_images_per_prompt` | `n` |
-| `n` | `num_images_per_prompt` | `n` |
-| `steps` | `num_inference_steps` | 非 OpenAI 标准字段；如上游兼容实现支持，可放入 `provider_params` |
-| `num_inference_steps` | `num_inference_steps` | 非 OpenAI 标准字段；如上游兼容实现支持，可放入 `provider_params` |
-| `guidance_scale` | `cfg_scale` | 非 OpenAI 标准字段；如上游兼容实现支持，可放入 `provider_params` |
-| `cfg_scale` | `cfg_scale` | 非 OpenAI 标准字段；如上游兼容实现支持，可放入 `provider_params` |
-| `negative_prompt` | `negative_prompt` | 非 OpenAI 标准字段；如上游兼容实现支持，可放入 `provider_params` |
-| `seed` | `seed` | 非 OpenAI 标准字段；如上游兼容实现支持，可放入 `provider_params` |
-| `response_format` | 当前不映射 | `response_format` |
-| `quality` | 当前不映射 | `quality` |
-| `style` | 当前不映射 | `style` |
+| 平台标准字段 | `moark-async` 上游字段 | `openai-compatible` 上游字段 | `modelscope` 上游字段 |
+| --- | --- | --- | --- |
+| `prompt` | `prompt` | `prompt` | `prompt` |
+| `image` | `reference_image` | `image`（multipart/form-data） | `image_url`（仅图片编辑模型） |
+| `mask` | `mask_image` | `mask`（multipart/form-data） | 当前不映射 |
+| `strength` | `strength` | `strength` | 当前不映射 |
+| `width` | `width` | `size`（格式：`{width}x{height}`） | `size`（格式：`{width}x{height}`） |
+| `height` | `height` | `size`（格式：`{width}x{height}`） | `size`（格式：`{width}x{height}`） |
+| `image_count` | `num_images_per_prompt` | `n` | 当前不映射（单任务一张图） |
+| `n` | `num_images_per_prompt` | `n` | 当前不映射（单任务一张图） |
+| `steps` | `num_inference_steps` | 非 OpenAI 标准字段；如上游兼容实现支持，可放入 `provider_params` | `steps` |
+| `num_inference_steps` | `num_inference_steps` | 非 OpenAI 标准字段；如上游兼容实现支持，可放入 `provider_params` | `steps` |
+| `guidance_scale` | `cfg_scale` | 非 OpenAI 标准字段；如上游兼容实现支持，可放入 `provider_params` | `guidance` |
+| `cfg_scale` | `cfg_scale` | 非 OpenAI 标准字段；如上游兼容实现支持，可放入 `provider_params` | `guidance` |
+| `negative_prompt` | `negative_prompt` | 非 OpenAI 标准字段；如上游兼容实现支持，可放入 `provider_params` | `negative_prompt` |
+| `seed` | `seed` | 非 OpenAI 标准字段；如上游兼容实现支持，可放入 `provider_params` | `seed` |
+| `response_format` | 当前不映射 | `response_format` | 当前不映射（固定返回 URL） |
+| `quality` | 当前不映射 | `quality` | 当前不映射 |
+| `style` | 当前不映射 | `style` | 当前不映射 |
+| `loras` | 无 | 无 | `loras`（最多 6 个，权重和为 1.0） |
 
 说明：面向用户中心和 `/v1/tasks` 调用方时，推荐优先使用平台标准字段，例如 `image_count`、`steps`、`guidance_scale`。不同上游的原生字段名不一致，平台会在 Provider 适配器中自动转换；没有明确映射的私有参数再放入 `provider_params`。
 
