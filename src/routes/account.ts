@@ -2335,8 +2335,8 @@ Content-Type: application/json</code></pre></div>
       function imageOutputSrc(item) {
         if (isSafeMediaUrl(item.url)) return item.url;
         const value = String(item.b64_json || '');
-        if (/^data:image\\//i.test(value)) return value;
-        if (/^[a-z0-9+/=\\r\\n]+$/i.test(value)) return 'data:image/png;base64,' + value;
+        if (/^data:image\//i.test(value)) return value;
+        if (/^[a-z0-9+/=\r\n]+$/i.test(value)) return 'data:image/png;base64,' + value;
         return 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=';
       }
 
@@ -2348,7 +2348,7 @@ Content-Type: application/json</code></pre></div>
         if (!trimmed) return false;
         if (trimmed.charAt(0) === '/' && trimmed.charAt(1) === '/') return false;
         if (trimmed.charAt(0) === '/') return true;
-        if (/^data:image\\//i.test(trimmed)) return true;
+        if (/^data:image\//i.test(trimmed)) return true;
         if (/^blob:/i.test(trimmed)) return true;
         try {
           const protocol = new URL(trimmed).protocol;
