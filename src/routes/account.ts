@@ -1442,6 +1442,39 @@ function renderAccountAppHtml(env: Env): string {
     .test-preview { display: grid; gap: 12px; }
     .test-task-card { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); padding: 14px; }
     .test-task-card header { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; margin-bottom: 10px; }
+    /* Test result panel */
+    .field-hint { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 11px; margin-top: 4px; }
+    .field-hint b { color: var(--text); font-weight: 600; }
+    .btn-spinner { width: 14px; height: 14px; border: 2px solid rgba(255,255,255,0.45); border-top-color: #fff; border-radius: 50%; animation: test-spin 700ms linear infinite; }
+    @keyframes test-spin { to { transform: rotate(360deg); } }
+    .result-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel-muted); }
+    .result-banner.ok { border-color: var(--ok); background: var(--ok-soft); }
+    .result-banner.fail { border-color: var(--danger); background: var(--danger-soft); }
+    .result-banner.pending { border-color: var(--warn); background: var(--warn-soft); }
+    .result-banner .rb-main { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .result-banner .rb-icon { display: grid; place-items: center; width: 32px; height: 32px; flex: 0 0 auto; border-radius: 50%; background: var(--panel); }
+    .result-banner.ok .rb-icon { color: var(--ok); }
+    .result-banner.fail .rb-icon { color: var(--danger); }
+    .result-banner.pending .rb-icon { color: var(--warn); }
+    .result-banner .rb-icon i { font-size: 18px; }
+    .result-banner .rb-title { font-size: 14px; font-weight: 600; }
+    .result-banner .rb-sub { margin-top: 2px; color: var(--muted); font-size: 12px; }
+    .result-meta { display: flex; gap: 18px; margin-left: auto; }
+    .result-meta > div { display: grid; gap: 2px; }
+    .result-meta span { color: var(--muted); font-size: 11px; }
+    .result-meta b { font-size: 14px; font-weight: 600; }
+    .result-answer { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); padding: 16px; }
+    .result-answer h4 { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 12px; color: var(--muted); font-weight: 600; letter-spacing: 0.03em; }
+    .result-answer .answer-text { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 14px; line-height: 1.75; }
+    .result-answer .answer-text.is-error { color: var(--danger); }
+    .result-raw { margin-top: 12px; }
+    .result-raw summary { display: flex; align-items: center; gap: 6px; cursor: pointer; color: var(--muted); font-size: 12px; font-weight: 500; user-select: none; list-style: none; }
+    .result-raw summary::-webkit-details-marker { display: none; }
+    .result-raw summary:hover { color: var(--accent); }
+    .result-raw summary i { font-size: 15px; transition: transform 150ms var(--ease); }
+    .result-raw[open] summary i { transform: rotate(90deg); }
+    .result-raw pre { margin-top: 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel-muted); padding: 14px; overflow: auto; max-height: 400px; font-size: 12px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; }
+    .result-actions { display: flex; justify-content: flex-end; gap: 8px; }
     .image-preview-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
     .image-preview-card { overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); transition: border-color 150ms var(--ease); }
     .image-preview-card:hover { border-color: var(--line-strong); }
@@ -1646,7 +1679,7 @@ function renderAccountAppHtml(env: Env): string {
                   <option value="task">异步任务</option>
                 </select></label>
                 
-                <label class="full" id="testPromptLabel"><span id="testPromptTitle">提示词</span><textarea id="testPrompt" name="prompt" rows="4" placeholder="输入你的提示词或问题..." required></textarea></label>
+                <label class="full" id="testPromptLabel"><span id="testPromptTitle">提示词</span><textarea id="testPrompt" name="prompt" rows="4" placeholder="输入你的提示词或问题..." required></textarea><span class="field-hint"><span>支持文本描述；媒体类模型会作为任务提示提交</span><span id="testPromptCount">0 字</span></span></label>
                 <label class="full" id="testInputJsonLabel" style="display:none;">输入参数 JSON<textarea id="testInputJson" rows="6" spellcheck="false" placeholder="{}"></textarea></label>
                 <div class="full" id="testTaskOptions" style="display:none;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:end;">
                   <label class="checkbox-label"><input id="testStoreOutput" type="checkbox" checked><span>转存输出文件</span></label>
@@ -1660,21 +1693,23 @@ function renderAccountAppHtml(env: Env): string {
                  <label>最大 Token<input id="testMaxTokens" type="number" min="1" step="1" value="1000" placeholder="最大生成 token 数"></label>
                </div>
                
-               <button class="full" type="submit" id="testSubmit">发送测试</button>
+               <div class="full row">
+                 <button type="submit" id="testSubmit"><i class="ri-send-plane-2-line" id="testSubmitIcon"></i><span id="testSubmitText">发送测试</span></button>
+                 <button type="button" class="secondary" id="testClear"><i class="ri-eraser-line"></i> 清空</button>
+               </div>
              </form>
            </div>
 
            <div class="card span-12">
-             <div class="card-head"><h3>测试结果</h3></div>
+             <div class="card-head"><h3>测试结果</h3><div class="result-actions"><button type="button" class="secondary compact" id="testCopyResult" style="display:none;"><i class="ri-file-copy-line"></i> 复制结果</button></div></div>
               <div id="testResult" class="stack" style="display:none;">
-                <div style="font-size:12px;color:var(--muted);">
-                  <div><span style="font-weight:bold;">状态:</span> <span id="testStatus"></span></div>
-                  <div><span style="font-weight:bold;">耗时:</span> <span id="testDuration">-</span>ms</div>
-                </div>
+                <div id="testBanner" class="result-banner"></div>
                 <div id="testPreview" class="test-preview"></div>
-                <div style="border:1px solid var(--line);border-radius:var(--radius);background:var(--panel-strong);padding:12px;overflow:auto;max-height:400px;font-size:13px;line-height:1.5;">
-                  <pre id="testOutput" style="margin:0;white-space:pre-wrap;word-break:break-word;"></pre>
+                <div id="testAnswer" class="result-answer" style="display:none;">
+                  <h4><i class="ri-chat-3-line"></i><span id="testAnswerTitle">模型回答</span></h4>
+                  <pre id="testAnswerText" class="answer-text"></pre>
                 </div>
+                <details class="result-raw" id="testRaw"><summary><i class="ri-arrow-right-s-line"></i><span>查看原始响应 JSON</span></summary><pre id="testOutput"></pre></details>
              </div>
              <div id="testEmpty" class="notice">执行测试后将显示结果</div>
            </div>
@@ -2179,6 +2214,95 @@ Content-Type: application/json</code></pre></div>
         return status === 'succeeded' || status === 'failed' || status === 'canceled' || status === 'expired';
       }
 
+      // 统一渲染测试结果：状态横幅 + 可读答案 + 折叠的原始 JSON。
+      // state: 'success' | 'fail' | 'pending'
+      function renderTestResult(state, options = {}) {
+        const { title, subtitle = '', answer = null, answerTitle = '模型回答', raw = '', model = '', mode = '' } = options;
+        const banner = $('#testBanner');
+        if (banner) {
+          const icon = state === 'success' ? 'ri-checkbox-circle-line' : (state === 'fail' ? 'ri-error-warning-line' : 'ri-loader-4-line');
+          banner.className = 'result-banner ' + (state === 'success' ? 'ok' : (state === 'fail' ? 'fail' : 'pending'));
+          const modelMeta = model ? '<div><span>模型</span><b>' + escapeHtml(model) + '</b></div>' : '';
+          const modeMeta = mode ? '<div><span>模式</span><b>' + escapeHtml(mode) + '</b></div>' : '';
+          const durationMeta = '<div><span>耗时</span><b>' + escapeHtml(String(options.duration ?? '-')) + ' ms</b></div>';
+          banner.innerHTML = '<div class="rb-main"><span class="rb-icon"><i class="' + icon + '"></i></span><div><div class="rb-title">' + escapeHtml(title) + '</div>' + (subtitle ? '<div class="rb-sub">' + escapeHtml(subtitle) + '</div>' : '') + '</div></div><div class="result-meta">' + modelMeta + modeMeta + durationMeta + '</div>';
+        }
+        const answerBox = $('#testAnswer');
+        if (answerBox) {
+          if (answer !== null && answer !== undefined && answer !== '') {
+            answerBox.style.display = 'block';
+            $('#testAnswerTitle').textContent = answerTitle;
+            const textEl = $('#testAnswerText');
+            textEl.textContent = answer;
+            textEl.classList.toggle('is-error', state === 'fail');
+          } else {
+            answerBox.style.display = 'none';
+          }
+        }
+        const rawEl = $('#testOutput');
+        if (rawEl) rawEl.textContent = raw || '';
+        if ($('#testStatus')) $('#testStatus').textContent = title;
+        if ($('#testDuration') && options.duration !== undefined) $('#testDuration').textContent = options.duration;
+        $('#testEmpty').style.display = 'none';
+        $('#testResult').style.display = 'block';
+        $('#testCopyResult').style.display = raw ? 'inline-flex' : 'none';
+      }
+
+      function syncTestSubmit(loading) {
+        const btn = $('#testSubmit');
+        if (!btn) return;
+        btn.disabled = loading;
+        const icon = $('#testSubmitIcon');
+        const label = $('#testSubmitText');
+        if (loading) {
+          if (icon) icon.className = 'btn-spinner';
+          if (label) label.textContent = '测试中...';
+        } else {
+          if (icon) icon.className = 'ri-send-plane-2-line';
+          if (label) label.textContent = '发送测试';
+        }
+      }
+
+      function updateTestPromptCount() {
+        const el = $('#testPromptCount');
+        const input = $('#testPrompt');
+        if (el && input) el.textContent = input.value.length + ' 字';
+      }
+
+      function testAnswerFromResult(result) {
+        const response = result.response;
+        if (response && typeof response === 'object') {
+          const choices = response.choices;
+          if (Array.isArray(choices) && choices.length) {
+            const parts = choices.map((choice) => {
+              const message = choice && choice.message && choice.message.content;
+              if (typeof message === 'string' && message.trim()) return message;
+              if (typeof choice?.text === 'string' && choice.text.trim()) return choice.text;
+              return '';
+            }).filter(Boolean);
+            if (parts.length) return parts.join('\n\n');
+          }
+        }
+        if (typeof result.content === 'string' && result.content.trim()) {
+          // 流式模式返回的是 SSE 原文，尽量还原为可读文本
+          const raw = result.content;
+          const deltas = [];
+          for (const line of raw.split('\n')) {
+            const trimmed = line.trim();
+            if (!trimmed.startsWith('data:')) continue;
+            const payload = trimmed.slice(5).trim();
+            if (!payload || payload === '[DONE]') continue;
+            try {
+              const chunk = JSON.parse(payload);
+              const delta = chunk?.choices?.[0]?.delta?.content;
+              if (typeof delta === 'string') deltas.push(delta);
+            } catch { /* 忽略非 JSON 的 SSE 行 */ }
+          }
+          return deltas.length ? deltas.join('') : raw;
+        }
+        return null;
+      }
+
       function renderTestTaskPreview(task, message) {
         if (!task) {
           $('#testPreview').innerHTML = '';
@@ -2245,8 +2369,13 @@ Content-Type: application/json</code></pre></div>
       async function pollTestTask(taskId, attempt = 0) {
         if (activeTestTaskId !== taskId) return;
         if (attempt >= 60) {
-          $('#testStatus').textContent = '等待超时';
-          $('#testPreview').insertAdjacentHTML('beforeend', '<div class="notice">自动轮询已停止，可点击“查看详情”或刷新页面继续查看结果。</div>');
+          renderTestResult('fail', {
+            title: '等待超时',
+            subtitle: '自动轮询已停止，可点击“查看详情”或刷新页面继续查看结果。',
+            raw: $('#testOutput').textContent,
+            mode: '异步任务',
+            duration: '-'
+          });
           activeTestTaskPoll = null;
           activeTestTaskId = null;
           return;
@@ -2255,10 +2384,19 @@ Content-Type: application/json</code></pre></div>
           const data = await api('/account/api/tasks/' + encodeURIComponent(taskId));
           if (activeTestTaskId !== taskId) return;
           const task = data.task;
-          $('#testStatus').textContent = statusText(task.status);
-          $('#testOutput').textContent = JSON.stringify({ mode: 'async_task', task }, null, 2);
-          renderTestTaskPreview(task, isTerminalTaskStatus(task.status) ? '任务已结束。' : '正在自动查询任务结果...');
-          if (isTerminalTaskStatus(task.status)) {
+          const raw = JSON.stringify({ mode: 'async_task', task }, null, 2);
+          const terminal = isTerminalTaskStatus(task.status);
+          const failed = task.status === 'failed' || task.status === 'canceled' || task.status === 'expired';
+          renderTestResult(terminal ? (failed ? 'fail' : 'success') : 'pending', {
+            title: statusText(task.status),
+            subtitle: terminal ? '任务已结束。' : '正在自动查询任务结果...',
+            raw,
+            model: task.model || '',
+            mode: '异步任务',
+            duration: '-'
+          });
+          renderTestTaskPreview(task, terminal ? '任务已结束。' : '正在自动查询任务结果...');
+          if (terminal) {
             activeTestTaskPoll = null;
             activeTestTaskId = null;
             await load();
@@ -2269,10 +2407,15 @@ Content-Type: application/json</code></pre></div>
           if (activeTestTaskId !== taskId) return;
           activeTestTaskPoll = null;
           activeTestTaskId = null;
-          $('#testPreview').insertAdjacentHTML('beforeend', '<div class="notice" style="color:var(--danger);border-color:rgba(251,113,133,0.35);">轮询任务失败：' + escapeHtml(error.message) + '</div>');
+          renderTestResult('fail', {
+            title: '轮询任务失败',
+            subtitle: error.message || String(error),
+            raw: $('#testOutput').textContent,
+            mode: '异步任务',
+            duration: '-'
+          });
         }
       }
-
     function renderKeys() {
       $('#keyList').innerHTML = state.api_keys.length ? state.api_keys.map((key) => '<article class="item"><header><div><strong>' + escapeHtml(key.name) + '</strong><div class="muted"><code>' + escapeHtml(key.key_prefix) + '...</code></div></div><span class="badge ' + escapeHtml(key.status) + '">' + escapeHtml(key.status) + '</span></header><div class="entity-meta"><div class="entity-row"><span>模型</span><span>' + escapeHtml(key.allowed_models.length ? key.allowed_models.join(', ') : '全部模型') + '</span></div><div class="entity-row"><span>过期</span><span>' + escapeHtml(key.expires_at ? formatDate(key.expires_at) : '永不过期') + '</span></div><div class="entity-row"><span>最后使用</span><span>' + escapeHtml(key.last_used_at ? formatDate(key.last_used_at) : '尚未使用') + '</span></div></div><div class="actions"><button class="compact" data-reveal-key="' + escapeHtml(key.id) + '">查看密钥</button><button class="compact" data-toggle-key="' + escapeHtml(key.id) + '">' + (key.status === 'disabled' ? '启用' : '禁用') + '</button><button class="compact danger" data-delete-key="' + escapeHtml(key.id) + '">删除</button></div><div id="reveal-' + escapeHtml(key.id) + '" class="secret" style="display:none;"></div></article>').join('') : '<div class="notice">还没有 API Key。创建第一个密钥后即可调用 /v1 接口。</div>';
     }
@@ -2615,61 +2758,87 @@ Content-Type: application/json</code></pre></div>
        await load();
      });
 
-     $('#testForm').addEventListener('submit', async (event) => {
-       event.preventDefault();
-       const selectedModel = selectedTestModel();
-       if (!selectedModel) return;
-       const model = selectedModel.id;
+      $('#testForm').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const selectedModel = selectedTestModel();
+        if (!selectedModel) return;
+        const model = selectedModel.id;
         const isText = selectedModel.modality === 'text';
         const prompt = $('#testPrompt').value;
         clearTestTaskPoll();
-         
-        $('#testResult').style.display = 'none';
-        $('#testEmpty').style.display = 'block';
+
         $('#testPreview').innerHTML = '';
-        $('#testSubmit').disabled = true;
-       
-       const startTime = Date.now();
-        
-       try {
-         const body = { model, mode: isText ? $('#testMode').value : 'task', prompt };
-         if (isText) {
-           body.temperature = parseFloat($('#testTemperature').value) || 0.7;
-           body.max_tokens = parseInt($('#testMaxTokens').value) || 1000;
-         } else {
-           body.input = parseTestInputJson();
-           body.store_output = $('#testStoreOutput').checked;
-           body.storage_ttl_seconds = parseInt($('#testStorageTtl').value, 10) || 86400;
-         }
-         const result = await api('/account/api/test', {
-           method: 'POST',
-           body: JSON.stringify(body)
-         });
-          
+        syncTestSubmit(true);
+        renderTestResult('pending', {
+          title: '正在测试...',
+          subtitle: '请求已发出，等待模型响应',
+          model,
+          mode: isText ? $('#testMode').value : '异步任务',
+          duration: '...'
+        });
+
+        const startTime = Date.now();
+
+        try {
+          const body = { model, mode: isText ? $('#testMode').value : 'task', prompt };
+          if (isText) {
+            body.temperature = parseFloat($('#testTemperature').value) || 0.7;
+            body.max_tokens = parseInt($('#testMaxTokens').value) || 1000;
+          } else {
+            body.input = parseTestInputJson();
+            body.store_output = $('#testStoreOutput').checked;
+            body.storage_ttl_seconds = parseInt($('#testStorageTtl').value, 10) || 86400;
+          }
+          const result = await api('/account/api/test', {
+            method: 'POST',
+            body: JSON.stringify(body)
+          });
+
           const duration = Date.now() - startTime;
-          $('#testStatus').textContent = result.mode === 'async_task' ? '已创建任务' : '成功';
-          $('#testDuration').textContent = duration;
-          $('#testOutput').textContent = JSON.stringify(result, null, 2);
-          $('#testEmpty').style.display = 'none';
-          $('#testResult').style.display = 'block';
+          const raw = JSON.stringify(result, null, 2);
           if (result.mode === 'async_task' && result.task) {
+            renderTestResult('pending', {
+              title: '任务已创建',
+              subtitle: '正在自动查询任务结果...',
+              model,
+              mode: '异步任务',
+              duration,
+              raw
+            });
             renderTestTaskPreview(result.task, selectedModel.modality === 'image' ? '生图任务已创建，正在自动等待图片结果...' : '任务已创建，正在自动等待结果...');
             activeTestTaskId = result.task.id;
             activeTestTaskPoll = setTimeout(() => pollTestTask(result.task.id), 1200);
             await load();
+          } else {
+            const answer = testAnswerFromResult(result);
+            const title = result.mode === 'stream' ? '流式测试完成' : '测试成功';
+            renderTestResult('success', {
+              title,
+              subtitle: model + ' · ' + (result.mode === 'stream' ? '流式响应' : '同步响应'),
+              answer,
+              answerTitle: '模型回答',
+              raw,
+              model,
+              mode: result.mode === 'stream' ? '流式' : '同步',
+              duration: result.duration_ms ?? duration
+            });
           }
         } catch (error) {
           const duration = Date.now() - startTime;
-          $('#testStatus').textContent = '失败';
-          $('#testDuration').textContent = duration;
-          $('#testPreview').innerHTML = '';
-          $('#testOutput').textContent = error.message;
-         $('#testEmpty').style.display = 'none';
-         $('#testResult').style.display = 'block';
-       } finally {
-         $('#testSubmit').disabled = false;
-       }
-     });
+          renderTestResult('fail', {
+            title: '测试失败',
+            subtitle: error.message || '请求未成功完成',
+            answer: error.message || String(error),
+            answerTitle: '错误信息',
+            raw: error.message || String(error),
+            model,
+            mode: isText ? $('#testMode').value : '异步任务',
+            duration
+          });
+        } finally {
+          syncTestSubmit(false);
+        }
+      });
 
      $('#testAdvanced').addEventListener('change', () => {
        const checked = $('#testAdvanced').checked;
@@ -2681,6 +2850,35 @@ Content-Type: application/json</code></pre></div>
        $('#testInputJson').value = '';
        updateTestFormForModel();
      });
+
+      $('#testPrompt').addEventListener('input', updateTestPromptCount);
+      updateTestPromptCount();
+
+      $('#testClear').addEventListener('click', () => {
+        clearTestTaskPoll();
+        $('#testPrompt').value = '';
+        updateTestPromptCount();
+        $('#testResult').style.display = 'none';
+        $('#testEmpty').style.display = 'block';
+        $('#testEmpty').textContent = '执行测试后将显示结果';
+        $('#testPreview').innerHTML = '';
+        $('#testAnswer').style.display = 'none';
+        $('#testOutput').textContent = '';
+        $('#testCopyResult').style.display = 'none';
+        $('#testRaw').open = false;
+      });
+
+      $('#testCopyResult').addEventListener('click', async () => {
+        const btn = $('#testCopyResult');
+        try {
+          await navigator.clipboard.writeText($('#testOutput').textContent || '');
+          btn.innerHTML = '<i class="ri-check-line"></i> 已复制';
+          setTimeout(() => { btn.innerHTML = '<i class="ri-file-copy-line"></i> 复制结果'; }, 1600);
+        } catch {
+          btn.innerHTML = '<i class="ri-error-warning-line"></i> 复制失败';
+          setTimeout(() => { btn.innerHTML = '<i class="ri-file-copy-line"></i> 复制结果'; }, 1600);
+        }
+      });
 
     $('#keyForm').addEventListener('submit', async (event) => {
       event.preventDefault();
