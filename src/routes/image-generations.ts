@@ -7,6 +7,7 @@ import type { AuthContext, CredentialLimit, Env, GatewayConfig, ImageGenerationR
 import { readJsonObject, requireString, resolveImageInputs, resolveImageInput } from "../utils/request";
 import { rewriteModelInJsonResponse } from "../utils/model-rewrite";
 import { resolveImageSize } from "../utils/image-size";
+import { applyWatermarkConfig } from "../utils/image-watermark";
 import { userEnabledModelAllows } from "../utils/model-access";
 
 export async function handleImageGenerations(
@@ -164,7 +165,7 @@ export async function handleImageGenerations(
       }
 
       const credential = resolveProviderCredential(env, candidateRoute, picked.credential.credential_id);
-      const requestBody = { ...body, model: candidate };
+      const requestBody = applyWatermarkConfig({ ...body, model: candidate }, candidateRoute);
 
       const candidateResponse = await adapter.imageGenerations(
         requestBody as ImageGenerationRequest,

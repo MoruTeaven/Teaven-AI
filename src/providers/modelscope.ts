@@ -56,6 +56,7 @@ const MANIFEST: ProviderPluginManifest = {
           aliases: ["guidance"]
         },
         { name: "seed", type: "integer", description: "随机种子", maps_to: "seed" },
+        { name: "watermark", type: "boolean", description: "水印开关，由模型配置注入或用户显式传入", maps_to: "watermark" },
         {
           name: "image",
           type: "string",
@@ -345,6 +346,11 @@ function buildImageRequest(request: ImageGenerationRequest, providerModel: strin
   const seed = numberParam(request.seed, providerParams.seed);
   if (seed !== undefined) {
     upstreamRequest.seed = seed;
+  }
+
+  const watermark = request.watermark ?? providerParams.watermark;
+  if (typeof watermark === "boolean") {
+    upstreamRequest.watermark = watermark;
   }
 
   const loras = request.loras ?? providerParams.loras;

@@ -10,6 +10,7 @@ import { createId } from "../utils/ids";
 import { optionalHttpsUrl, readJsonObject, requireString, resolveImageInputs, resolveImageInput } from "../utils/request";
 import { rewriteModelInJsonResponse } from "../utils/model-rewrite";
 import { resolveImageSize } from "../utils/image-size";
+import { applyWatermarkConfig } from "../utils/image-watermark";
 import { userEnabledModelAllows } from "../utils/model-access";
 
 interface UpstreamCallResult {
@@ -160,6 +161,8 @@ export async function handleAsyncImageGenerations(
   const usedRoute = selection.route;
   const usedAlias = selection.usedAlias;
   const usedCredentialRef = selection.credentialRef;
+  // 水印按最终选中的模型配置注入；用户显式传入的值保持不变。
+  const finalProviderBody = applyWatermarkConfig(providerBody, usedRoute);
   const now = new Date().toISOString();
   const task: AsyncTaskRecord = {
     id: createId("task"),
@@ -182,7 +185,7 @@ export async function handleAsyncImageGenerations(
       config: usedRoute.config
     },
     status: "queued",
-    input: { ...providerBody, model: usedAlias },
+    input: { ...finalProviderBody, model: usedAlias },
     store_output: storeOutput,
     storage_ttl_seconds: storageTtlSeconds,
     output_expires_at: null,

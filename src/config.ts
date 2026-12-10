@@ -311,6 +311,7 @@ export function listModels(config: GatewayConfig): ModelConfig[] {
           price: upstreamModel.price,
           price_unit: upstreamModel.price_unit,
           custom_fields: upstreamModel.custom_fields,
+          watermark: upstreamModel.watermark,
           routes: [route]
         });
       }
@@ -410,6 +411,9 @@ export function validateGatewayConfig(config: GatewayConfig): void {
         throw new Error(`model ${model.alias} 的 reasoning_type 无效`);
       }
       validateCustomFields(`model ${model.alias}`, model.custom_fields);
+      if (model.watermark !== undefined && typeof model.watermark !== "boolean") {
+        throw new Error(`model ${model.alias} 的 watermark 必须是布尔值`);
+      }
 
       const existing = aliases.get(model.alias);
       const supportsStream = model.supports_stream !== false;
@@ -624,6 +628,7 @@ function toProviderRoute(upstream: UpstreamConfig, model: UpstreamModelConfig): 
     config: upstream.config,
     upstream_custom_fields: upstream.custom_fields,
     model_custom_fields: model.custom_fields,
+    watermark: model.watermark,
     modality: model.modality,
     reasoning_type: model.reasoning_type || "standard",
     supports_stream: model.supports_stream !== false,

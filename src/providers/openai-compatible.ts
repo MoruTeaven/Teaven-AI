@@ -32,6 +32,7 @@ const MANIFEST: ProviderPluginManifest = {
         { name: "response_format", type: "string", default: "url", description: "图片返回格式", maps_to: "response_format" },
         { name: "quality", type: "string", description: "图片质量，具体取值由上游模型决定", maps_to: "quality" },
         { name: "style", type: "string", description: "图片风格，具体取值由上游模型决定", maps_to: "style" },
+        { name: "watermark", type: "boolean", description: "水印开关，由模型配置注入或用户显式传入", maps_to: "watermark" },
         { name: "provider_params", type: "object", description: "OpenAI 兼容上游原生参数透传区" }
       ]
     }
@@ -130,6 +131,7 @@ async function forwardImageEdit(
   if (count) formData.append("n", String(count));
   if (request.response_format) formData.append("response_format", request.response_format);
   if (typeof request.strength === "number") formData.append("strength", String(request.strength));
+  if (typeof request.watermark === "boolean") formData.append("watermark", String(request.watermark));
 
   const upstream = await fetch(upstreamUrl, {
     method: "POST",

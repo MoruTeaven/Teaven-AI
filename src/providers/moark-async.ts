@@ -29,6 +29,7 @@ const MANIFEST: ProviderPluginManifest = {
         { name: "guidance_scale", type: "number", default: 1.0, description: "提示词引导强度", maps_to: "cfg_scale", aliases: ["cfg_scale"] },
         { name: "negative_prompt", type: "string", default: "", description: "反向提示词", maps_to: "negative_prompt" },
         { name: "seed", type: "integer", description: "随机种子", maps_to: "seed" },
+        { name: "watermark", type: "boolean", description: "水印开关，由模型配置注入或用户显式传入", maps_to: "watermark" },
         { name: "provider_params", type: "object", description: "Moark 原生参数透传区" }
       ]
     }
@@ -142,7 +143,8 @@ function buildMoarkImageRequest(request: ImageGenerationRequest, providerModel: 
     cfg_scale: numberParam(request.guidance_scale, request.cfg_scale, providerParams.cfg_scale) ?? 1.0,
     negative_prompt: stringParam(request.negative_prompt, providerParams.negative_prompt) ?? "",
     seed: numberParam(request.seed, providerParams.seed),
-    lora_weights: request.lora_weights ?? providerParams.lora_weights
+    lora_weights: request.lora_weights ?? providerParams.lora_weights,
+    watermark: request.watermark ?? providerParams.watermark
   };
 
   const width = numberParam(request.width, providerParams.width);

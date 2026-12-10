@@ -147,6 +147,11 @@ export interface UpstreamModelConfig {
    * 不能覆盖 model / messages / stream 等网关核心字段。
    */
   custom_fields?: Record<string, unknown>;
+  /**
+   * 图片模型的水印开关：true=开启，false=关闭，未配置=沿用上游默认行为。
+   * 生图请求中会注入 watermark 字段，用户请求中的同名字段优先级更高。
+   */
+  watermark?: boolean;
 }
 
 export interface UpstreamConfig {
@@ -183,6 +188,8 @@ export interface ProviderRouteConfig {
   upstream_custom_fields?: Record<string, unknown>;
   /** 模型级自定义字段（转发时注入请求体，优先于上游级） */
   model_custom_fields?: Record<string, unknown>;
+  /** 图片模型的水印开关，生图请求注入 watermark 字段 */
+  watermark?: boolean;
   modality: Modality;
   reasoning_type?: ReasoningType;
   supports_stream?: boolean;
@@ -212,6 +219,8 @@ export interface ModelConfig {
   price_unit?: PriceUnit;
   /** 模型级自定义字段（与首个路由保持一致，便于后台展示） */
   custom_fields?: Record<string, unknown>;
+  /** 图片模型的水印开关（与首个路由保持一致，便于后台展示） */
+  watermark?: boolean;
   routes: ProviderRouteConfig[];
 }
 
@@ -298,6 +307,8 @@ export interface ImageGenerationRequest {
   response_format?: "url" | "b64_json";
   /** 图片风格 */
   style?: string;
+  /** 是否添加水印；未配置时由模型配置决定，再交由上游默认 */
+  watermark?: boolean;
   /** Provider 原生参数透传区 */
   provider_params?: Record<string, unknown>;
   [key: string]: unknown;
