@@ -3325,8 +3325,8 @@ const ADMIN_APP_HTML = `<!doctype html>
       function imageOutputSrc(item) {
         if (isSafeMediaUrl(item.url)) return item.url;
         var value = String(item.b64_json || '');
-        if (/^data:image\//i.test(value)) return value;
-        if (/^[a-z0-9+/=\r\n]+$/i.test(value)) return 'data:image/png;base64,' + value;
+        if (/^data:image\\//i.test(value)) return value;
+        if (/^[a-z0-9+/=\\r\\n]+$/i.test(value)) return 'data:image/png;base64,' + value;
         return 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=';
       }
 
@@ -3339,7 +3339,7 @@ const ADMIN_APP_HTML = `<!doctype html>
         // 协议相对 URL（//host）会继承当前协议，可能被伪装，拒绝
         if (trimmed.charAt(0) === '/' && trimmed.charAt(1) === '/') return false;
         if (trimmed.charAt(0) === '/') return true;
-        if (/^data:image\//i.test(trimmed)) return true;
+        if (/^data:image\\//i.test(trimmed)) return true;
         if (/^blob:/i.test(trimmed)) return true;
         try {
           var protocol = new URL(trimmed).protocol;
