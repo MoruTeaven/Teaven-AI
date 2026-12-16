@@ -1595,7 +1595,7 @@ function renderAccountAppHtml(env: Env): string {
         </div>
         <div class="topbar-info">
           <h2 id="page-title">仪表盘</h2>
-          <p class="subtitle"><span id="subtitle"></span> · <span id="status">正在载入账户信息...</span></p>
+          <p class="subtitle"><span id="subtitle"></span> · <span id="status" role="status" aria-live="polite">正在载入账户信息...</span></p>
         </div>
         <div class="toolbar">
           <button id="refresh" class="secondary" type="button"><i class="ri-refresh-line"></i> 刷新</button>
@@ -1920,6 +1920,8 @@ Content-Type: application/json</code></pre></div>
     let lastAutoRefreshAt = Date.now();
     let activeTestTaskPoll = null;
     let activeTestTaskId = null;
+    let testController = null;
+    let lastFocused = null;
     const $ = (selector) => document.querySelector(selector);
     const fmt = new Intl.NumberFormat('zh-CN');
     const pageTitles = { dashboard: '仪表盘', profile: '个人资料', 'api-keys': 'API Key', models: '可用模型', test: '测试体验', 'api-docs': '接口文档', usage: '用量统计', tasks: '任务管理' };
@@ -1931,9 +1933,14 @@ Content-Type: application/json</code></pre></div>
     async function api(path, options = {}) {
       const response = await fetch(path, {
         ...options,
+        signal: options.signal,
         headers: { 'Content-Type': 'application/json', ...(options.headers || {}) }
       });
       const data = await response.json().catch(() => ({}));
+      if (response.status === 401) {
+        location.assign('/account/login');
+        throw new Error('登录已过期，请重新登录');
+      }
       if (!response.ok) throw new Error(data.error?.message || '请求失败');
       return data;
     }
@@ -1945,6 +1952,9 @@ Content-Type: application/json</code></pre></div>
 
     function refreshAfterTabSwitch() {
       if (document.visibilityState !== 'visible') return;
+      // 用户正在表单里输入时跳过自动刷新，避免输入被重绘覆盖
+      const active = document.activeElement;
+      if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT')) return;
       const now = Date.now();
       if (now - lastAutoRefreshAt < 1000) return;
       lastAutoRefreshAt = now;
@@ -2241,8 +2251,6 @@ Content-Type: application/json</code></pre></div>
         }
         const rawEl = $('#testOutput');
         if (rawEl) rawEl.textContent = raw || '';
-        if ($('#testStatus')) $('#testStatus').textContent = title;
-        if ($('#testDuration') && options.duration !== undefined) $('#testDuration').textContent = options.duration;
         $('#testEmpty').style.display = 'none';
         $('#testResult').style.display = 'block';
         $('#testCopyResult').style.display = raw ? 'inline-flex' : 'none';
@@ -2657,6 +2665,7 @@ Content-Type: application/json</code></pre></div>
       keyModal.classList.add('open');
       keyModal.setAttribute('aria-hidden', 'false');
       document.body.classList.add('modal-open');
+      lastFocused = document.activeElement;
       $('#keyName').focus();
     }
 
@@ -2664,6 +2673,7 @@ Content-Type: application/json</code></pre></div>
       keyModal.classList.remove('open');
       keyModal.setAttribute('aria-hidden', 'true');
       document.body.classList.remove('modal-open');
+      restoreFocus();
     }
 
     async function openTaskDetailModal(taskId) {
@@ -2672,6 +2682,7 @@ Content-Type: application/json</code></pre></div>
       taskModal.classList.add('open');
       taskModal.setAttribute('aria-hidden', 'false');
       document.body.classList.add('modal-open');
+      lastFocused = document.activeElement;
 
       try {
         const data = await api('/account/api/tasks/' + encodeURIComponent(taskId));
@@ -2687,6 +2698,14 @@ Content-Type: application/json</code></pre></div>
       taskModal.classList.remove('open');
       taskModal.setAttribute('aria-hidden', 'true');
       document.body.classList.remove('modal-open');
+      restoreFocus();
+    }
+
+    function restoreFocus() {
+      if (lastFocused && document.contains(lastFocused)) {
+        try { lastFocused.focus(); } catch (error) {}
+      }
+      lastFocused = null;
     }
 
     function renderTaskDetailModalBody(task) {
@@ -2766,6 +2785,8 @@ Content-Type: application/json</code></pre></div>
         const isText = selectedModel.modality === 'text';
         const prompt = $('#testPrompt').value;
         clearTestTaskPoll();
+        if (testController) { try { testController.abort(); } catch (error) {} testController = null; }
+        testController = new AbortController();
 
         $('#testPreview').innerHTML = '';
         syncTestSubmit(true);
@@ -2791,7 +2812,8 @@ Content-Type: application/json</code></pre></div>
           }
           const result = await api('/account/api/test', {
             method: 'POST',
-            body: JSON.stringify(body)
+            body: JSON.stringify(body),
+            signal: testController.signal
           });
 
           const duration = Date.now() - startTime;
@@ -2824,6 +2846,7 @@ Content-Type: application/json</code></pre></div>
             });
           }
         } catch (error) {
+          if (error && error.name === 'AbortError') { testController = null; return; }
           const duration = Date.now() - startTime;
           renderTestResult('fail', {
             title: '测试失败',
@@ -2836,6 +2859,7 @@ Content-Type: application/json</code></pre></div>
             duration
           });
         } finally {
+          testController = null;
           syncTestSubmit(false);
         }
       });
@@ -2856,6 +2880,8 @@ Content-Type: application/json</code></pre></div>
 
       $('#testClear').addEventListener('click', () => {
         clearTestTaskPoll();
+        if (testController) { try { testController.abort(); } catch (error) {} testController = null; }
+        syncTestSubmit(false);
         $('#testPrompt').value = '';
         updateTestPromptCount();
         $('#testResult').style.display = 'none';
@@ -2882,17 +2908,33 @@ Content-Type: application/json</code></pre></div>
 
     $('#keyForm').addEventListener('submit', async (event) => {
       event.preventDefault();
-      const permanent = $('#keyPermanent').checked;
-      const allModels = $('#keyAllModels').checked;
-      const allowedModels = allModels ? [] : Array.from($('#keyModels').selectedOptions).map((option) => option.value);
-      const expiresAt = permanent ? null : ($('#keyExpires').value ? new Date($('#keyExpires').value).toISOString() : null);
-      $('#secretBox').style.display = 'none';
-      $('#secretBox').innerHTML = '';
-      const created = await api('/account/api/api-keys', { method: 'POST', body: JSON.stringify({ name: $('#keyName').value, allowed_models: allowedModels, expires_at: expiresAt }) });
-      $('#secretBox').style.display = 'block';
-      $('#secretBox').innerHTML = '<strong>密钥已创建，请立即复制：</strong><p><code>' + escapeHtml(created.secret) + '</code></p><button class="compact" id="copySecret">复制</button><p class="muted">' + escapeHtml(created.warning) + '</p>';
-      $('#copySecret').addEventListener('click', () => navigator.clipboard?.writeText(created.secret));
-      await load();
+      const submitBtn = event.target.querySelector('button[type="submit"]');
+      if (submitBtn) submitBtn.disabled = true;
+      try {
+        const permanent = $('#keyPermanent').checked;
+        const allModels = $('#keyAllModels').checked;
+        const allowedModels = allModels ? [] : Array.from($('#keyModels').selectedOptions).map((option) => option.value);
+        const expiresAt = permanent ? null : ($('#keyExpires').value ? new Date($('#keyExpires').value).toISOString() : null);
+        $('#secretBox').style.display = 'none';
+        $('#secretBox').innerHTML = '';
+        const created = await api('/account/api/api-keys', { method: 'POST', body: JSON.stringify({ name: $('#keyName').value, allowed_models: allowedModels, expires_at: expiresAt }) });
+        $('#secretBox').style.display = 'block';
+        $('#secretBox').innerHTML = '<strong>密钥已创建，请立即复制：</strong><p><code>' + escapeHtml(created.secret) + '</code></p><button class="compact" id="copySecret" type="button">复制</button><p class="muted">' + escapeHtml(created.warning) + '</p>';
+        const copyBtn = $('#copySecret');
+        if (copyBtn) copyBtn.addEventListener('click', async () => {
+          try {
+            await navigator.clipboard.writeText(created.secret);
+            $('#status').textContent = '密钥已复制到剪贴板';
+          } catch {
+            $('#status').textContent = '复制失败，请手动选中密钥文本复制';
+          }
+        });
+        await load();
+      } catch (error) {
+        $('#status').textContent = '创建密钥失败：' + (error.message || '未知错误');
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
+      }
     });
 
     $('#keyPermanent').addEventListener('change', () => {
@@ -2955,6 +2997,10 @@ Content-Type: application/json</code></pre></div>
     });
 
     document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && $('#sidebar') && $('#sidebar').classList.contains('open')) {
+        closeMobileNav();
+        return;
+      }
       if (event.key === 'Escape' && keyModal.classList.contains('open')) {
         closeKeyModal();
         return;

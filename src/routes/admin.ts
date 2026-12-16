@@ -2234,6 +2234,7 @@ const ADMIN_APP_HTML = `<!doctype html>
       --panel-muted: #f3f4f6;
       --line: #e5e7eb;
       --line-strong: #d1d5db;
+      --border: #e5e7eb;
       --text: #111827;
       --muted: #6b7280;
       --muted-2: #9ca3af;
@@ -2263,6 +2264,7 @@ const ADMIN_APP_HTML = `<!doctype html>
       --panel-muted: #1c1c1f;
       --line: #27272a;
       --line-strong: #3f3f46;
+      --border: #27272a;
       --text: #fafafa;
       --muted: #a1a1aa;
       --muted-2: #71717a;
@@ -2381,7 +2383,10 @@ const ADMIN_APP_HTML = `<!doctype html>
     .sidebar-note { padding: 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel-muted); color: var(--muted); font-size: 12px; line-height: 1.5; }
     .sidebar-actions { display: grid; gap: 4px; padding-top: 8px; border-top: 1px solid var(--line); }
     .sidebar-actions button { font-size: 13px; justify-content: flex-start; }
-    .layout.collapsed .brand-copy, .layout.collapsed .nav span, .layout.collapsed .sidebar-footer { display: none; }
+    .layout.collapsed .brand-copy, .layout.collapsed .nav span { display: none; }
+    .layout.collapsed .sidebar-footer { display: grid; }
+    .layout.collapsed .sidebar-actions button { justify-content: center; padding: 0; }
+    .layout.collapsed .sidebar-actions button span { display: none; }
     .layout.collapsed .brand { justify-content: center; padding-inline: 0; }
     .layout.collapsed .nav a { justify-content: center; padding-inline: 0; }
     .content { min-width: 0; padding: 24px 32px 48px; }
@@ -2491,6 +2496,8 @@ const ADMIN_APP_HTML = `<!doctype html>
     .task-events-table { margin: 0; min-width: 760px; table-layout: fixed; }
     .task-events-table td { word-break: break-word; }
     .task-json-block { margin-top: 4px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); font-size: 12px; max-height: 180px; overflow: auto; }
+    .task-json-block.danger { border-color: var(--danger); color: var(--danger); background: var(--danger-soft); }
+    .muted-label.danger { color: var(--danger); }
     .image-preview-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
     .image-preview-card { overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); transition: border-color 150ms var(--ease); }
     .image-preview-card:hover { border-color: var(--line-strong); }
@@ -2582,7 +2589,7 @@ const ADMIN_APP_HTML = `<!doctype html>
       <div class="sidebar-footer">
         <div class="sidebar-actions">
           <button id="theme-toggle" class="secondary" type="button"><i class="ri-contrast-2-line"></i><span>切换主题</span></button>
-          <form action="/admin/logout" method="post"><button class="secondary" type="submit" style="width: 100%;">退出登录</button></form>
+          <form action="/admin/logout" method="post"><button class="secondary" type="submit" style="width: 100%;"><i class="ri-logout-box-r-line"></i><span>退出登录</span></button></form>
         </div>
       </div>
     </aside>
@@ -2595,7 +2602,7 @@ const ADMIN_APP_HTML = `<!doctype html>
         <div class="topbar-info">
           <div class="breadcrumb"><span>后台管理</span><i class="ri-arrow-right-s-line"></i><strong id="breadcrumb-section">仪表盘</strong><span>/admin</span></div>
           <h2 id="page-title">仪表盘</h2>
-          <p id="status" class="subtitle">正在加载管理后台...</p>
+          <p id="status" class="subtitle" role="status" aria-live="polite">正在加载管理后台...</p>
         </div>
         <div class="toolbar">
           <button id="refresh" class="secondary" type="button"><i class="ri-refresh-line"></i>刷新</button>
@@ -2758,7 +2765,7 @@ const ADMIN_APP_HTML = `<!doctype html>
           <label>状态<select id="upstream-admin-status"><option value="active">启用</option><option value="degraded">降级</option><option value="disabled">停用</option></select></label>
           <label style="grid-column: 1 / -1;">自定义字段（JSON 对象，作用于该上游所有模型）<textarea id="upstream-admin-custom-fields" rows="4" placeholder='{"app_id":"xxx","enable_thinking":true}' style="width:100%;font-family:monospace;resize:vertical;"></textarea><span class="muted" style="font-size:11px;">注入到上游请求体；模型级自定义字段优先级更高，用户请求同名字段优先级最高。model / messages / stream 不可覆盖。</span></label>
         </div>
-        <div class="credentials-pool-panel" style="margin-top: 18px; border-top: 1px dashed var(--border, #ddd); padding-top: 14px;">
+        <div class="credentials-pool-panel" style="margin-top: 18px; border-top: 1px dashed var(--line); padding-top: 14px;">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 8px;">
             <div>
               <strong>多凭证池（加权随机 + 配额）</strong>
@@ -2915,6 +2922,18 @@ const ADMIN_APP_HTML = `<!doctype html>
       var titles = { dashboard: '仪表盘', upstreams: '上游管理', models: '模型管理', 'model-groups': '模型分组', users: '用户管理', usage: '模型用量', tasks: '任务管理', config: '配置工具', settings: '站点设置' };
       var statusEl = document.getElementById('status');
       var lastAutoRefreshAt = Date.now();
+      var writeInFlight = false;
+      // 写操作统一包装：防重复提交 + 按钮禁用 + 失败兜底提示
+      function runWrite(button, fn) {
+        if (writeInFlight) return;
+        writeInFlight = true;
+        if (button) button.disabled = true;
+        setStatus('正在处理...', '');
+        Promise.resolve()
+          .then(fn)
+          .catch(function (error) { setStatus(error.message || String(error), 'error'); })
+          .then(function () { writeInFlight = false; if (button) button.disabled = false; });
+      }
       var savedTheme = localStorage.getItem('teaven_admin_theme');
       var theme = savedTheme || (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
       document.documentElement.setAttribute('data-theme', theme);
@@ -2932,9 +2951,9 @@ const ADMIN_APP_HTML = `<!doctype html>
           if (modal) closeModal(modal.id);
         });
       });
-      document.addEventListener('keydown', function (event) { if (event.key === 'Escape') closeModal(); });
+      document.addEventListener('keydown', function (event) { if (event.key === 'Escape') { closeModal(); closeMobileNav(); } });
       document.getElementById('theme-toggle').addEventListener('click', toggleTheme);
-      document.getElementById('refresh').addEventListener('click', loadAll);
+      document.getElementById('refresh').addEventListener('click', function () { runWrite(this, loadAll); });
       var sidebarCollapse = document.getElementById('sidebar-collapse');
       var mobileMenu = document.getElementById('mobile-menu');
       var mobileBackdrop = document.getElementById('mobile-backdrop');
@@ -2951,7 +2970,7 @@ const ADMIN_APP_HTML = `<!doctype html>
       document.getElementById('open-upstream-modal').addEventListener('click', function () { resetUpstreamForm(); openModal('upstream-modal', 'upstream-modal-title', '添加上游'); });
       document.getElementById('open-model-modal').addEventListener('click', function () { resetModelForm(); openModal('model-modal', 'model-modal-title', '添加模型'); });
       document.getElementById('open-user-modal').addEventListener('click', function () { resetUserForm(); openModal('user-modal', 'user-modal-title', '添加用户'); });
-      document.getElementById('save-model-form').addEventListener('click', saveModelFromForm);
+      document.getElementById('save-model-form').addEventListener('click', function () { runWrite(this, saveModelFromForm); });
       document.getElementById('model-modality').addEventListener('change', function () { toggleImageModeField(this.value); toggleImageSizesSection(this.value); toggleStreamField(this.value); });
       document.getElementById('image-size-add').addEventListener('click', function () { appendImageSizeRow({ name: '', width: 1024, height: 1024, quality: '' }); });
       document.getElementById('image-sizes-list').addEventListener('click', function (event) {
@@ -2960,11 +2979,11 @@ const ADMIN_APP_HTML = `<!doctype html>
         var row = remove.closest('[data-image-size-row]');
         if (row) row.remove();
       });
-      document.getElementById('save-model-json').addEventListener('click', saveModelFromJson);
-      document.getElementById('reset-models').addEventListener('click', resetModels);
+      document.getElementById('save-model-json').addEventListener('click', function () { runWrite(this, saveModelFromJson); });
+      document.getElementById('reset-models').addEventListener('click', function () { runWrite(this, resetModels); });
       document.getElementById('open-group-modal').addEventListener('click', function () { resetGroupForm(); openModal('model-group-modal', 'model-group-modal-title', '添加分组'); });
-      document.getElementById('init-default-groups').addEventListener('click', initDefaultGroups);
-      document.getElementById('save-group-form').addEventListener('click', saveGroupFromForm);
+      document.getElementById('init-default-groups').addEventListener('click', function () { runWrite(this, initDefaultGroups); });
+      document.getElementById('save-group-form').addEventListener('click', function () { runWrite(this, saveGroupFromForm); });
       document.getElementById('group-add-member').addEventListener('click', function () { appendGroupMemberRow({ alias: '', weight: 1 }); refreshGroupFallbackOptions(); });
       document.getElementById('group-modality').addEventListener('change', function () { refreshGroupMemberOptions(); refreshGroupFallbackOptions(); });
       document.getElementById('model-groups-list').addEventListener('click', handleGroupAction);
@@ -2975,17 +2994,17 @@ const ADMIN_APP_HTML = `<!doctype html>
         if (row) row.remove();
         refreshGroupFallbackOptions();
       });
-      document.getElementById('save-upstream-form').addEventListener('click', saveUpstreamFromForm);
+      document.getElementById('save-upstream-form').addEventListener('click', function () { runWrite(this, saveUpstreamFromForm); });
       document.getElementById('reset-upstream-form').addEventListener('click', resetUpstreamForm);
       document.getElementById('add-credential-btn').addEventListener('click', addCredential);
       document.getElementById('upstream-credentials-list').addEventListener('click', handleCredentialsListClick);
-      document.getElementById('create-user').addEventListener('click', createUser);
+      document.getElementById('create-user').addEventListener('click', function () { runWrite(this, createUser); });
       document.getElementById('reveal-key-confirm').addEventListener('click', revealApiKey);
-      document.getElementById('load-tasks').addEventListener('click', loadTasks);
+      document.getElementById('load-tasks').addEventListener('click', function () { runWrite(this, loadTasks); });
       document.getElementById('fill-current-config').addEventListener('click', fillCurrentConfig);
       document.getElementById('validate-config').addEventListener('click', validateConfig);
-      document.getElementById('save-settings').addEventListener('click', saveSettings);
-      document.getElementById('clear-settings').addEventListener('click', clearSettings);
+      document.getElementById('save-settings').addEventListener('click', function () { runWrite(this, saveSettings); });
+      document.getElementById('clear-settings').addEventListener('click', function () { runWrite(this, clearSettings); });
       document.getElementById('models-list').addEventListener('click', handleModelAction);
       document.getElementById('upstreams-list').addEventListener('click', handleUpstreamAction);
       document.getElementById('users-list').addEventListener('click', handleUserAction);
@@ -3017,7 +3036,10 @@ const ADMIN_APP_HTML = `<!doctype html>
       async function loadAll() {
         try {
           setStatus('正在刷新...', '');
-          var results = await Promise.all([api('/admin/api/overview'), api('/admin/api/config'), api('/admin/api/models'), api('/admin/api/users'), api('/admin/api/usage'), api('/admin/api/tasks?limit=50'), api('/admin/api/model-groups')]);
+          var tasksParams = '?limit=' + (value('task-limit') || 50);
+          if (value('task-status')) tasksParams += '&status=' + encodeURIComponent(value('task-status'));
+          if (value('task-query')) tasksParams += '&q=' + encodeURIComponent(value('task-query'));
+          var results = await Promise.all([api('/admin/api/overview'), api('/admin/api/config'), api('/admin/api/models'), api('/admin/api/users'), api('/admin/api/usage'), api('/admin/api/tasks' + tasksParams), api('/admin/api/model-groups')]);
           state.overview = results[0];
           state.config = results[1];
           state.models = results[2].data || [];
@@ -3035,6 +3057,7 @@ const ADMIN_APP_HTML = `<!doctype html>
 
       function refreshAfterTabSwitch() {
         if (document.visibilityState !== 'visible') return;
+        if (writeInFlight || document.querySelector('.modal.open')) return;
         var now = Date.now();
         if (now - lastAutoRefreshAt < 1000) return;
         lastAutoRefreshAt = now;
@@ -3205,7 +3228,7 @@ const ADMIN_APP_HTML = `<!doctype html>
               '<div class="entity-row"><span>组织</span><code>' + esc(user.organization_id) + '</code></div>' +
               (user.nickname ? '<div class="entity-row"><span>昵称</span><strong>' + esc(user.nickname) + '</strong></div>' : '') +
             '</div>' +
-            '<div class="actions entity-actions"><button type="button" class="secondary compact" data-user-toggle="' + esc(user.id) + '">' + (user.status === 'active' ? '禁用' : '启用') + '</button>' + (user.status === 'active' ? '<button type="button" class="compact" data-user-impersonate="' + esc(user.id) + '" style="background:var(--accent);color:#052e1d;margin-left:4px;">登录为</button>' : '') + '</div>' +
+            '<div class="actions entity-actions"><button type="button" class="secondary compact" data-user-toggle="' + esc(user.id) + '">' + (user.status === 'active' ? '禁用' : '启用') + '</button>' + (user.status === 'active' ? '<button type="button" class="compact" data-user-impersonate="' + esc(user.id) + '" style="background:var(--accent);color:var(--panel);margin-left:4px;">登录为</button>' : '') + '</div>' +
           '</article>';
         }).join('') : '<div class="empty">暂无用户。</div>';
         document.getElementById('keys-list').innerHTML = state.apiKeys.length ? state.apiKeys.map(function (key) {
@@ -3293,8 +3316,7 @@ const ADMIN_APP_HTML = `<!doctype html>
       function renderTaskJsonSection(label, value, danger) {
         if (!value) return '';
         var content = typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value);
-        var style = danger ? ' style="border-color:var(--danger);color:var(--danger);background:rgba(251,113,133,0.05);"' : '';
-        return '<div><span class="muted-label"' + (danger ? ' style="color:var(--danger);"' : '') + '>' + esc(label) + '</span><pre class="task-json-block"' + style + '>' + esc(content) + '</pre></div>';
+        return '<div><span class="muted-label' + (danger ? ' danger' : '') + '">' + esc(label) + '</span><pre class="task-json-block' + (danger ? ' danger' : '') + '>' + esc(content) + '</pre></div>';
       }
 
       function renderTaskOutputPreview(task) {
@@ -3467,7 +3489,7 @@ const ADMIN_APP_HTML = `<!doctype html>
         await saveModel(model, state.editingModelAlias);
         closeModal('model-modal');
       }
-      async function saveModelFromJson() { var model = JSON.parse(document.getElementById('model-json').value); await saveModel(model, model.original_alias || state.editingModelAlias || null); }
+      async function saveModelFromJson() { var model; try { model = JSON.parse(document.getElementById('model-json').value); } catch (error) { setStatus('模型 JSON 不是合法 JSON：' + error.message, 'error'); return; } await saveModel(model, model.original_alias || state.editingModelAlias || null); }
       async function saveModel(model, originalAlias) { var path = originalAlias ? '/admin/api/models/' + encodeURIComponent(originalAlias) : '/admin/api/models'; var method = originalAlias ? 'PUT' : 'POST'; await api(path, { method: method, body: JSON.stringify({ model: model }) }); state.editingModelAlias = null; await loadAll(); setStatus('模型已保存：' + model.alias, 'ok'); }
       async function resetModels() { if (!confirm('确定重置模型配置？')) return; await api('/admin/api/models/reset', { method: 'POST' }); document.getElementById('model-json').value = ''; await loadAll(); setStatus('模型配置已重置。', 'ok'); }
 
@@ -3737,7 +3759,7 @@ const ADMIN_APP_HTML = `<!doctype html>
             '<button class="compact danger" type="button" data-cred-limit-remove="' + index + '" data-limit-idx="' + lIdx + '">删除</button>' +
           '</div>';
         }).join('');
-        return '<div class="credential-row" data-cred-row="' + index + '" style="border:1px solid var(--border, #ddd); border-radius:6px; padding:10px; margin-bottom:10px;">' +
+        return '<div class="credential-row" data-cred-row="' + index + '" style="border:1px solid var(--line); border-radius:6px; padding:10px; margin-bottom:10px;">' +
           '<div style="display:grid; grid-template-columns: 1fr 2fr 80px 100px auto; gap:6px; align-items:end;">' +
             '<div><label style="font-size:11px;">跟踪 ID<input class="cred-id" data-cred="' + index + '" value="' + esc(cred.id) + '" placeholder="key1"></label></div>' +
             '<div><label style="font-size:11px;">API Key（env:SECRET_NAME）<input class="cred-secret" data-cred="' + index + '" value="' + esc(cred.credential_id) + '" placeholder="env:OPENAI_COMPATIBLE_API_KEY 或直接填写 sk-..."></label></div>' +
@@ -3982,17 +4004,17 @@ const ADMIN_APP_HTML = `<!doctype html>
         var view = event.target.closest('[data-model-view]'); var edit = event.target.closest('[data-model-edit]'); var del = event.target.closest('[data-model-delete]');
         if (view) { viewModel(view.getAttribute('data-model-view')); return; }
         if (edit) { fillModelEditor(edit.getAttribute('data-model-edit'), true); openModal('model-modal', 'model-modal-title', '编辑模型'); }
-        if (del && confirm('确定删除模型 ' + del.getAttribute('data-model-delete') + '？')) { await api('/admin/api/models/' + encodeURIComponent(del.getAttribute('data-model-delete')), { method: 'DELETE' }); await loadAll(); }
+        if (del && confirm('确定删除模型 ' + del.getAttribute('data-model-delete') + '？')) { runWrite(del, async function () { await api('/admin/api/models/' + encodeURIComponent(del.getAttribute('data-model-delete')), { method: 'DELETE' }); await loadAll(); }); }
       }
 
       async function handleUpstreamAction(event) {
         var view = event.target.closest('[data-upstream-view]'); var edit = event.target.closest('[data-upstream-edit]'); var del = event.target.closest('[data-upstream-delete]');
         if (view) { viewUpstream(view.getAttribute('data-upstream-view')); }
         if (edit) { fillUpstreamEditor(edit.getAttribute('data-upstream-edit')); openModal('upstream-modal', 'upstream-modal-title', '编辑上游'); }
-        if (del && !del.disabled && confirm('确定删除上游 ' + del.getAttribute('data-upstream-delete') + '？')) { await api('/admin/api/upstreams/' + encodeURIComponent(del.getAttribute('data-upstream-delete')), { method: 'DELETE' }); await loadAll(); }
+        if (del && !del.disabled && confirm('确定删除上游 ' + del.getAttribute('data-upstream-delete') + '？')) { runWrite(del, async function () { await api('/admin/api/upstreams/' + encodeURIComponent(del.getAttribute('data-upstream-delete')), { method: 'DELETE' }); await loadAll(); }); }
       }
-      async function handleUserAction(event) { var toggleBtn = event.target.closest('[data-user-toggle]'); var impersonateBtn = event.target.closest('[data-user-impersonate]'); if (impersonateBtn) { var impersonateId = impersonateBtn.getAttribute('data-user-impersonate'); var impersonateUser = state.users.find(function (item) { return item.id === impersonateId; }); if (!impersonateUser) return; if (!confirm('将以 ' + impersonateUser.email + ' 的身份登录用户中心，确认继续？')) return; var impersonateWindow = window.open('about:blank', '_blank'); setStatus('正在模拟登录...', 'ok'); try { var impersonateData = await api('/admin/api/users/' + encodeURIComponent(impersonateId) + '/impersonate', { method: 'POST' }); var accountUrl = impersonateData.redirect || '/account'; if (impersonateWindow) impersonateWindow.location.assign(accountUrl); else window.open(accountUrl, '_blank'); setStatus('已在新窗口打开用户中心：' + impersonateUser.email, 'ok'); } catch (error) { if (impersonateWindow) impersonateWindow.close(); setStatus(error.message || '模拟登录失败', 'error'); } return; } if (!toggleBtn) return; var user = state.users.find(function (item) { return item.id === toggleBtn.getAttribute('data-user-toggle'); }); if (!user) return; await api('/admin/api/users/' + encodeURIComponent(user.id), { method: 'PATCH', body: JSON.stringify({ status: user.status === 'active' ? 'disabled' : 'active' }) }); await loadAll(); }
-      async function handleKeyAction(event) { var viewBtn = event.target.closest('[data-key-view]'); var toggleBtn = event.target.closest('[data-key-toggle]'); if (viewBtn) { var keyId = viewBtn.getAttribute('data-key-view'); var key = state.apiKeys.find(function (item) { return item.id === keyId; }); if (!key) return; document.getElementById('key-reveal-title').textContent = '查看密钥：' + esc(key.name); document.getElementById('reveal-password').value = ''; document.getElementById('reveal-error').style.display = 'none'; document.getElementById('reveal-result').style.display = 'none'; document.getElementById('reveal-key-confirm').setAttribute('data-reveal-key-id', keyId); openModal('key-reveal-modal', 'key-reveal-title', '查看密钥：' + esc(key.name)); return; } if (!toggleBtn) return; var key = state.apiKeys.find(function (item) { return item.id === toggleBtn.getAttribute('data-key-toggle'); }); if (!key) return; await api('/admin/api/api-keys/' + encodeURIComponent(key.id), { method: 'PATCH', body: JSON.stringify({ status: key.status === 'active' ? 'disabled' : 'active' }) }); await loadAll(); }
+      async function handleUserAction(event) { var toggleBtn = event.target.closest('[data-user-toggle]'); var impersonateBtn = event.target.closest('[data-user-impersonate]'); if (impersonateBtn) { var impersonateId = impersonateBtn.getAttribute('data-user-impersonate'); var impersonateUser = state.users.find(function (item) { return item.id === impersonateId; }); if (!impersonateUser) return; if (!confirm('将以 ' + impersonateUser.email + ' 的身份登录用户中心，确认继续？')) return; var impersonateWindow = window.open('about:blank', '_blank'); setStatus('正在模拟登录...', 'ok'); runWrite(impersonateBtn, async function () { try { var impersonateData = await api('/admin/api/users/' + encodeURIComponent(impersonateId) + '/impersonate', { method: 'POST' }); var accountUrl = impersonateData.redirect || '/account'; if (impersonateWindow) impersonateWindow.location.assign(accountUrl); else window.open(accountUrl, '_blank'); setStatus('已在新窗口打开用户中心：' + impersonateUser.email, 'ok'); } catch (error) { if (impersonateWindow) impersonateWindow.close(); setStatus(error.message || '模拟登录失败', 'error'); } }); return; } if (!toggleBtn) return; var user = state.users.find(function (item) { return item.id === toggleBtn.getAttribute('data-user-toggle'); }); if (!user) return; runWrite(toggleBtn, async function () { await api('/admin/api/users/' + encodeURIComponent(user.id), { method: 'PATCH', body: JSON.stringify({ status: user.status === 'active' ? 'disabled' : 'active' }) }); await loadAll(); }); }
+      async function handleKeyAction(event) { var viewBtn = event.target.closest('[data-key-view]'); var toggleBtn = event.target.closest('[data-key-toggle]'); if (viewBtn) { var keyId = viewBtn.getAttribute('data-key-view'); var key = state.apiKeys.find(function (item) { return item.id === keyId; }); if (!key) return; document.getElementById('key-reveal-title').textContent = '查看密钥：' + esc(key.name); document.getElementById('reveal-password').value = ''; document.getElementById('reveal-error').style.display = 'none'; document.getElementById('reveal-result').style.display = 'none'; document.getElementById('reveal-key-confirm').setAttribute('data-reveal-key-id', keyId); openModal('key-reveal-modal', 'key-reveal-title', '查看密钥：' + esc(key.name)); return; } if (!toggleBtn) return; var key = state.apiKeys.find(function (item) { return item.id === toggleBtn.getAttribute('data-key-toggle'); }); if (!key) return; runWrite(toggleBtn, async function () { await api('/admin/api/api-keys/' + encodeURIComponent(key.id), { method: 'PATCH', body: JSON.stringify({ status: key.status === 'active' ? 'disabled' : 'active' }) }); await loadAll(); }); }
       async function handleTaskAction(event) {
         var view = event.target.closest('[data-task-view]');
         var cancel = event.target.closest('[data-task-cancel]');
@@ -4010,10 +4032,7 @@ const ADMIN_APP_HTML = `<!doctype html>
           }
           return;
         }
-        if (cancel && confirm('确定取消任务？')) {
-          await api('/admin/api/tasks/' + encodeURIComponent(cancel.getAttribute('data-task-cancel')) + '/cancel', { method: 'POST' });
-          await loadTasks();
-        }
+        if (cancel && confirm('确定取消任务？')) { runWrite(cancel, async function () { await api('/admin/api/tasks/' + encodeURIComponent(cancel.getAttribute('data-task-cancel')) + '/cancel', { method: 'POST' }); await loadTasks(); }); }
       }
 
       function fillModelEditor(alias, editing) { var model = state.models.find(function (item) { return item.alias === alias; }); if (!model) return; state.editingModelAlias = editing ? alias : null; var route = model.routes && model.routes[0] ? model.routes[0] : {}; document.getElementById('model-json').value = JSON.stringify(toModelInput(model), null, 2); document.getElementById('model-alias').value = model.alias; document.getElementById('model-modality').value = model.modality; document.getElementById('model-type').value = model.model_type || 'ai'; document.getElementById('model-reasoning-type').value = model.reasoning_type || 'standard'; toggleImageModeField(model.modality); toggleImageSizesSection(model.modality); toggleStreamField(model.modality); document.getElementById('model-image-mode').value = model.image_mode || 'text-to-image'; document.getElementById('model-watermark').value = model.watermark === true ? 'true' : model.watermark === false ? 'false' : ''; document.getElementById('model-status').value = model.status; document.getElementById('model-stream').value = String(model.supports_stream !== false); var select = document.getElementById('model-upstream-select'); if (select.options.length > 1) { select.value = route.upstream_id || ''; } document.getElementById('route-provider-model').value = route.provider_model || ''; document.getElementById('route-priority').value = route.priority || 1; document.getElementById('model-price').value = model.price || ''; document.getElementById('model-price-unit').value = model.price_unit || 'per_1m_tokens'; document.getElementById('model-custom-fields').value = model.custom_fields ? JSON.stringify(model.custom_fields, null, 2) : ''; document.getElementById('image-sizes-list').innerHTML = ''; if (model.modality === 'image' && model.supported_image_sizes) { model.supported_image_sizes.forEach(function (preset) { appendImageSizeRow(preset); }); } }
@@ -4040,8 +4059,9 @@ const ADMIN_APP_HTML = `<!doctype html>
       function toUpstreamDetailJson(upstream, raw) { return Object.assign({}, raw || {}, { credential_configured: upstream.credential_configured, credentials: upstream.credentials || [], credentials_count: upstream.credentials_count == null ? 0 : upstream.credentials_count, models_total: upstream.models_total, models_active: upstream.models_active, routes_active: upstream.routes_active == null ? 0 : upstream.routes_active }); }
       function findOverviewUpstream(id) { var upstreams = (state.overview && state.overview.upstreams) || []; return upstreams.find(function (item) { return item.id === id; }) || null; }
       function findConfigUpstream(id) { var upstreams = (state.config && state.config.config && state.config.config.upstreams) || []; return upstreams.find(function (item) { return item.id === id; }) || null; }
-      function openModal(id, titleId, title) { var modal = document.getElementById(id); if (!modal) return; document.getElementById(titleId).textContent = title; modal.classList.add('open'); modal.setAttribute('aria-hidden', 'false'); document.body.classList.add('modal-open'); var firstField = modal.querySelector('.modal-form input:not([type="hidden"]), .modal-form select, .modal-form textarea'); if (firstField) firstField.focus(); }
-      function closeModal(id) { var modals = id ? [document.getElementById(id)] : Array.prototype.slice.call(document.querySelectorAll('.modal.open')); modals.forEach(function (modal) { if (!modal) return; modal.classList.remove('open'); modal.setAttribute('aria-hidden', 'true'); }); if (!document.querySelector('.modal.open')) document.body.classList.remove('modal-open'); }
+      var lastFocused = null;
+      function openModal(id, titleId, title) { var modal = document.getElementById(id); if (!modal) return; document.getElementById(titleId).textContent = title; modal.classList.add('open'); modal.setAttribute('aria-hidden', 'false'); document.body.classList.add('modal-open'); lastFocused = document.activeElement; var firstField = modal.querySelector('.modal-form input:not([type="hidden"]), .modal-form select, .modal-form textarea'); if (firstField) firstField.focus(); }
+      function closeModal(id) { var modals = id ? [document.getElementById(id)] : Array.prototype.slice.call(document.querySelectorAll('.modal.open')); modals.forEach(function (modal) { if (!modal) return; modal.classList.remove('open'); modal.setAttribute('aria-hidden', 'true'); }); if (!document.querySelector('.modal.open')) { document.body.classList.remove('modal-open'); if (lastFocused && document.contains(lastFocused)) { try { lastFocused.focus(); } catch (error) {} } lastFocused = null; } }
       function showSection(section) { section = titles[section] ? section : 'dashboard'; document.querySelectorAll('.section').forEach(function (el) { el.classList.toggle('active', el.id === section); }); document.querySelectorAll('.nav a').forEach(function (el) { el.classList.toggle('active', el.getAttribute('data-section') === section); }); document.getElementById('page-title').textContent = titles[section]; var breadcrumb = document.getElementById('breadcrumb-section'); if (breadcrumb) breadcrumb.textContent = titles[section]; }
       function toggleTheme() { var next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark'; document.documentElement.setAttribute('data-theme', next); localStorage.setItem('teaven_admin_theme', next); setThemeToggleText(next); }
       function setThemeToggleText(theme) { document.getElementById('theme-toggle').innerHTML = '<i class="ri-contrast-2-line"></i><span>' + (theme === 'dark' ? '切换浅色' : '切换深色') + '</span>'; }
