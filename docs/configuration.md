@@ -340,7 +340,7 @@ PROVIDER_SECRET_ALLOWLIST=OPENAI_COMPATIBLE_API_KEY,CLOUDFLARE_API_TOKEN
 | `weight` | upstream model | 同一优先级下的权重。 |
 | `status` | upstream/upstream model | `disabled` 会禁用上游或模型条目。未设置视为 active。 |
 | `custom_fields` | upstream model | 模型级自定义字段（JSON 对象），转发时注入请求体，优先于上游级。详见「自定义字段注入」。 |
-| `watermark` | upstream model | 图片模型的水印开关：`true` 开启、`false` 关闭、不设置则沿用上游默认。生图请求注入 `watermark` 字段，用户显式传入的同名字段优先级更高。 |
+| `watermark` | upstream model | 图片模型的水印开关：`true` 开启、`false` 关闭、不设置则默认关闭。生图请求注入 `watermark` 字段，用户显式传入的同名字段优先级更高。 |
 
 示例：对外暴露 `fast-chat`，实际调用上游 `gpt-4o-mini`：
 

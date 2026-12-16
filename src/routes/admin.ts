@@ -3838,7 +3838,7 @@ const ADMIN_APP_HTML = `<!doctype html>
         toggleImageSizesSection('text');
         toggleStreamField('text');
         document.getElementById('model-image-mode').value = 'text-to-image';
-        document.getElementById('model-watermark').value = '';
+        document.getElementById('model-watermark').value = 'false';
         document.getElementById('model-status').value = 'active';
         document.getElementById('model-stream').value = 'true';
         document.getElementById('route-priority').value = '1';

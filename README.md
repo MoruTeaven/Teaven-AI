@@ -828,7 +828,7 @@ Cookie: teaven_account_session=<session>
 | `seed` | `number` | 无 | 随机种子，用于尽量复现结果，具体范围由上游决定。 |
 | `response_format` | `string` | `url` | 图片返回格式，常见值为 `url` 或 `b64_json`，具体支持由 Provider 决定。 |
 | `style` | `string` | 无 | 图片风格，主要用于 OpenAI 兼容类生图模型，取值由上游决定。 |
-| `watermark` | `boolean` | 上游默认 | 是否添加水印。多数第三方 OpenAI 兼容生图服务支持该标准参数；未传时由模型配置决定，再交由上游默认。 |
+| `watermark` | `boolean` | `false` | 是否添加水印。多数第三方 OpenAI 兼容生图服务支持该标准参数；默认关闭，模型显式开启时传 `true`，用户请求显式传入时优先级最高。 |
 | `provider_params` | `object` | 无 | Provider 原生参数透传区。只有当标准字段不足以表达某个上游私有参数时使用。 |
 
 图生图说明：
