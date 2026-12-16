@@ -52,6 +52,10 @@ export async function handleAsyncImageGenerations(
     throw invalidRequest('response_format must be "url" or "b64_json"', "response_format");
   }
 
+  if (body.watermark !== undefined && typeof body.watermark !== "boolean") {
+    throw invalidRequest("watermark must be a boolean", "watermark");
+  }
+
   if (body.store_output !== undefined && typeof body.store_output !== "boolean") {
     throw invalidRequest("store_output must be a boolean", "store_output");
   }

@@ -29,6 +29,10 @@ export async function handleImageGenerations(
     throw invalidRequest('response_format must be "url" or "b64_json"', "response_format");
   }
 
+  if (body.watermark !== undefined && typeof body.watermark !== "boolean") {
+    throw invalidRequest("watermark must be a boolean", "watermark");
+  }
+
   // 校验图片输入
   if (body.image !== undefined) {
     resolveImageInputs(body.image);

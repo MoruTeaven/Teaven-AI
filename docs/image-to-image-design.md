@@ -179,6 +179,7 @@ export interface ImageGenerationRequest {
   response_format?: "url" | "b64_json";
   quality?: string;
   style?: string;
+  watermark?: boolean;              // 水印开关，标准参数
   provider_params?: Record<string, unknown>;
   [key: string]: unknown;
 }
