@@ -133,6 +133,7 @@ Content-Type: image/png
 | `seed` | `number` | 无 | 随机种子 |
 | `response_format` | `string` | `url` | 返回格式 |
 | `style` | `string` | 无 | 图片风格 |
+| `watermark` | `boolean` | 上游默认 | 是否添加水印，多数第三方 OpenAI 兼容生图服务支持该标准参数；未传时由模型配置决定 |
 | `provider_params` | `object` | 无 | 上游原生参数透传 |
 
 ### 3.4 Provider 参数映射（新增）
