@@ -501,7 +501,7 @@ async function handleUpsertAdminUpstream(request: Request, env: Env, requestId: 
   const nextUpstreams = config.upstreams.filter((item) => item.id !== upstream.id);
   nextUpstreams.push(upstream);
   nextUpstreams.sort((left, right) => left.id.localeCompare(right.id));
-  const nextConfig = { upstreams: nextUpstreams };
+  const nextConfig: GatewayConfig = { ...config, upstreams: nextUpstreams };
   await saveGatewayConfig(env, nextConfig);
 
   return jsonResponse(
@@ -530,7 +530,7 @@ async function handleDeleteAdminUpstream(upstreamId: string, env: Env, requestId
     throw invalidRequest("至少需要保留一个上游");
   }
 
-  await saveGatewayConfig(env, { upstreams: config.upstreams.filter((item) => item.id !== upstreamId) });
+  await saveGatewayConfig(env, { ...config, upstreams: config.upstreams.filter((item) => item.id !== upstreamId) });
   return jsonResponse(
     {
       deleted: true,
@@ -658,7 +658,7 @@ async function handleBatchAddUpstreamModels(
   });
 
   const nextUpstreams = upsertUpstreamModels(config, upstream.id, models);
-  await saveGatewayConfig(env, { upstreams: nextUpstreams });
+  await saveGatewayConfig(env, { ...config, upstreams: nextUpstreams });
 
   const saved = nextUpstreams.find((item) => item.id === upstream.id);
   return jsonResponse(
@@ -713,7 +713,7 @@ async function handleUpsertAdminModel(request: Request, env: Env, requestId: str
   }
 
   const nextUpstreams = upsertUpstreamModel(config, input, expectedAlias);
-  const nextConfig = { upstreams: nextUpstreams };
+  const nextConfig: GatewayConfig = { ...config, upstreams: nextUpstreams };
   await saveGatewayConfig(env, nextConfig);
   const savedModel = listModels(nextConfig).find((model) => model.alias === input.model.alias) || {
     alias: input.model.alias,
@@ -751,7 +751,7 @@ async function handleDeleteAdminModel(alias: string, env: Env, requestId: string
     throw notFound("模型不存在");
   }
 
-  await saveGatewayConfig(env, { upstreams: nextUpstreams });
+  await saveGatewayConfig(env, { ...config, upstreams: nextUpstreams });
   return jsonResponse(
     {
       deleted: true,

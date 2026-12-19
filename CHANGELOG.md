@@ -2,6 +2,10 @@
 
 本项目每个版本更新都有记录。格式遵循 [SemVer](https://semver.org/lang/zh-CN/)，预发布版用 `-dev` 标识。
 
+## 0.1.1-dev.3 — 2026-12-20
+
+- 修复 管理后台保存上游或模型后模型分组被清空、重新打开分组页看不到已配置分组的问题。
+
 ## 0.1.1-dev.2 — 2026-12-19
 
 - 新增 OpenAI 通用接口适配：`POST /v1/embeddings`（文本向量化）、`POST /v1/audio/transcriptions` 与 `/v1/audio/translations`（语音转写与翻译）、`POST /v1/audio/speech`（语音合成）、`POST /v1/images/edits` 与 `/v1/images/variations`（图生图与图像变体）、Files API（`/v1/files` 上传、列表、元数据、下载、删除）。调用方换 base_url 即可直接用 OpenAI 官方 SDK。
