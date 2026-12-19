@@ -200,7 +200,7 @@ https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1/chat/completion
 配置要求：
 
 - `credential_id` 指向 Cloudflare API Token，建议使用 `env:CLOUDFLARE_API_TOKEN`。
-- `account_id` 可以写在 upstream 的 `config.account_id` 中，也可以通过环境变量 `CLOUDFLARE_ACCOUNT_ID` 提供。
+- `account_id` 可以写在 upstream 的 `config.account_id` 中，也可以通过环境变量 `CLOUDFLARE_ACCOUNT_ID` 提供。管理后台「上游」编辑表单已提供「协议参数」JSON 框，可直接填 `{"account_id":"你的账号ID"}`。
 - `provider_model` 使用 Workers AI 模型名，例如 `@cf/meta/llama-3.1-8b-instruct`。
 - 如需走自定义代理或 Cloudflare AI Gateway OpenAI 兼容地址，可直接设置 upstream 的 `base_url`，此时不会读取 `account_id`。
 
