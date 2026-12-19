@@ -1,6 +1,6 @@
 import { jsonResponse } from "../http/response";
 import { upstreamError } from "../http/errors";
-import type { ChatCompletionRequest, Env, ImageGenerationRequest } from "../types";
+import type { AudioSpeechRequest, AudioTranscriptionRequest, ChatCompletionRequest, EmbeddingRequest, Env, ImageEditRequest, ImageGenerationRequest, ImageVariationRequest } from "../types";
 import type { ProviderModelInfo, ProviderPlugin, ProviderPluginManifest, ProviderRequestContext } from "./types";
 import { forwardOpenAICompatibleChat } from "./openai-chat";
 import { joinUrl, mapUpstreamError } from "./upstream";
@@ -35,6 +35,56 @@ const MANIFEST: ProviderPluginManifest = {
         { name: "watermark", type: "boolean", description: "水印开关，由模型配置注入或用户显式传入", maps_to: "watermark" },
         { name: "provider_params", type: "object", description: "OpenAI 兼容上游原生参数透传区" }
       ]
+    },
+    "embeddings": {
+      execution_mode: "sync",
+      parameters: [
+        { name: "input", type: "string", required: true, description: "待向量化文本", maps_to: "input" },
+        { name: "dimensions", type: "integer", description: "向量维度", maps_to: "dimensions" },
+        { name: "encoding_format", type: "string", default: "float", description: "输出格式 float/base64", maps_to: "encoding_format" }
+      ]
+    },
+    "audio": {
+      execution_mode: "sync",
+      parameters: [
+        { name: "input", type: "string", required: true, description: "TTS 合成文本", maps_to: "input" },
+        { name: "voice", type: "string", required: true, description: "说话人声音", maps_to: "voice" },
+        { name: "response_format", type: "string", default: "mp3", description: "音频格式", maps_to: "response_format" },
+        { name: "speed", type: "number", description: "语速", maps_to: "speed" }
+      ]
+    },
+    "audio_transcription": {
+      execution_mode: "sync",
+      parameters: [
+        { name: "model", type: "string", required: true, description: "转写模型", maps_to: "model" },
+        { name: "file", type: "string", required: true, description: "音频文件（multipart）", maps_to: "file" },
+        { name: "language", type: "string", description: "响应语言", maps_to: "language" },
+        { name: "prompt", type: "string", description: "提示词", maps_to: "prompt" }
+      ]
+    },
+    "image_edit": {
+      execution_mode: "sync",
+      supports_image_input: true,
+      supports_mask: true,
+      supports_strength: true,
+      parameters: [
+        { name: "prompt", type: "string", required: true, description: "编辑提示词", maps_to: "prompt" },
+        { name: "image", type: "string", required: true, description: "待编辑图片（multipart）", maps_to: "image" },
+        { name: "mask", type: "string", description: "局部重绘遮罩", maps_to: "mask" },
+        { name: "strength", type: "number", description: "重绘强度 0~1", maps_to: "strength" },
+        { name: "n", type: "integer", default: 1, description: "生成数量", maps_to: "n" },
+        { name: "size", type: "string", description: "尺寸，如 1024x1024", maps_to: "size" },
+        { name: "response_format", type: "string", default: "url", description: "返回格式", maps_to: "response_format" }
+      ]
+    },
+    "image_variation": {
+      execution_mode: "sync",
+      parameters: [
+        { name: "image", type: "string", required: true, description: "源图片（multipart）", maps_to: "image" },
+        { name: "n", type: "integer", default: 1, description: "生成数量", maps_to: "n" },
+        { name: "size", type: "string", description: "尺寸，如 1024x1024", maps_to: "size" },
+        { name: "response_format", type: "string", default: "url", description: "返回格式", maps_to: "response_format" }
+      ]
     }
   },
   uses_base_url: true,
@@ -54,6 +104,24 @@ export function createOpenAICompatiblePlugin(_env: Env): ProviderPlugin {
         },
         async imageGenerations(request: ImageGenerationRequest, context: ProviderRequestContext): Promise<Response> {
           return forwardImageGeneration(request, context);
+        },
+        async embeddings(request: EmbeddingRequest, context: ProviderRequestContext): Promise<Response> {
+          return forwardEmbeddings(request, context);
+        },
+        async audioSpeech(request: AudioSpeechRequest, context: ProviderRequestContext): Promise<Response> {
+          return forwardAudioSpeech(request, context);
+        },
+        async audioTranscriptions(request: AudioTranscriptionRequest, context: ProviderRequestContext): Promise<Response> {
+          return forwardAudioTranscription(request, context, "/audio/transcriptions");
+        },
+        async audioTranslations(request: AudioTranscriptionRequest, context: ProviderRequestContext): Promise<Response> {
+          return forwardAudioTranscription(request, context, "/audio/translations");
+        },
+        async imageEdits(request: ImageEditRequest, context: ProviderRequestContext): Promise<Response> {
+          return forwardImageEditMultipart(request, context, "/images/edits");
+        },
+        async imageVariations(request: ImageVariationRequest, context: ProviderRequestContext): Promise<Response> {
+          return forwardImageVariations(request, context);
         },
         async listModels(context: ProviderRequestContext): Promise<ProviderModelInfo[]> {
           return fetchOpenAIModels(context);
@@ -260,4 +328,234 @@ async function fetchOpenAIModels(context: ProviderRequestContext): Promise<Provi
   return (body.data ?? [])
     .filter((item) => typeof item.id === "string" && item.id.length > 0)
     .map((item) => ({ id: item.id as string, owned_by: typeof item.owned_by === "string" ? item.owned_by : undefined }));
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// OpenAI Embeddings / Audio / Images Edits / Variations 透传
+// ─────────────────────────────────────────────────────────────────────────────
+
+async function forwardEmbeddings(request: EmbeddingRequest, context: ProviderRequestContext): Promise<Response> {
+  const apiKey = context.credential.api_key;
+  if (!apiKey) {
+    throw upstreamError("Provider API key is missing", 503, "provider_unavailable");
+  }
+
+  const baseUrl = context.credential.base_url || "https://api.openai.com/v1";
+  const upstreamUrl = joinUrl(baseUrl, "/embeddings");
+  const upstreamRequest: Record<string, unknown> = {
+    ...objectParam((request as Record<string, unknown>).provider_params),
+    ...request,
+    model: context.route.provider_model
+  };
+
+  const upstream = await fetch(upstreamUrl, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+      "X-Request-Id": context.request_id
+    },
+    body: JSON.stringify(upstreamRequest),
+    signal: context.signal
+  });
+
+  if (!upstream.ok) {
+    throw await mapUpstreamError(upstream);
+  }
+
+  const data = (await upstream.json()) as Record<string, unknown>;
+  return jsonResponse(data, {
+    status: 200,
+    headers: {
+      "X-Request-Id": context.request_id
+    }
+  });
+}
+
+async function forwardAudioSpeech(request: AudioSpeechRequest, context: ProviderRequestContext): Promise<Response> {
+  const apiKey = context.credential.api_key;
+  if (!apiKey) {
+    throw upstreamError("Provider API key is missing", 503, "provider_unavailable");
+  }
+
+  const baseUrl = context.credential.base_url || "https://api.openai.com/v1";
+  const upstreamUrl = joinUrl(baseUrl, "/audio/speech");
+  const upstreamRequest: Record<string, unknown> = {
+    ...objectParam((request as Record<string, unknown>).provider_params),
+    ...request,
+    model: context.route.provider_model
+  };
+
+  const upstream = await fetch(upstreamUrl, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+      "X-Request-Id": context.request_id
+    },
+    body: JSON.stringify(upstreamRequest),
+    signal: context.signal
+  });
+
+  if (!upstream.ok) {
+    throw await mapUpstreamError(upstream);
+  }
+
+  // 音频二进制透传：保留上游 Content-Type 与 Content-Length
+  const contentType = upstream.headers.get("Content-Type") || "audio/mpeg";
+  const headers = new Headers({
+    "Content-Type": contentType,
+    "X-Request-Id": context.request_id
+  });
+  const contentLength = upstream.headers.get("Content-Length");
+  if (contentLength) {
+    headers.set("Content-Length", contentLength);
+  }
+  return new Response(upstream.body, { status: 200, headers });
+}
+
+async function forwardAudioTranscription(
+  request: AudioTranscriptionRequest,
+  context: ProviderRequestContext,
+  pathSuffix: "/audio/transcriptions" | "/audio/translations"
+): Promise<Response> {
+  const apiKey = context.credential.api_key;
+  if (!apiKey) {
+    throw upstreamError("Provider API key is missing", 503, "provider_unavailable");
+  }
+
+  const baseUrl = context.credential.base_url || "https://api.openai.com/v1";
+  const upstreamUrl = joinUrl(baseUrl, pathSuffix);
+
+  const formData = new FormData();
+  formData.append("model", context.route.provider_model);
+  formData.append("file", request.file, request.filename || "audio.mp3");
+  if (request.prompt) formData.append("prompt", request.prompt);
+  if (request.language) formData.append("language", request.language);
+  if (request.response_format) formData.append("response_format", request.response_format);
+  if (request.timestamp_granularities) {
+    formData.append("timestamp_granularities[]", request.timestamp_granularities.join(","));
+  }
+
+  const providerParams = objectParam((request as Record<string, unknown>).provider_params);
+  for (const [key, value] of Object.entries(providerParams)) {
+    formData.append(key, typeof value === "string" ? value : JSON.stringify(value));
+  }
+
+  const upstream = await fetch(upstreamUrl, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "X-Request-Id": context.request_id
+    },
+    body: formData,
+    signal: context.signal
+  });
+
+  if (!upstream.ok) {
+    throw await mapUpstreamError(upstream);
+  }
+
+  const data = (await upstream.json()) as Record<string, unknown>;
+  return jsonResponse(data, {
+    status: 200,
+    headers: {
+      "X-Request-Id": context.request_id
+    }
+  });
+}
+
+async function forwardImageEditMultipart(
+  request: ImageEditRequest,
+  context: ProviderRequestContext,
+  pathSuffix: "/images/edits"
+): Promise<Response> {
+  const apiKey = context.credential.api_key;
+  if (!apiKey) {
+    throw upstreamError("Provider API key is missing", 503, "provider_unavailable");
+  }
+
+  const baseUrl = context.credential.base_url || "https://api.openai.com/v1";
+  const upstreamUrl = joinUrl(baseUrl, pathSuffix);
+
+  const formData = new FormData();
+  formData.append("model", context.route.provider_model);
+  formData.append("prompt", request.prompt);
+  formData.append("image", request.image, "image.png");
+  if (request.mask) formData.append("mask", request.mask, "mask.png");
+  if (request.strength !== undefined) formData.append("strength", String(request.strength));
+  if (request.n !== undefined) formData.append("n", String(request.n));
+  if (request.size) formData.append("size", request.size);
+  if (request.response_format) formData.append("response_format", request.response_format);
+
+  const providerParams = objectParam((request as unknown as Record<string, unknown>).provider_params);
+  for (const [key, value] of Object.entries(providerParams)) {
+    formData.append(key, typeof value === "string" ? value : JSON.stringify(value));
+  }
+
+  const upstream = await fetch(upstreamUrl, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "X-Request-Id": context.request_id
+    },
+    body: formData,
+    signal: context.signal
+  });
+
+  if (!upstream.ok) {
+    throw await mapUpstreamError(upstream);
+  }
+
+  const data = (await upstream.json()) as Record<string, unknown>;
+  return jsonResponse(data, {
+    status: 200,
+    headers: {
+      "X-Request-Id": context.request_id
+    }
+  });
+}
+
+async function forwardImageVariations(request: ImageVariationRequest, context: ProviderRequestContext): Promise<Response> {
+  const apiKey = context.credential.api_key;
+  if (!apiKey) {
+    throw upstreamError("Provider API key is missing", 503, "provider_unavailable");
+  }
+
+  const baseUrl = context.credential.base_url || "https://api.openai.com/v1";
+  const upstreamUrl = joinUrl(baseUrl, "/images/variations");
+
+  const formData = new FormData();
+  formData.append("model", context.route.provider_model);
+  formData.append("image", request.image, "image.png");
+  if (request.n !== undefined) formData.append("n", String(request.n));
+  if (request.size) formData.append("size", request.size);
+  if (request.response_format) formData.append("response_format", request.response_format);
+
+  const providerParams = objectParam((request as unknown as Record<string, unknown>).provider_params);
+  for (const [key, value] of Object.entries(providerParams)) {
+    formData.append(key, typeof value === "string" ? value : JSON.stringify(value));
+  }
+
+  const upstream = await fetch(upstreamUrl, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "X-Request-Id": context.request_id
+    },
+    body: formData,
+    signal: context.signal
+  });
+
+  if (!upstream.ok) {
+    throw await mapUpstreamError(upstream);
+  }
+
+  const data = (await upstream.json()) as Record<string, unknown>;
+  return jsonResponse(data, {
+    status: 200,
+    headers: {
+      "X-Request-Id": context.request_id
+    }
+  });
 }

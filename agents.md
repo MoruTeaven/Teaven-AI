@@ -82,12 +82,23 @@ npm run dev           # 本地跑 CF Worker 形态（wrangler dev）
 - `GET /account`
 - `GET /v1/models`
 - `POST /v1/chat/completions`
+- `POST /v1/embeddings`
 - `POST /v1/images/generations`
+- `POST /v1/images/edits`
+- `POST /v1/images/variations`
 - `POST /v1/async/images/generations`
+- `POST /v1/audio/transcriptions`
+- `POST /v1/audio/translations`
+- `POST /v1/audio/speech`
 - `POST /v1/tasks`
 - `GET /v1/tasks`
 - `GET /v1/tasks/{task_id}`
 - `POST /v1/tasks/{task_id}/cancel`
+- `POST /v1/files`
+- `GET /v1/files`
+- `GET /v1/files/{file_id}`
+- `GET /v1/files/{file_id}/content`
+- `DELETE /v1/files/{file_id}`
 - `GET /v1/files/{key}`
 
 ## 配置与密钥

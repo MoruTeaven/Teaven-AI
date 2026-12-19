@@ -1,4 +1,4 @@
-import type { AsyncTaskOutputItem, AsyncTaskRecord, AsyncTaskStatus, ChatCompletionRequest, Env, ImageGenerationRequest, ImageSizePreset, ProviderRouteConfig } from "../types";
+import type { AsyncTaskOutputItem, AsyncTaskRecord, AsyncTaskStatus, AudioSpeechRequest, AudioTranscriptionRequest, ChatCompletionRequest, EmbeddingRequest, Env, ImageEditRequest, ImageGenerationRequest, ImageVariationRequest, ImageSizePreset, ProviderRouteConfig } from "../types";
 
 export type ExecutionMode = "sync" | "stream" | "stream_or_sync" | "async_polling" | "async_webhook";
 
@@ -139,6 +139,18 @@ export interface ProviderAdapter {
   manifest: ProviderPluginManifest;
   chatCompletions?: (request: ChatCompletionRequest, context: ProviderRequestContext) => Promise<Response>;
   imageGenerations?: (request: ImageGenerationRequest, context: ProviderRequestContext) => Promise<Response>;
+  /** OpenAI Embeddings 契约的同步透传 */
+  embeddings?: (request: EmbeddingRequest, context: ProviderRequestContext) => Promise<Response>;
+  /** OpenAI Audio Speech（TTS）契约的同步透传，返回音频二进制 */
+  audioSpeech?: (request: AudioSpeechRequest, context: ProviderRequestContext) => Promise<Response>;
+  /** OpenAI Audio Transcriptions（Whisper STT）契约的同步透传，输入为已解析的 multipart 字段与音频 Blob */
+  audioTranscriptions?: (request: AudioTranscriptionRequest, context: ProviderRequestContext) => Promise<Response>;
+  /** OpenAI Audio Translations 契约的同步透传 */
+  audioTranslations?: (request: AudioTranscriptionRequest, context: ProviderRequestContext) => Promise<Response>;
+  /** OpenAI Images Edits（图生图/局部重绘）契约的同步透传 */
+  imageEdits?: (request: ImageEditRequest, context: ProviderRequestContext) => Promise<Response>;
+  /** OpenAI Images Variations 契约的同步透传 */
+  imageVariations?: (request: ImageVariationRequest, context: ProviderRequestContext) => Promise<Response>;
   healthCheck?: (context: ProviderRequestContext) => Promise<void>;
   /**
    * 从上游拉取可用模型列表（管理后台「一键拉取模型」用）。

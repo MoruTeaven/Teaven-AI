@@ -229,7 +229,28 @@ GET /v1/models
 }
 ```
 
-### 5.4 异步任务
+### 5.4 OpenAI 兼容扩展端点
+
+除 Chat Completions 与 Models 外，网关按 OpenAI 公开 API 契约补齐以下同步透传端点，全部走同一编排：鉴权 → 模型别名解析 → 路由选择 → 凭证挑选 → Provider Adapter 调用 → 用量记录。
+
+| 端点 | 契约 | 说明 |
+| --- | --- | --- |
+| `POST /v1/embeddings` | OpenAI Embeddings | `input` 支持 string 或 string[]（≤2048 项）；`dimensions`、`encoding_format` 透传。 |
+| `POST /v1/audio/transcriptions` | OpenAI Whisper STT | multipart/form-data，字段 `model`、`file`，可选 `language`、`prompt`、`response_format`。 |
+| `POST /v1/audio/translations` | OpenAI 音频翻译 | 同上 multipart 形态。 |
+| `POST /v1/audio/speech` | OpenAI TTS | JSON 请求（`input`、`voice` 必填），响应为音频二进制，保留上游 Content-Type。 |
+| `POST /v1/images/edits` | OpenAI 图生图/局部重绘 | multipart/form-data，字段 `model`、`prompt`、`image`，可选 `mask`、`strength`、`n`、`size`。 |
+| `POST /v1/images/variations` | OpenAI 图像变体 | multipart/form-data，字段 `model`、`image`，可选 `n`、`size`。 |
+| `POST /v1/files`、`GET /v1/files`、`GET /v1/files/{id}`、`GET /v1/files/{id}/content`、`DELETE /v1/files/{id}` | OpenAI Files API | 上传字节存 FILES（R2），元数据存 KV（生产经 kv-pg 落 PostgreSQL），按租户隔离。 |
+
+约定：
+
+- 上述端点均为**同步透传**：请求校验在路由边界完成，响应原样回传（音频二进制除外，保留上游 Content-Type/Content-Length）。
+- 模型按 modality 匹配：`embeddings` 接受 text 模型；`audio/*` 接受 audio 模型；`images/edits`、`images/variations` 接受 image 模型。
+- 上游协议差异（multipart 字段名、参数别名）收敛在 Provider Adapter，与 chat completions 同一原则。
+- 用量统一记入 usage_records（endpoint 字段区分端点），凭证配额计数照常累加。
+
+### 5.5 异步任务
 
 创建任务：
 

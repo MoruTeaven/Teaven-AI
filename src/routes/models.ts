@@ -3,7 +3,7 @@ import { jsonResponse } from "../http/response";
 import type { AuthContext, Env, Modality } from "../types";
 import { userEnabledModelAllows } from "../utils/model-access";
 
-const VALID_MODALITIES: Modality[] = ["text", "image", "video", "file"];
+const VALID_MODALITIES: Modality[] = ["text", "image", "video", "audio", "file"];
 
 export async function handleListModels(
   request: Request,

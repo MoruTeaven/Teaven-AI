@@ -41,7 +41,27 @@ export interface AuthContext {
   enabled_models?: string[];
 }
 
-export type Modality = "text" | "image" | "video" | "file";
+/**
+ * Files API 的文件元数据。
+ * 字节存放在 FILES（R2）对象存储，key 为 storage_key。
+ */
+export interface GatewayFile {
+  id: string;
+  object: "file";
+  organization_id: string;
+  api_key_id: string;
+  /** 原始文件名 */
+  filename: string;
+  /** 用途标签，如 assistants / fine-tune / user */
+  purpose: string;
+  mime_type: string;
+  bytes: number;
+  /** R2 对象 key */
+  storage_key: string;
+  created_at: string;
+}
+
+export type Modality = "text" | "image" | "video" | "audio" | "file";
 
 /**
  * 模型类型。
@@ -316,6 +336,99 @@ export interface ImageGenerationRequest {
   watermark?: boolean;
   /** Provider 原生参数透传区 */
   provider_params?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+/**
+ * OpenAI Images Edits 请求（/v1/images/edits，multipart/form-data）。
+ * 图片与遮罩由路由层解析为 Blob 后传入。
+ */
+export interface ImageEditRequest {
+  model: string;
+  prompt: string;
+  /** 参考图片 Blob */
+  image: Blob;
+  /** 局部重绘遮罩 Blob */
+  mask?: Blob;
+  /** 重绘强度 0~1 */
+  strength?: number;
+  /** 生成数量 */
+  n?: number;
+  /** 尺寸，如 "1024x1024" */
+  size?: string;
+  /** 返回格式 */
+  response_format?: "url" | "b64_json";
+  /** Provider 原生参数透传区 */
+  provider_params?: Record<string, unknown>;
+}
+
+/**
+ * OpenAI Images Variations 请求（/v1/images/variations，multipart/form-data）。
+ */
+export interface ImageVariationRequest {
+  model: string;
+  /** 源图片 Blob */
+  image: Blob;
+  /** 生成数量 */
+  n?: number;
+  /** 尺寸，如 "1024x1024" */
+  size?: string;
+  /** 返回格式 */
+  response_format?: "url" | "b64_json";
+  /** Provider 原生参数透传区 */
+  provider_params?: Record<string, unknown>;
+}
+
+/**
+ * OpenAI Embeddings 请求（/v1/embeddings）。
+ */
+export interface EmbeddingRequest {
+  model: string;
+  /** 待向量化的文本输入，OpenAI 支持 string 或 string[] */
+  input: string | string[];
+  /** 向量维度，仅部分上游支持 */
+  dimensions?: number;
+  /** 输出格式 */
+  encoding_format?: "float" | "base64";
+  /** 用户标识，用于滥用监控 */
+  user?: string;
+  [key: string]: unknown;
+}
+
+/**
+ * OpenAI Audio Speech 请求（/v1/audio/speech，TTS）。
+ */
+export interface AudioSpeechRequest {
+  model: string;
+  /** 要合成的文本 */
+  input: string;
+  /** 说话人声音 */
+  voice: string;
+  /** 响应格式，如 mp3/opus/aac/flac/pcm */
+  response_format?: string;
+  /** 语速 */
+  speed?: number;
+  [key: string]: unknown;
+}
+
+/**
+ * OpenAI Audio Transcriptions / Translations 请求（multipart/form-data）。
+ * 音频文件由路由层解析为 Blob 后传入；翻译接口复用同一形状。
+ */
+export interface AudioTranscriptionRequest {
+  model: string;
+  /** 音频文件 Blob */
+  file: Blob;
+  /** 音频文件名（用于推断格式） */
+  filename?: string;
+  /** 提示词（Whisper 可选） */
+  prompt?: string;
+  /** 响应语言，如 "en"、"zh" */
+  language?: string;
+  /** 输出格式：json（默认）或 text */
+  response_format?: string;
+  /** 是否添加时间戳 */
+  timestamp_granularities?: string[];
   [key: string]: unknown;
 }
 

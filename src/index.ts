@@ -4,10 +4,14 @@ import { invalidRequest, notFound, toApiError } from "./http/errors";
 import { sendAlert } from "./alerts/notify";
 import { handleAdminRequest } from "./routes/admin";
 import { handleAccountRequest } from "./routes/account";
+import { handleAudioSpeech, handleAudioTranscriptions, handleAudioTranslations } from "./routes/audio";
 import { handleChatCompletions } from "./routes/chat-completions";
+import { handleEmbeddings } from "./routes/embeddings";
 import { handleGetFile } from "./routes/files";
+import { handleDeleteFile, handleGetFileContent, handleGetFileMetadata, handleListFiles, handleUploadFile } from "./routes/files-api";
 import { handleImageGenerations } from "./routes/image-generations";
 import { handleAsyncImageGenerations } from "./routes/async-image-generations";
+import { handleImageEdits, handleImageVariations } from "./routes/image-edits";
 import { handleListModels } from "./routes/models";
 import { handleCancelTask, handleCreateTask, handleGetTask, handleListTasks } from "./routes/tasks";
 import { processTask } from "./tasks/processor";
@@ -80,8 +84,16 @@ export async function routeRequest(request: Request, env: Env, requestId: string
           account: "/account",
           models: "/v1/models",
           chat_completions: "/v1/chat/completions",
+          embeddings: "/v1/embeddings",
+          image_generations: "/v1/images/generations",
+          image_edits: "/v1/images/edits",
+          image_variations: "/v1/images/variations",
+          async_image_generations: "/v1/async/images/generations",
+          audio_transcriptions: "/v1/audio/transcriptions",
+          audio_translations: "/v1/audio/translations",
+          audio_speech: "/v1/audio/speech",
           tasks: "/v1/tasks",
-          image_generations: "/v1/images/generations"
+          files: "/v1/files"
         }
       },
       {
@@ -128,16 +140,65 @@ export async function routeRequest(request: Request, env: Env, requestId: string
     return handleChatCompletions(request, env, auth, requestId);
   }
 
+  if (request.method === "POST" && pathname === "/v1/embeddings") {
+    return handleEmbeddings(request, env, auth, requestId);
+  }
+
   if (request.method === "POST" && pathname === "/v1/images/generations") {
     return handleImageGenerations(request, env, auth, requestId);
+  }
+
+  if (request.method === "POST" && pathname === "/v1/images/edits") {
+    return handleImageEdits(request, env, auth, requestId);
+  }
+
+  if (request.method === "POST" && pathname === "/v1/images/variations") {
+    return handleImageVariations(request, env, auth, requestId);
   }
 
   if (request.method === "POST" && pathname === "/v1/async/images/generations") {
     return handleAsyncImageGenerations(request, env, auth, requestId);
   }
 
+  if (request.method === "POST" && pathname === "/v1/audio/transcriptions") {
+    return handleAudioTranscriptions(request, env, auth, requestId);
+  }
+
+  if (request.method === "POST" && pathname === "/v1/audio/translations") {
+    return handleAudioTranslations(request, env, auth, requestId);
+  }
+
+  if (request.method === "POST" && pathname === "/v1/audio/speech") {
+    return handleAudioSpeech(request, env, auth, requestId);
+  }
+
   if (request.method === "POST" && pathname === "/v1/tasks") {
     return handleCreateTask(request, env, auth, requestId);
+  }
+
+  // Files API：先匹配 /{id}/content 与 /{id}（新 API），再回退到任务输出 key 下载
+  const fileContentMatch = pathname.match(/^\/v1\/files\/([^/]+)\/content$/);
+  if (request.method === "GET" && fileContentMatch) {
+    return handleGetFileContent(fileContentMatch[1], env, auth, requestId, request.url);
+  }
+
+  const fileIdMatch = pathname.match(/^\/v1\/files\/([A-Za-z0-9_-]+)$/);
+  if (fileIdMatch) {
+    const fileId = fileIdMatch[1];
+    if (request.method === "GET") {
+      return handleGetFileMetadata(fileId, env, auth, requestId);
+    }
+    if (request.method === "DELETE") {
+      return handleDeleteFile(fileId, env, auth, requestId);
+    }
+  }
+
+  if (request.method === "GET" && pathname === "/v1/files") {
+    return handleListFiles(request, env, auth, requestId);
+  }
+
+  if (request.method === "POST" && pathname === "/v1/files") {
+    return handleUploadFile(request, env, auth, requestId);
   }
 
   const fileMatch = pathname.match(/^\/v1\/files\/(.+)$/);

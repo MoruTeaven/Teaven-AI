@@ -401,7 +401,7 @@ export function validateGatewayConfig(config: GatewayConfig): void {
       if (typeof model.provider_model !== "string" || model.provider_model.length === 0) {
         throw new Error(`model ${model.alias} 必须配置 provider_model`);
       }
-      if (!["text", "image", "video", "file"].includes(model.modality)) {
+      if (!["text", "image", "video", "audio", "file"].includes(model.modality)) {
         throw new Error(`model ${model.alias} 的 modality 无效`);
       }
       if (model.model_type !== undefined && !["ai", "traditional"].includes(model.model_type)) {
@@ -559,7 +559,7 @@ function validateModelGroups(
       throw new Error(`model group ${group.alias} 的 level 无效`);
     }
 
-    if (!["text", "image", "video", "file"].includes(group.modality)) {
+    if (!["text", "image", "video", "audio", "file"].includes(group.modality)) {
       throw new Error(`model group ${group.alias} 的 modality 无效`);
     }
 

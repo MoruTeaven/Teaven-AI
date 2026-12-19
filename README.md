@@ -50,6 +50,16 @@ Teaven AI Gateway 是一个多租户 AI 基础设施项目。它面向平台用�
 - 任务支持 `store_output` 控制是否转存结果文件，默认不转存，任务完成后直接返回上游链接，以减少等待 R2 下载和上传的时间。
 - 如果上游只返回 base64 或二进制内容，平台会强制转存到 R2，并按文件存储时长删除。
 
+### OpenAI 兼容端点
+
+除 Chat Completions 外，网关按 OpenAI 公开 API 契约补齐同步透传端点，调用方可直接换 base_url 用官方 SDK：
+
+- `POST /v1/embeddings`：文本向量化。
+- `POST /v1/audio/transcriptions`、`POST /v1/audio/translations`：语音转写与翻译（multipart）。
+- `POST /v1/audio/speech`：语音合成，返回音频二进制。
+- `POST /v1/images/edits`、`POST /v1/images/variations`：图生图与图像变体（multipart）。
+- Files API：`POST /v1/files` 上传、`GET /v1/files` 列表、`GET /v1/files/{file_id}` 元数据、`GET /v1/files/{file_id}/content` 下载、`DELETE /v1/files/{file_id}` 删除。
+
 ### 上游适配
 
 上游不是固定清单，而是通过 Provider Plugin 自由扩充。一个 Provider Plugin 至少包含：
@@ -131,9 +141,24 @@ npm run dev          # wrangler dev，默认端口 8787
 - `GET /account`
 - `GET /v1/models`
 - `POST /v1/chat/completions`
+- `POST /v1/embeddings`
+- `POST /v1/images/generations`
+- `POST /v1/images/edits`
+- `POST /v1/images/variations`
+- `POST /v1/async/images/generations`
+- `POST /v1/audio/transcriptions`
+- `POST /v1/audio/translations`
+- `POST /v1/audio/speech`
 - `POST /v1/tasks`
+- `GET /v1/tasks`
 - `GET /v1/tasks/{task_id}`
 - `POST /v1/tasks/{task_id}/cancel`
+- `POST /v1/files`
+- `GET /v1/files`
+- `GET /v1/files/{file_id}`
+- `GET /v1/files/{file_id}/content`
+- `DELETE /v1/files/{file_id}`
+- `GET /v1/files/{key}`（任务输出下载）
 
 默认鉴权使用 `.dev.vars` 中的 `DEV_API_KEY`。请求示例：
 
