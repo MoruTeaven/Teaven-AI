@@ -13,7 +13,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { ChatCompletionRequest, Env, ProviderRouteConfig } from "../types";
+import type { ChatCompletionRequest, Env, ImageGenerationRequest, ProviderRouteConfig } from "../types";
 import type { ProviderCredential, ProviderRequestContext } from "./types";
 import { createCloudflareWorkersAIPlugin } from "./cloudflare-workers-ai.ts";
 
@@ -303,6 +303,70 @@ test("account_id 回退链：凭证级 -> 上游级 -> env", async () => {
       createContext({ baseUrl: undefined, env: { CLOUDFLARE_ACCOUNT_ID: "env_acc" } })
     );
     assert.equal(mock.calls[1].url, "https://api.cloudflare.com/client/v4/accounts/env_acc/ai/v1/chat/completions");
+  } finally {
+    mock.restore();
+  }
+});
+
+test("生图：POST /ai/run + body {model,input}，result.image 归一为 data[].url", async () => {
+  const mock = installFetchMock(() =>
+    jsonResponse({ result: { image: "https://cdn.example.com/gen.png" } })
+  );
+  try {
+    const response = await createAdapter().imageGenerations!(
+      {
+        model: "cf-image",
+        prompt: "a red apple",
+        steps: 30,
+        guidance_scale: 7.5,
+        width: 1024,
+        height: 1024,
+        quality: "high",
+        n: 1
+      } as ImageGenerationRequest,
+      createContext({
+        baseUrl: undefined,
+        config: { account_id: "acc_config" },
+        providerModel: "openai/gpt-image-2.6-sunburst"
+      })
+    );
+
+    assert.equal(mock.calls.length, 1);
+    assert.equal(mock.calls[0].url, "https://api.cloudflare.com/client/v4/accounts/acc_config/ai/run");
+    const sent = JSON.parse(String(mock.calls[0].init.body));
+    assert.equal(sent.model, "openai/gpt-image-2.6-sunburst");
+    assert.equal(sent.input.prompt, "a red apple");
+    assert.equal(sent.input.num_steps, 30);
+    assert.equal(sent.input.guidance, 7.5);
+    assert.equal(sent.input.size, "1024x1024");
+    assert.equal(sent.input.quality, "high");
+
+    const data = (await response.json()) as { data: Array<{ url: string }> };
+    assert.deepEqual(data.data, [{ url: "https://cdn.example.com/gen.png" }]);
+  } finally {
+    mock.restore();
+  }
+});
+
+test("生图：凭证缺失报 503", async () => {
+  const context = createContext({ baseUrl: undefined, config: { account_id: "acc" }, providerModel: "openai/gpt-image-2" });
+  context.credential.api_key = undefined;
+  await assert.rejects(
+    () => createAdapter().imageGenerations!({ model: "x", prompt: "hi" } as ImageGenerationRequest, context),
+    /Cloudflare API token is missing/
+  );
+});
+
+test("生图：上游无 image 字段时报错，不返回空结果", async () => {
+  const mock = installFetchMock(() => jsonResponse({ result: {} }));
+  try {
+    await assert.rejects(
+      () => createAdapter().imageGenerations!(
+        { model: "x", prompt: "hi" } as ImageGenerationRequest,
+        createContext({ baseUrl: undefined, config: { account_id: "acc" }, providerModel: "openai/gpt-image-2" })
+      ),
+      /returned no image/
+    );
   } finally {
     mock.restore();
   }

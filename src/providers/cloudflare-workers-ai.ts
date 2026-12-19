@@ -1,6 +1,6 @@
 import { jsonResponse } from "../http/response";
 import { upstreamError } from "../http/errors";
-import type { ChatCompletionRequest, Env } from "../types";
+import type { ChatCompletionRequest, Env, ImageGenerationRequest } from "../types";
 import type { ProviderConfigField, ProviderModelInfo, ProviderPlugin, ProviderPluginManifest, ProviderRequestContext } from "./types";
 import { joinUrl, mapUpstreamError } from "./upstream";
 
@@ -26,6 +26,14 @@ const MANIFEST: ProviderPluginManifest = {
     "chat": {
       execution_mode: "stream_or_sync",
       supports_stream: true
+    },
+    "image": {
+      execution_mode: "sync",
+      parameters: [
+        { name: "prompt", type: "string", required: true, description: "生图提示词", maps_to: "prompt" },
+        { name: "steps", type: "integer", description: "采样步数，映射为 num_steps", maps_to: "num_steps" },
+        { name: "guidance_scale", type: "number", description: "引导强度，映射为 guidance", maps_to: "guidance" }
+      ]
     }
   },
   config_schema: CONFIG_SCHEMA
@@ -39,6 +47,9 @@ export function createCloudflareWorkersAIPlugin(_env: Env): ProviderPlugin {
         manifest: MANIFEST,
         async chatCompletions(request: ChatCompletionRequest, context: ProviderRequestContext): Promise<Response> {
           return forwardChatCompletion(request, context);
+        },
+        async imageGenerations(request: ImageGenerationRequest, context: ProviderRequestContext): Promise<Response> {
+          return forwardImageGeneration(request, context);
         },
         async listModels(context: ProviderRequestContext): Promise<ProviderModelInfo[]> {
           return fetchWorkersAIModels(context);
@@ -94,6 +105,79 @@ async function forwardChatCompletion(request: ChatCompletionRequest, context: Pr
       "X-Request-Id": context.request_id
     }
   });
+}
+
+/**
+ * Workers AI 生图（含 openai/gpt-image-* 等 hosted 模型）：
+ * `POST /accounts/{id}/ai/run`，body 为 `{ model, input: {...} }`，
+ * 返回 `{ result: { image: "<url>" } }`（或 base64 data URI）。
+ * 归一成 `{ data: [{ url }] }` 交给网关任务链转存 R2。
+ */
+async function forwardImageGeneration(request: ImageGenerationRequest, context: ProviderRequestContext): Promise<Response> {
+  const apiToken = context.credential.api_key;
+  if (!apiToken) {
+    throw upstreamError("Cloudflare API token is missing", 503, "provider_unavailable");
+  }
+
+  const model = context.route.provider_model;
+  if (!model) {
+    throw upstreamError("Cloudflare image model is missing", 503, "provider_unavailable");
+  }
+
+  // 官方形态：/ai/run（不带 model 路径），model 与 input 都在 body 里。
+  const baseUrl = resolveAccountBase(context).replace(/\/ai\/v1$/, "/ai");
+  const upstreamUrl = joinUrl(baseUrl, "/run");
+
+  const input: Record<string, unknown> = {
+    prompt: request.prompt,
+    ...objectParam(request.provider_params)
+  };
+  // 平台标准字段 → Workers AI 字段
+  if (typeof request.steps === "number") input.num_steps = request.steps;
+  if (typeof request.guidance_scale === "number") input.guidance = request.guidance_scale;
+  if (typeof request.width === "number" && typeof request.height === "number") {
+    input.size = `${request.width}x${request.height}`;
+  }
+  if (request.aspect_ratio) input.size = request.aspect_ratio;
+  if (request.quality) input.quality = request.quality;
+  if (request.negative_prompt) input.negative_prompt = request.negative_prompt;
+  if (request.response_format === "b64_json") input.output_format = "b64_json";
+
+  const count = Math.max(1, Math.min(4, request.image_count || request.n || 1));
+  const data: Array<{ url: string }> = [];
+
+  for (let i = 0; i < count; i++) {
+    const upstream = await fetch(upstreamUrl, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiToken}`,
+        "Content-Type": "application/json",
+        "X-Request-Id": context.request_id
+      },
+      body: JSON.stringify({ model, input }),
+      signal: context.signal
+    });
+
+    if (!upstream.ok) {
+      throw await mapUpstreamError(upstream, `Cloudflare Workers AI image generation returned ${upstream.status}`);
+    }
+
+    const body = (await upstream.json()) as { result?: { image?: unknown }; images?: unknown[] };
+    const imageValue = body.result?.image ?? body.images?.[0];
+    if (typeof imageValue !== "string" || !imageValue) {
+      throw upstreamError("Cloudflare Workers AI returned no image", 502, "upstream_error");
+    }
+    // result.image 可能是 URL 或 base64 data URI，两者都能被任务链处理。
+    data.push({ url: imageValue });
+  }
+
+  return jsonResponse({ data }, {
+    status: 200,
+    headers: { "X-Request-Id": context.request_id }
+  });
+}
+function objectParam(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? { ...(value as Record<string, unknown>) } : {};
 }
 
 function buildChatCompletionsUrl(context: ProviderRequestContext): string {
