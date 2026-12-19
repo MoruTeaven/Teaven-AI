@@ -2947,7 +2947,7 @@ const ADMIN_APP_HTML = `<!doctype html>
           <label>API Key（默认凭证，凭证池为空时使用）<input id="upstream-admin-credential" value="env:OPENAI_COMPATIBLE_API_KEY" placeholder="env:MY_SECRET 或直接填写 sk-..."></label>
 <span class="muted" style="font-size:11px;" id="upstream-admin-credential-hint"></span>
           <label>状态<select id="upstream-admin-status"><option value="active">启用</option><option value="degraded">降级</option><option value="disabled">停用</option></select></label>
-          <label style="grid-column: 1 / -1;">协议参数（JSON 对象，插件私有配置，不含密钥）<textarea id="upstream-admin-config" rows="3" placeholder='{"account_id":"1234567890"}' style="width:100%;font-family:monospace;resize:vertical;"></textarea><span class="muted" style="font-size:11px;">例如 Cloudflare Workers AI 的 account_id（也可通过全局 CLOUDFLARE_ACCOUNT_ID 提供）；异步轮询插件的 poll_interval_seconds 等。不会写入请求体，也不会提交密钥。</span></label>
+          <label style="grid-column: 1 / -1;"><span id="upstream-config-label">协议参数（JSON）</span><textarea id="upstream-admin-config" rows="3" placeholder='{"account_id":"你的CF账号ID"}' style="width:100%;font-family:monospace;resize:vertical;"></textarea><span class="muted" id="upstream-config-hint" style="font-size:11px;">选中 Cloudflare Workers AI 时，这里填账号 ID；其他插件填私有配置。不含密钥。</span></label>
           <label style="grid-column: 1 / -1;">自定义字段（JSON 对象，作用于该上游所有模型）<textarea id="upstream-admin-custom-fields" rows="4" placeholder='{"example_key":"example_value"}' style="width:100%;font-family:monospace;resize:vertical;"></textarea><span class="muted" style="font-size:11px;">注入到上游请求体；模型级自定义字段优先级更高，用户请求同名字段优先级最高。model / messages / stream 不可覆盖。</span></label>
         </div>
         <div class="credentials-pool-panel" style="margin-top: 18px; border-top: 1px dashed var(--line); padding-top: 14px;">
@@ -3202,6 +3202,7 @@ const ADMIN_APP_HTML = `<!doctype html>
       });
       document.getElementById('save-upstream-form').addEventListener('click', function () { runWrite(this, saveUpstreamFromForm); });
       document.getElementById('reset-upstream-form').addEventListener('click', resetUpstreamForm);
+      document.getElementById('upstream-admin-plugin').addEventListener('change', syncConfigFieldMode);
       document.getElementById('fetch-upstream-models-btn').addEventListener('click', fetchUpstreamModelsList);
       document.getElementById('select-all-models-btn').addEventListener('click', toggleSelectAllModels);
       document.getElementById('add-selected-models-btn').addEventListener('click', addSelectedModels);
@@ -3329,6 +3330,7 @@ const ADMIN_APP_HTML = `<!doctype html>
         var select = document.getElementById('upstream-admin-plugin');
         var providers = (state.overview && state.overview.providers) || [];
         select.innerHTML = providers.length ? providers.map(function (p) { return '<option value="' + esc(p.id) + '">' + esc(p.name) + ' (' + esc(p.id) + ')</option>'; }).join('') : '<option value="">-- 无可用插件 --</option>';
+        syncConfigFieldMode();
       }
 
       function renderModels() {
@@ -3905,7 +3907,7 @@ const ADMIN_APP_HTML = `<!doctype html>
         var pluginConfig;
         try { customFields = parseCustomFields('upstream-admin-custom-fields', '自定义字段'); }
         catch (error) { setStatus(error.message, 'error'); return; }
-        try { pluginConfig = parseCustomFields('upstream-admin-config', '协议参数'); }
+        try { pluginConfig = parseUpstreamConfig(); }
         catch (error) { setStatus(error.message, 'error'); return; }
         var upstream = { upstream_id: existingId || undefined, id: existingId || undefined, name: value('upstream-admin-name'), plugin_id: value('upstream-admin-plugin'), base_url: value('upstream-admin-base-url'), credential_id: value('upstream-admin-credential'), status: value('upstream-admin-status'), credentials: collectCredentialsFromForm(), config: pluginConfig, custom_fields: customFields };
         await api('/admin/api/upstreams', { method: 'POST', body: JSON.stringify({ upstream: upstream }) });
@@ -3924,6 +3926,7 @@ const ADMIN_APP_HTML = `<!doctype html>
         var credHint = document.getElementById('upstream-admin-credential-hint');
         if (credHint) credHint.textContent = '';
         document.getElementById('upstream-admin-status').value = 'active';
+        syncConfigFieldMode();
         document.getElementById('upstream-admin-config').value = '';
         document.getElementById('upstream-admin-custom-fields').value = '';
         renderCredentialsList([]);
@@ -4252,7 +4255,7 @@ const ADMIN_APP_HTML = `<!doctype html>
       function fillModelEditor(alias, editing) { var model = state.models.find(function (item) { return item.alias === alias; }); if (!model) return; state.editingModelAlias = editing ? alias : null; var route = model.routes && model.routes[0] ? model.routes[0] : {}; document.getElementById('model-json').value = JSON.stringify(toModelInput(model), null, 2); document.getElementById('model-alias').value = model.alias; document.getElementById('model-modality').value = model.modality; document.getElementById('model-type').value = model.model_type || 'ai'; document.getElementById('model-reasoning-type').value = model.reasoning_type || 'standard'; toggleImageModeField(model.modality); toggleImageSizesSection(model.modality); toggleStreamField(model.modality); document.getElementById('model-image-mode').value = model.image_mode || 'text-to-image'; document.getElementById('model-watermark').value = model.watermark === true ? 'true' : model.watermark === false ? 'false' : ''; document.getElementById('model-status').value = model.status; document.getElementById('model-stream').value = String(model.supports_stream !== false); var select = document.getElementById('model-upstream-select'); if (select.options.length > 1) { select.value = route.upstream_id || ''; } document.getElementById('route-provider-model').value = route.provider_model || ''; document.getElementById('route-priority').value = route.priority || 1; document.getElementById('model-price').value = model.price || ''; document.getElementById('model-price-unit').value = model.price_unit || 'per_1m_tokens'; document.getElementById('model-custom-fields').value = model.custom_fields ? JSON.stringify(model.custom_fields, null, 2) : ''; document.getElementById('image-sizes-list').innerHTML = ''; if (model.modality === 'image' && model.supported_image_sizes) { model.supported_image_sizes.forEach(function (preset) { appendImageSizeRow(preset); }); } }
       function viewModel(alias) { state.selectedModelAlias = alias; renderModelDetail(); setStatus('正在查看模型：' + alias, 'ok'); }
       function toModelInput(model) { var route = model.routes && model.routes[0] ? model.routes[0] : {}; return { original_alias: model.alias, upstream_id: route.upstream_id, alias: model.alias, provider_model: route.provider_model, modality: model.modality, model_type: model.model_type || 'ai', reasoning_type: model.reasoning_type || 'standard', supports_stream: model.supports_stream, image_mode: model.image_mode || null, supported_image_sizes: model.supported_image_sizes || null, watermark: model.watermark ?? null, status: model.status, priority: route.priority, weight: route.weight, price: model.price || '', price_unit: model.price_unit || '', custom_fields: model.custom_fields || null }; }
-      function fillUpstreamEditor(id) { var upstreams = (state.overview && state.overview.upstreams) || []; var upstream = upstreams.find(function (item) { return item.id === id; }); if (!upstream) return; document.getElementById('upstream-admin-id').value = upstream.id || ''; document.getElementById('upstream-admin-name').value = upstream.name || ''; document.getElementById('upstream-admin-plugin').value = upstream.plugin_id || ''; document.getElementById('upstream-admin-base-url').value = upstream.base_url || ''; document.getElementById('upstream-admin-credential').value = upstream.credential_id_plain || upstream.credential_id || ''; var credHint = document.getElementById('upstream-admin-credential-hint'); credHint.textContent = ''; document.getElementById('upstream-admin-status').value = upstream.status || 'active'; document.getElementById('upstream-admin-config').value = upstream.config ? JSON.stringify(upstream.config, null, 2) : ''; document.getElementById('upstream-admin-custom-fields').value = upstream.custom_fields ? JSON.stringify(upstream.custom_fields, null, 2) : ''; renderCredentialsList(upstream.credentials || []); }
+      function fillUpstreamEditor(id) { var upstreams = (state.overview && state.overview.upstreams) || []; var upstream = upstreams.find(function (item) { return item.id === id; }); if (!upstream) return; document.getElementById('upstream-admin-id').value = upstream.id || ''; document.getElementById('upstream-admin-name').value = upstream.name || ''; document.getElementById('upstream-admin-plugin').value = upstream.plugin_id || ''; document.getElementById('upstream-admin-base-url').value = upstream.base_url || ''; document.getElementById('upstream-admin-credential').value = upstream.credential_id_plain || upstream.credential_id || ''; var credHint = document.getElementById('upstream-admin-credential-hint'); credHint.textContent = ''; document.getElementById('upstream-admin-status').value = upstream.status || 'active'; syncConfigFieldMode(); document.getElementById('upstream-admin-config').value = upstream.config ? (isCloudflarePlugin() && upstream.config.account_id ? upstream.config.account_id : JSON.stringify(upstream.config, null, 2)) : ''; document.getElementById('upstream-admin-custom-fields').value = upstream.custom_fields ? JSON.stringify(upstream.custom_fields, null, 2) : ''; renderCredentialsList(upstream.credentials || []); }
       function viewUpstream(id) { var upstream = findOverviewUpstream(id); if (!upstream) { setStatus('未找到上游：' + id, 'error'); return; } var raw = findConfigUpstream(id) || upstream; var name = upstream.name || upstream.id; document.getElementById('upstream-view-title').textContent = '查看上游：' + name; document.getElementById('upstream-view-content').innerHTML = renderUpstreamDetail(upstream, raw); document.getElementById('upstream-view-json').textContent = JSON.stringify(toUpstreamDetailJson(upstream, raw), null, 2); openModal('upstream-view-modal', 'upstream-view-title', '查看上游：' + name); }
 
       // ── 一键拉取模型 ──
@@ -4386,6 +4389,34 @@ const ADMIN_APP_HTML = `<!doctype html>
           throw new Error(label + ' 必须是 JSON 对象');
         }
         return parsed;
+      }
+
+      // Cloudflare Workers AI：协议参数框就是账号 ID（纯文本），保存时包成 {"account_id": ...}；
+      // 其他插件：保留 JSON 对象输入。回填时反向拆出账号 ID。
+      function isCloudflarePlugin() { return value('upstream-admin-plugin') === 'cloudflare-workers-ai'; }
+      function syncConfigFieldMode() {
+        var label = document.getElementById('upstream-config-label');
+        var hint = document.getElementById('upstream-config-hint');
+        var box = document.getElementById('upstream-admin-config');
+        if (!label || !hint || !box) return;
+        if (isCloudflarePlugin()) {
+          label.textContent = 'Cloudflare 账号 ID';
+          hint.textContent = '填你的 Cloudflare Account ID（也可留空走全局 CLOUDFLARE_ACCOUNT_ID）。保存后自动写入 config.account_id。';
+          box.setAttribute('placeholder', '例如 0a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p');
+        } else {
+          label.textContent = '协议参数（JSON）';
+          hint.textContent = '插件私有配置，不含密钥（如异步轮询间隔 poll_interval_seconds）。';
+          box.setAttribute('placeholder', '{"account_id":"1234567890"}');
+        }
+      }
+      function parseUpstreamConfig() {
+        var raw = value('upstream-admin-config');
+        if (!raw) return undefined;
+        if (isCloudflarePlugin()) {
+          if (raw.trim().startsWith('{')) return parseCustomFields('upstream-admin-config', 'Cloudflare 账号 ID');
+          return { account_id: raw.trim() };
+        }
+        return parseCustomFields('upstream-admin-config', '协议参数');
       }
       function yesNo(value) { return value ? '已绑定' : '未绑定'; }
       function taskStoreText(value) { return value === 'kv' ? 'KV' : value === 'memory' ? '内存' : value; }
