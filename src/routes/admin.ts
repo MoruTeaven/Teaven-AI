@@ -4481,7 +4481,7 @@ const ADMIN_APP_HTML = `<!doctype html>
         });
         if (plugin && plugin.uses_custom_fields) {
           var cf = vals.custom_fields ? (typeof vals.custom_fields === 'string' ? vals.custom_fields : JSON.stringify(vals.custom_fields, null, 2)) : '';
-          html += '<label style="grid-column:1/-1;">自定义字段（JSON，注入上游请求体）<textarea id="upstream-admin-custom-fields" rows="3" style="width:100%;font-family:monospace;resize:vertical;" placeholder=\'{"example_key":"example_value"}\'>' + esc(cf) + '</textarea><span class="muted" style="font-size:11px;">模型级优先，用户请求同名字段最优先；model/messages/stream 不可覆盖。</span></label>';
+          html += '<label style="grid-column:1/-1;">自定义字段（JSON，注入上游请求体）<textarea id="upstream-admin-custom-fields" rows="3" style="width:100%;font-family:monospace;resize:vertical;" placeholder="{&quot;example_key&quot;:&quot;example_value&quot;}">' + esc(cf) + '</textarea><span class="muted" style="font-size:11px;">模型级优先，用户请求同名字段最优先；model/messages/stream 不可覆盖。</span></label>';
         }
         container.innerHTML = html;
       }
