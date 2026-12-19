@@ -2810,7 +2810,7 @@ const ADMIN_APP_HTML = `<!doctype html>
             <div class="card-head">
               <div>
                 <h3>上游列表</h3>
-                <p class="subtitle">先配置上游的类型、基础地址和 API Key，再到模型管理里把模型添加到上游。</p>
+                <p class="subtitle">先配置上游的类型和凭证，再到模型管理里把模型添加到上游（也可在上游卡片「拉取模型」一键添加）。</p>
               </div>
               <button id="open-upstream-modal" type="button">添加上游</button>
             </div>
@@ -2943,12 +2943,12 @@ const ADMIN_APP_HTML = `<!doctype html>
           <input id="upstream-admin-id" type="hidden">
           <label>上游名称<input id="upstream-admin-name" value="OpenAI Compatible Default"></label>
           <label>类型<select id="upstream-admin-plugin"></select></label>
-          <label>基础地址<input id="upstream-admin-base-url" value="https://api.openai.com/v1"></label>
-          <label>API Key（默认凭证，凭证池为空时使用）<input id="upstream-admin-credential" value="env:OPENAI_COMPATIBLE_API_KEY" placeholder="env:MY_SECRET 或直接填写 sk-..."></label>
+          <label id="upstream-admin-base-url-field">基础地址<input id="upstream-admin-base-url" value="https://api.openai.com/v1"></label>
+          <label id="upstream-admin-credential-field">API Key（默认凭证，凭证池为空时使用）<input id="upstream-admin-credential" value="env:OPENAI_COMPATIBLE_API_KEY" placeholder="env:MY_SECRET 或直接填写 sk-..."></label>
 <span class="muted" style="font-size:11px;" id="upstream-admin-credential-hint"></span>
           <label>状态<select id="upstream-admin-status"><option value="active">启用</option><option value="degraded">降级</option><option value="disabled">停用</option></select></label>
           <label style="grid-column: 1 / -1;"><span id="upstream-config-label">协议参数（JSON）</span><textarea id="upstream-admin-config" rows="3" placeholder='{"account_id":"你的CF账号ID"}' style="width:100%;font-family:monospace;resize:vertical;"></textarea><span class="muted" id="upstream-config-hint" style="font-size:11px;">选中 Cloudflare Workers AI 时，这里填账号 ID；其他插件填私有配置。不含密钥。</span></label>
-          <label style="grid-column: 1 / -1;">自定义字段（JSON 对象，作用于该上游所有模型）<textarea id="upstream-admin-custom-fields" rows="4" placeholder='{"example_key":"example_value"}' style="width:100%;font-family:monospace;resize:vertical;"></textarea><span class="muted" style="font-size:11px;">注入到上游请求体；模型级自定义字段优先级更高，用户请求同名字段优先级最高。model / messages / stream 不可覆盖。</span></label>
+          <label id="upstream-admin-custom-fields-field" style="grid-column: 1 / -1;">自定义字段（JSON 对象，作用于该上游所有模型）<textarea id="upstream-admin-custom-fields" rows="4" placeholder='{"example_key":"example_value"}' style="width:100%;font-family:monospace;resize:vertical;"></textarea><span class="muted" style="font-size:11px;">注入到上游请求体；模型级自定义字段优先级更高，用户请求同名字段优先级最高。model / messages / stream 不可覆盖。</span></label>
         </div>
         <div class="credentials-pool-panel" style="margin-top: 18px; border-top: 1px dashed var(--line); padding-top: 14px;">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 8px;">
@@ -3909,7 +3909,8 @@ const ADMIN_APP_HTML = `<!doctype html>
         catch (error) { setStatus(error.message, 'error'); return; }
         try { pluginConfig = parseUpstreamConfig(); }
         catch (error) { setStatus(error.message, 'error'); return; }
-        var upstream = { upstream_id: existingId || undefined, id: existingId || undefined, name: value('upstream-admin-name'), plugin_id: value('upstream-admin-plugin'), base_url: value('upstream-admin-base-url'), credential_id: value('upstream-admin-credential'), status: value('upstream-admin-status'), credentials: collectCredentialsFromForm(), config: pluginConfig, custom_fields: customFields };
+        var isCF = value('upstream-admin-plugin') === 'cloudflare-workers-ai';
+        var upstream = { upstream_id: existingId || undefined, id: existingId || undefined, name: value('upstream-admin-name'), plugin_id: value('upstream-admin-plugin'), base_url: isCF ? undefined : value('upstream-admin-base-url'), credential_id: value('upstream-admin-credential'), status: value('upstream-admin-status'), credentials: collectCredentialsFromForm(), config: pluginConfig, custom_fields: isCF ? undefined : customFields };
         await api('/admin/api/upstreams', { method: 'POST', body: JSON.stringify({ upstream: upstream }) });
         await loadAll();
         setStatus('上游已保存：' + upstream.name, 'ok');
@@ -4398,8 +4399,17 @@ const ADMIN_APP_HTML = `<!doctype html>
         var label = document.getElementById('upstream-config-label');
         var hint = document.getElementById('upstream-config-hint');
         var box = document.getElementById('upstream-admin-config');
+        var baseField = document.getElementById('upstream-admin-base-url-field');
+        var credField = document.getElementById('upstream-admin-credential-field');
+        var customField = document.getElementById('upstream-admin-custom-fields-field');
+        var credInput = document.getElementById('upstream-admin-credential');
         if (!label || !hint || !box) return;
-        if (isCloudflarePlugin()) {
+        var isCF = isCloudflarePlugin();
+        if (baseField) baseField.style.display = isCF ? 'none' : '';
+        if (customField) customField.style.display = isCF ? 'none' : '';
+        if (credField) credField.firstChild.textContent = isCF ? 'Cloudflare API Token（默认凭证）' : 'API Key（默认凭证，凭证池为空时使用）';
+        if (credInput) credInput.setAttribute('placeholder', isCF ? 'env:CLOUDFLARE_API_TOKEN' : 'env:MY_SECRET 或直接填写 sk-...');
+        if (isCF) {
           label.textContent = 'Cloudflare 账号 ID';
           hint.textContent = '填你的 Cloudflare Account ID（也可留空走全局 CLOUDFLARE_ACCOUNT_ID）。保存后自动写入 config.account_id。';
           box.setAttribute('placeholder', '例如 0a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p');
