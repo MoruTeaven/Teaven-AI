@@ -67,7 +67,9 @@ const MANIFEST: ProviderPluginManifest = {
         { name: "provider_params", type: "object", description: "ModelScope 原生参数透传区" }
       ]
     }
-  }
+  },
+  uses_base_url: true,
+  uses_custom_fields: true
 };
 
 /** 官方 API-Inference 服务根地址，路径前缀由插件按能力拼接 */

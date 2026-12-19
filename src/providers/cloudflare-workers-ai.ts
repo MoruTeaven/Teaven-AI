@@ -1,8 +1,21 @@
 import { jsonResponse } from "../http/response";
 import { upstreamError } from "../http/errors";
 import type { ChatCompletionRequest, Env } from "../types";
-import type { ProviderModelInfo, ProviderPlugin, ProviderPluginManifest, ProviderRequestContext } from "./types";
+import type { ProviderConfigField, ProviderModelInfo, ProviderPlugin, ProviderPluginManifest, ProviderRequestContext } from "./types";
 import { joinUrl, mapUpstreamError } from "./upstream";
+
+const CONFIG_SCHEMA: ProviderConfigField[] = [
+  {
+    key: "account_id",
+    label: "Cloudflare 账号 ID",
+    scope: "credential",
+    type: "string",
+    required: true,
+    env_fallback: "CLOUDFLARE_ACCOUNT_ID",
+    placeholder: "例如 0a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p",
+    help: "与下方 API Token 配对的账号 ID；不同账号的 token 各填各的 ID。留空则走全局 CLOUDFLARE_ACCOUNT_ID。"
+  }
+];
 
 const MANIFEST: ProviderPluginManifest = {
   id: "cloudflare-workers-ai",
@@ -14,7 +27,8 @@ const MANIFEST: ProviderPluginManifest = {
       execution_mode: "stream_or_sync",
       supports_stream: true
     }
-  }
+  },
+  config_schema: CONFIG_SCHEMA
 };
 
 export function createCloudflareWorkersAIPlugin(_env: Env): ProviderPlugin {
@@ -95,7 +109,10 @@ function buildChatCompletionsUrl(context: ProviderRequestContext): string {
  * 显式配置 base_url 时不走这里（自定义代理整体替换官方端点）。
  */
 function resolveAccountBase(context: ProviderRequestContext): string {
-  const accountId = stringConfig(context.route.config, "account_id") || context.env.CLOUDFLARE_ACCOUNT_ID;
+  // 凭证级优先：每个 token 配自己的 account_id，凭证池才能混用多账号。
+  const accountId = stringConfig(context.credential.config, "account_id")
+    || stringConfig(context.route.config, "account_id")
+    || context.env.CLOUDFLARE_ACCOUNT_ID;
   if (!accountId) {
     throw upstreamError("Cloudflare account_id is missing", 503, "provider_unavailable");
   }

@@ -122,6 +122,11 @@ export interface UpstreamCredential {
   /** 配额上限列表，可同时配置多个窗口 */
   limits?: CredentialLimit[];
   status?: CredentialStatus;
+  /**
+   * 凭证级协议参数（不含密钥）。由插件 manifest 的 config_schema 声明，
+   * 例如 Cloudflare 的 account_id：不同账号的 token 各配各的 ID，凭证池才有意义。
+   */
+  config?: Record<string, unknown>;
 }
 
 export interface UpstreamModelConfig {

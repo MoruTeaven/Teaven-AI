@@ -200,7 +200,7 @@ https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1/chat/completion
 配置要求：
 
 - `credential_id` 指向 Cloudflare API Token，建议使用 `env:CLOUDFLARE_API_TOKEN`。
-- `account_id` 可以写在 upstream 的 `config.account_id` 中，也可以通过环境变量 `CLOUDFLARE_ACCOUNT_ID` 提供。管理后台「上游」编辑表单已提供「协议参数」JSON 框，可直接填 `{"account_id":"你的账号ID"}`。
+- `account_id` 与 API Token 是配对的：**推荐写在该凭证的 `config.account_id` 中**（管理后台凭证池里每个 key 都能单独填账号 ID，这样凭证池才能混用多个 Cloudflare 账号）；也兼容写在上游级 `config.account_id`，或通过环境变量 `CLOUDFLARE_ACCOUNT_ID` 提供。解析优先级：凭证级 → 上游级 → 环境变量。管理后台选中 Cloudflare 插件后，凭证池每一项会出现「Cloudflare 账号 ID」输入框。
 - `provider_model` 使用 Workers AI 模型名，例如 `@cf/meta/llama-3.1-8b-instruct`。
 - 如需走自定义代理或 Cloudflare AI Gateway OpenAI 兼容地址，可直接设置 upstream 的 `base_url`，此时不会读取 `account_id`。
 
@@ -214,9 +214,18 @@ https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1/chat/completion
       "name": "Cloudflare Workers AI",
       "plugin_id": "cloudflare-workers-ai",
       "credential_id": "env:CLOUDFLARE_API_TOKEN",
-      "config": {
-        "account_id": "your-cloudflare-account-id"
-      },
+      "credentials": [
+        {
+          "id": "acc-a",
+          "credential_id": "env:CF_TOKEN_A",
+          "config": { "account_id": "account-id-for-token-a" }
+        },
+        {
+          "id": "acc-b",
+          "credential_id": "env:CF_TOKEN_B",
+          "config": { "account_id": "account-id-for-token-b" }
+        }
+      ],
       "status": "active",
       "models": [
         {

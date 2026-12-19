@@ -106,7 +106,7 @@ export async function handleChatCompletions(
         continue;
       }
 
-      const credential = resolveProviderCredential(env, candidateRoute, picked.credential.credential_id);
+      const credential = resolveProviderCredential(env, candidateRoute, picked.credential);
       const requestBody = { ...body, model: candidate };
 
       const candidateResponse = await adapter.chatCompletions(

@@ -36,12 +36,44 @@ export interface AsyncTaskResponse {
   [key: string]: unknown;
 }
 
+/**
+ * 插件声明的配置字段。
+ *
+ * 身份字段（id / name / plugin_id / status）由平台统一处理，不在此声明。
+ * 其余字段（base_url、account_id、凭证级参数等）由各插件 manifest 声明，
+ * 管理后台据此动态渲染表单，运行时据此归一凭证配置。
+ */
+export interface ProviderConfigField {
+  /** 配置键名，落在 upstream.config 或 credential.config 上 */
+  key: string;
+  /** 后台显示名 */
+  label: string;
+  /** 归属层级：上游级或凭证级（凭证级随选中的 key 一起传给插件） */
+  scope: "upstream" | "credential";
+  /** 输入类型 */
+  type: "string" | "secret" | "json" | "number" | "boolean";
+  /** 是否必填（仅提示，不强校验，留空可走 env_fallback） */
+  required?: boolean;
+  /** 缺省时从哪个环境变量读取 */
+  env_fallback?: string;
+  /** 默认值/占位提示 */
+  placeholder?: string;
+  /** 帮助说明 */
+  help?: string;
+}
+
 export interface ProviderPluginManifest {
   id: string;
   name: string;
   version: string;
   runtime: "in_process" | "remote_http";
   capabilities: Record<string, ProviderCapability>;
+  /** 该插件需要的配置字段；未声明则后台只显示身份字段（凭证仍必填） */
+  config_schema?: ProviderConfigField[];
+  /** 是否使用顶层 base_url（openai-compatible 等需要；CF 官方端点不需要） */
+  uses_base_url?: boolean;
+  /** 是否使用顶层 custom_fields（请求体注入，openai-compatible 等需要） */
+  uses_custom_fields?: boolean;
 }
 
 export interface ProviderCredential {

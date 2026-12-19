@@ -168,7 +168,7 @@ export async function handleImageGenerations(
         }
       }
 
-      const credential = resolveProviderCredential(env, candidateRoute, picked.credential.credential_id);
+      const credential = resolveProviderCredential(env, candidateRoute, picked.credential);
       const requestBody = applyWatermarkConfig({ ...body, model: candidate }, candidateRoute);
 
       const candidateResponse = await adapter.imageGenerations(

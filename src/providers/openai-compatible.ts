@@ -36,7 +36,9 @@ const MANIFEST: ProviderPluginManifest = {
         { name: "provider_params", type: "object", description: "OpenAI 兼容上游原生参数透传区" }
       ]
     }
-  }
+  },
+  uses_base_url: true,
+  uses_custom_fields: true
 };
 
 export function createOpenAICompatiblePlugin(_env: Env): ProviderPlugin {

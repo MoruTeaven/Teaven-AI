@@ -31,11 +31,22 @@ MVP 优先支持 Built-in Plugin 和 Private Plugin。Remote Plugin 后续用于
 
 一个插件至少包含：
 
-- `manifest`：插件 ID、名称、版本、运行方式、能力声明、配置 schema。
+- `manifest`：插件 ID、名称、版本、运行方式、能力声明、**配置字段声明（`config_schema` / `uses_base_url` / `uses_custom_fields`）**。
 - `adapter`：协议转换实现。
-- `credential_schema`：密钥和非密钥配置定义。
 - `capabilities`：文本、图片、视频、文件等能力和执行模式。
 - `mapping`：状态、错误、usage、文件输出映射规则。
+
+### 配置字段声明（config_schema）
+
+管理后台**只固定显示身份字段**（`id`、`name`、`plugin_id`、`status`）和默认凭证输入框；其余字段由插件 manifest 声明，选中插件时动态渲染：
+
+| 声明字段 | 含义 |
+| --- | --- |
+| `config_schema` | 字段数组，每项含 `key`、`label`、`scope`（`upstream`/`credential`）、`type`（`string`/`secret`/`json`/`number`/`boolean`）、`env_fallback`、`help`。 |
+| `uses_base_url` | 是否显示顶层「基础地址」（OpenAI 兼容等需要；Cloudflare 官方端点不需要）。 |
+| `uses_custom_fields` | 是否显示「自定义字段」（请求体注入）。 |
+
+`scope: "credential"` 的字段落在**每个凭证**上（如 Cloudflare 的 `account_id`），凭证池里每个 key 各填各的；运行时由 `resolveProviderCredential` 把选中凭证的 `config` 合并进 `ProviderCredential.config` 传给插件。这样多账号 token 可以放进同一个上游的凭证池。未在凭证上填写时回退到上游 `config` 和 `env_fallback`， Cloudflare 的解析优先级为：凭证级 → 上游级 → `CLOUDFLARE_ACCOUNT_ID`。
 
 插件和上游实例的边界：
 

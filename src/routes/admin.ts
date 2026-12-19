@@ -11,7 +11,7 @@ import {
   createAccountSession
 } from "../auth/account";
 import { enforceSameOriginForUnsafeRequest } from "../auth/csrf";
-import { listModelGroups, listModels, listProviderRoutes, loadGatewayConfig, loadGatewayConfigWithSource, resetGatewayConfig, saveGatewayConfig, validateGatewayConfig } from "../config";
+import { listModelGroups, listModels, listProviderRoutes, loadGatewayConfig, loadGatewayConfigWithSource, pickAvailableCredential, resetGatewayConfig, saveGatewayConfig, validateGatewayConfig } from "../config";
 import { conflict, invalidRequest, notFound } from "../http/errors";
 import { jsonResponse } from "../http/response";
 // eslint-disable-next-line import/no-cycle -- admin.ts and account.ts share serialization helper
@@ -574,12 +574,13 @@ async function handleFetchUpstreamModels(upstreamId: string, env: Env, requestId
   }
 
   const existing = new Set(upstream.models.map((model) => model.alias));
+  const picked = await pickAvailableCredential(env, upstream);
   const route: ProviderRouteConfig = {
     upstream_id: upstream.id,
     plugin_id: upstream.plugin_id,
     provider_model: "",
     base_url: upstream.base_url,
-    credential_id: upstream.credential_id,
+    credential_id: picked?.credential.credential_id || upstream.credential_id,
     config: upstream.config,
     modality: "text"
   };
@@ -587,7 +588,7 @@ async function handleFetchUpstreamModels(upstreamId: string, env: Env, requestId
     env,
     request_id: requestId,
     route,
-    credential: resolveProviderCredential(env, route)
+    credential: resolveProviderCredential(env, route, picked?.credential)
   };
 
   const models = await adapter.listModels(context);
@@ -1386,6 +1387,7 @@ function publicUpstream(upstream: UpstreamConfig, config: GatewayConfig, env: En
       credential_configured: isCredentialIdConfigured(env, cred.credential_id),
       weight: cred.weight ?? 1,
       status: cred.status || "active",
+      config: cred.config || null,
       limits: Array.isArray(cred.limits) ? cred.limits.map((limit) => ({
         window: limit.window,
         max_requests: limit.max_requests ?? null,
@@ -1769,6 +1771,7 @@ function readUpstreamCredentials(raw: unknown): UpstreamCredential[] | undefined
 
     const status = normalizeCredentialStatus(record.status, `credentials[${index}].status`);
     const limits = readCredentialLimits(record.limits, `credentials[${index}].limits`);
+    const config = optionalObject(record.config, `credentials[${index}].config`);
 
     result.push({
       id: credId,
@@ -1776,7 +1779,8 @@ function readUpstreamCredentials(raw: unknown): UpstreamCredential[] | undefined
       credential_id: credentialId,
       weight,
       limits,
-      status
+      status,
+      config
     });
   }
 
@@ -2066,6 +2070,9 @@ function buildProviderHealth(manifest: ProviderPluginManifest, config: GatewayCo
     runtime: manifest.runtime,
     status,
     capabilities: manifest.capabilities,
+    config_schema: manifest.config_schema || [],
+    uses_base_url: manifest.uses_base_url === true,
+    uses_custom_fields: manifest.uses_custom_fields === true,
     configured: status === "ok",
     routes_total: routes.length,
     routes_active: activeRoutes.length,
@@ -2943,12 +2950,10 @@ const ADMIN_APP_HTML = `<!doctype html>
           <input id="upstream-admin-id" type="hidden">
           <label>上游名称<input id="upstream-admin-name" value="OpenAI Compatible Default"></label>
           <label>类型<select id="upstream-admin-plugin"></select></label>
-          <label id="upstream-admin-base-url-field">基础地址<input id="upstream-admin-base-url" value="https://api.openai.com/v1"></label>
           <label id="upstream-admin-credential-field">API Key（默认凭证，凭证池为空时使用）<input id="upstream-admin-credential" value="env:OPENAI_COMPATIBLE_API_KEY" placeholder="env:MY_SECRET 或直接填写 sk-..."></label>
-<span class="muted" style="font-size:11px;" id="upstream-admin-credential-hint"></span>
+ <span class="muted" style="font-size:11px;" id="upstream-admin-credential-hint"></span>
           <label>状态<select id="upstream-admin-status"><option value="active">启用</option><option value="degraded">降级</option><option value="disabled">停用</option></select></label>
-          <label style="grid-column: 1 / -1;"><span id="upstream-config-label">协议参数（JSON）</span><textarea id="upstream-admin-config" rows="3" placeholder='{"account_id":"你的CF账号ID"}' style="width:100%;font-family:monospace;resize:vertical;"></textarea><span class="muted" id="upstream-config-hint" style="font-size:11px;">选中 Cloudflare Workers AI 时，这里填账号 ID；其他插件填私有配置。不含密钥。</span></label>
-          <label id="upstream-admin-custom-fields-field" style="grid-column: 1 / -1;">自定义字段（JSON 对象，作用于该上游所有模型）<textarea id="upstream-admin-custom-fields" rows="4" placeholder='{"example_key":"example_value"}' style="width:100%;font-family:monospace;resize:vertical;"></textarea><span class="muted" style="font-size:11px;">注入到上游请求体；模型级自定义字段优先级更高，用户请求同名字段优先级最高。model / messages / stream 不可覆盖。</span></label>
+          <div id="upstream-dynamic-fields" style="grid-column: 1 / -1; display: grid; gap: 12px;"></div>
         </div>
         <div class="credentials-pool-panel" style="margin-top: 18px; border-top: 1px dashed var(--line); padding-top: 14px;">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 8px;">
@@ -3202,7 +3207,7 @@ const ADMIN_APP_HTML = `<!doctype html>
       });
       document.getElementById('save-upstream-form').addEventListener('click', function () { runWrite(this, saveUpstreamFromForm); });
       document.getElementById('reset-upstream-form').addEventListener('click', resetUpstreamForm);
-      document.getElementById('upstream-admin-plugin').addEventListener('change', syncConfigFieldMode);
+      document.getElementById('upstream-admin-plugin').addEventListener('change', function () { renderUpstreamDynamicFields(); renderCredentialsList(editingCredentials); });
       document.getElementById('fetch-upstream-models-btn').addEventListener('click', fetchUpstreamModelsList);
       document.getElementById('select-all-models-btn').addEventListener('click', toggleSelectAllModels);
       document.getElementById('add-selected-models-btn').addEventListener('click', addSelectedModels);
@@ -3330,7 +3335,7 @@ const ADMIN_APP_HTML = `<!doctype html>
         var select = document.getElementById('upstream-admin-plugin');
         var providers = (state.overview && state.overview.providers) || [];
         select.innerHTML = providers.length ? providers.map(function (p) { return '<option value="' + esc(p.id) + '">' + esc(p.name) + ' (' + esc(p.id) + ')</option>'; }).join('') : '<option value="">-- 无可用插件 --</option>';
-        syncConfigFieldMode();
+        renderUpstreamDynamicFields();
       }
 
       function renderModels() {
@@ -3903,14 +3908,23 @@ const ADMIN_APP_HTML = `<!doctype html>
 
       async function saveUpstreamFromForm() {
         var existingId = value('upstream-admin-id');
-        var customFields;
-        var pluginConfig;
-        try { customFields = parseCustomFields('upstream-admin-custom-fields', '自定义字段'); }
-        catch (error) { setStatus(error.message, 'error'); return; }
-        try { pluginConfig = parseUpstreamConfig(); }
-        catch (error) { setStatus(error.message, 'error'); return; }
-        var isCF = value('upstream-admin-plugin') === 'cloudflare-workers-ai';
-        var upstream = { upstream_id: existingId || undefined, id: existingId || undefined, name: value('upstream-admin-name'), plugin_id: value('upstream-admin-plugin'), base_url: isCF ? undefined : value('upstream-admin-base-url'), credential_id: value('upstream-admin-credential'), status: value('upstream-admin-status'), credentials: collectCredentialsFromForm(), config: pluginConfig, custom_fields: isCF ? undefined : customFields };
+        var plugin = getSelectedPlugin();
+        var upstream = {
+          upstream_id: existingId || undefined,
+          id: existingId || undefined,
+          name: value('upstream-admin-name'),
+          plugin_id: value('upstream-admin-plugin'),
+          credential_id: value('upstream-admin-credential'),
+          status: value('upstream-admin-status'),
+          credentials: collectCredentialsFromForm()
+        };
+        // 按插件声明填充顶层字段与 config
+        try {
+          if (plugin && plugin.uses_base_url) upstream.base_url = value('upstream-admin-base-url') || undefined;
+          if (plugin && plugin.uses_custom_fields) upstream.custom_fields = parseJsonField('upstream-admin-custom-fields', '自定义字段');
+          var pluginConfig = collectDeclaredConfig(plugin, 'upstream');
+          if (pluginConfig) upstream.config = pluginConfig;
+        } catch (error) { setStatus(error.message, 'error'); return; }
         await api('/admin/api/upstreams', { method: 'POST', body: JSON.stringify({ upstream: upstream }) });
         await loadAll();
         setStatus('上游已保存：' + upstream.name, 'ok');
@@ -3922,14 +3936,11 @@ const ADMIN_APP_HTML = `<!doctype html>
         document.getElementById('upstream-admin-name').value = 'OpenAI Compatible Default';
         var pluginSelect = document.getElementById('upstream-admin-plugin');
         if (pluginSelect.options.length > 0) pluginSelect.selectedIndex = 0;
-        document.getElementById('upstream-admin-base-url').value = '';
         document.getElementById('upstream-admin-credential').value = '';
         var credHint = document.getElementById('upstream-admin-credential-hint');
         if (credHint) credHint.textContent = '';
         document.getElementById('upstream-admin-status').value = 'active';
-        syncConfigFieldMode();
-        document.getElementById('upstream-admin-config').value = '';
-        document.getElementById('upstream-admin-custom-fields').value = '';
+        renderUpstreamDynamicFields();
         renderCredentialsList([]);
       }
 
@@ -3945,6 +3956,7 @@ const ADMIN_APP_HTML = `<!doctype html>
             credential_id: cred.credential_id_plain || cred.credential_id || '',
             weight: cred.weight == null ? 1 : cred.weight,
             status: cred.status || 'active',
+            config: cred.config || {},
             limits: Array.isArray(cred.limits) ? cred.limits.map(function (limit) {
               return { window: limit.window, max_requests: limit.max_requests == null ? '' : limit.max_requests, max_tokens: limit.max_tokens == null ? '' : limit.max_tokens };
             }) : []
@@ -3964,6 +3976,14 @@ const ADMIN_APP_HTML = `<!doctype html>
       }
 
       function renderCredentialRow(cred, index) {
+        var plugin = getSelectedPlugin();
+        var credFields = declaredFields(plugin, 'credential');
+        var credFieldsHtml = credFields.length
+          ? '<div class="cred-declared-fields" style="margin-top:8px; display:grid; gap:6px;">' + credFields.map(function (f) {
+              return fieldInputHtml(f, 'cred-decl-' + index + '-', (cred.config || {})[f.key]);
+            }).join('') + '</div>'
+          : '';
+        var secretLabel = plugin && plugin.id === 'cloudflare-workers-ai' ? 'Cloudflare API Token（env:SECRET_NAME）' : 'API Key（env:SECRET_NAME）';
         var limitsHtml = cred.limits.map(function (limit, lIdx) {
           return '<div class="cred-limit-row" style="display:grid; grid-template-columns: 90px 1fr 1fr auto; gap:6px; align-items:center;">' +
             '<select class="cred-limit-window" data-cred="' + index + '" data-limit="' + lIdx + '">' +
@@ -3979,12 +3999,13 @@ const ADMIN_APP_HTML = `<!doctype html>
         return '<div class="credential-row" data-cred-row="' + index + '" style="border:1px solid var(--line); border-radius:6px; padding:10px; margin-bottom:10px;">' +
           '<div style="display:grid; grid-template-columns: 1fr 2fr 80px 100px auto; gap:6px; align-items:end;">' +
             '<div><label style="font-size:11px;">跟踪 ID<input class="cred-id" data-cred="' + index + '" value="' + esc(cred.id) + '" placeholder="key1"></label></div>' +
-            '<div><label style="font-size:11px;">API Key（env:SECRET_NAME）<input class="cred-secret" data-cred="' + index + '" value="' + esc(cred.credential_id) + '" placeholder="env:OPENAI_COMPATIBLE_API_KEY 或直接填写 sk-..."></label></div>' +
+            '<div><label style="font-size:11px;">' + esc(secretLabel) + '<input class="cred-secret" data-cred="' + index + '" value="' + esc(cred.credential_id) + '" placeholder="env:SECRET_NAME"></label></div>' +
             '<div><label style="font-size:11px;">权重<input class="cred-weight" data-cred="' + index + '" type="number" min="0" step="1" value="' + esc(cred.weight) + '"></label></div>' +
             '<div><label style="font-size:11px;">状态<select class="cred-status" data-cred="' + index + '"><option value="active"' + (cred.status === 'active' ? ' selected' : '') + '>启用</option><option value="disabled"' + (cred.status === 'disabled' ? ' selected' : '') + '>停用</option></select></label></div>' +
             '<div><button class="compact danger" type="button" data-cred-remove="' + index + '">删除凭证</button></div>' +
           '</div>' +
           '<div style="margin-top:8px;"><label style="font-size:11px;">备注（可选）<input class="cred-label" data-cred="' + index + '" value="' + esc(cred.label) + '" placeholder="例如：主账号 / 备用账号 / 免费额度"></label></div>' +
+          credFieldsHtml +
           '<div style="margin-top:10px;">' +
             '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;"><span style="font-size:11px; color: var(--muted);">配额上限（按窗口滚动刷新，可多选）</span><button class="compact" type="button" data-cred-limit-add="' + index + '">+ 添加窗口</button></div>' +
             '<div class="cred-limits-list">' + (limitsHtml || '<div class="muted" style="font-size:12px;">无配额限制（不限量调用）</div>') + '</div>' +
@@ -3997,7 +4018,7 @@ const ADMIN_APP_HTML = `<!doctype html>
       }
 
       function addCredential() {
-        editingCredentials.push({ id: 'key' + (editingCredentials.length + 1), label: '', credential_id: '', weight: 1, status: 'active', limits: [] });
+        editingCredentials.push({ id: 'key' + (editingCredentials.length + 1), label: '', credential_id: '', weight: 1, status: 'active', config: {}, limits: [] });
         renderCredentialsList(editingCredentials);
       }
 
@@ -4031,6 +4052,24 @@ const ADMIN_APP_HTML = `<!doctype html>
           cred.label = (row.querySelector('.cred-label') || {}).value || '';
           cred.weight = Number((row.querySelector('.cred-weight') || {}).value || 1);
           cred.status = (row.querySelector('.cred-status') || {}).value || 'active';
+          // 凭证级声明字段（每个凭证独立配置，如 Cloudflare 的 account_id）
+          var plugin = getSelectedPlugin();
+          var config = {};
+          declaredFields(plugin, 'credential').forEach(function (f) {
+            var el = document.getElementById('cred-decl-' + index + '-' + f.key);
+            if (!el || !el.value.trim()) return;
+            var raw = el.value.trim();
+            if (f.type === 'json') {
+              try { config[f.key] = JSON.parse(raw); } catch (error) { /* 保存时 parseDeclaredCredentialConfig 再报 */ }
+            } else if (f.type === 'number') {
+              config[f.key] = Number(raw);
+            } else if (f.type === 'boolean') {
+              config[f.key] = raw === 'true';
+            } else {
+              config[f.key] = raw;
+            }
+          });
+          cred.config = config;
           var limitRows = row.querySelectorAll('.cred-limit-row');
           var limits = [];
           limitRows.forEach(function (limitRow) {
@@ -4256,7 +4295,20 @@ const ADMIN_APP_HTML = `<!doctype html>
       function fillModelEditor(alias, editing) { var model = state.models.find(function (item) { return item.alias === alias; }); if (!model) return; state.editingModelAlias = editing ? alias : null; var route = model.routes && model.routes[0] ? model.routes[0] : {}; document.getElementById('model-json').value = JSON.stringify(toModelInput(model), null, 2); document.getElementById('model-alias').value = model.alias; document.getElementById('model-modality').value = model.modality; document.getElementById('model-type').value = model.model_type || 'ai'; document.getElementById('model-reasoning-type').value = model.reasoning_type || 'standard'; toggleImageModeField(model.modality); toggleImageSizesSection(model.modality); toggleStreamField(model.modality); document.getElementById('model-image-mode').value = model.image_mode || 'text-to-image'; document.getElementById('model-watermark').value = model.watermark === true ? 'true' : model.watermark === false ? 'false' : ''; document.getElementById('model-status').value = model.status; document.getElementById('model-stream').value = String(model.supports_stream !== false); var select = document.getElementById('model-upstream-select'); if (select.options.length > 1) { select.value = route.upstream_id || ''; } document.getElementById('route-provider-model').value = route.provider_model || ''; document.getElementById('route-priority').value = route.priority || 1; document.getElementById('model-price').value = model.price || ''; document.getElementById('model-price-unit').value = model.price_unit || 'per_1m_tokens'; document.getElementById('model-custom-fields').value = model.custom_fields ? JSON.stringify(model.custom_fields, null, 2) : ''; document.getElementById('image-sizes-list').innerHTML = ''; if (model.modality === 'image' && model.supported_image_sizes) { model.supported_image_sizes.forEach(function (preset) { appendImageSizeRow(preset); }); } }
       function viewModel(alias) { state.selectedModelAlias = alias; renderModelDetail(); setStatus('正在查看模型：' + alias, 'ok'); }
       function toModelInput(model) { var route = model.routes && model.routes[0] ? model.routes[0] : {}; return { original_alias: model.alias, upstream_id: route.upstream_id, alias: model.alias, provider_model: route.provider_model, modality: model.modality, model_type: model.model_type || 'ai', reasoning_type: model.reasoning_type || 'standard', supports_stream: model.supports_stream, image_mode: model.image_mode || null, supported_image_sizes: model.supported_image_sizes || null, watermark: model.watermark ?? null, status: model.status, priority: route.priority, weight: route.weight, price: model.price || '', price_unit: model.price_unit || '', custom_fields: model.custom_fields || null }; }
-      function fillUpstreamEditor(id) { var upstreams = (state.overview && state.overview.upstreams) || []; var upstream = upstreams.find(function (item) { return item.id === id; }); if (!upstream) return; document.getElementById('upstream-admin-id').value = upstream.id || ''; document.getElementById('upstream-admin-name').value = upstream.name || ''; document.getElementById('upstream-admin-plugin').value = upstream.plugin_id || ''; document.getElementById('upstream-admin-base-url').value = upstream.base_url || ''; document.getElementById('upstream-admin-credential').value = upstream.credential_id_plain || upstream.credential_id || ''; var credHint = document.getElementById('upstream-admin-credential-hint'); credHint.textContent = ''; document.getElementById('upstream-admin-status').value = upstream.status || 'active'; syncConfigFieldMode(); document.getElementById('upstream-admin-config').value = upstream.config ? (isCloudflarePlugin() && upstream.config.account_id ? upstream.config.account_id : JSON.stringify(upstream.config, null, 2)) : ''; document.getElementById('upstream-admin-custom-fields').value = upstream.custom_fields ? JSON.stringify(upstream.custom_fields, null, 2) : ''; renderCredentialsList(upstream.credentials || []); }
+      function fillUpstreamEditor(id) {
+        var upstreams = (state.overview && state.overview.upstreams) || [];
+        var upstream = upstreams.find(function (item) { return item.id === id; });
+        if (!upstream) return;
+        document.getElementById('upstream-admin-id').value = upstream.id || '';
+        document.getElementById('upstream-admin-name').value = upstream.name || '';
+        document.getElementById('upstream-admin-plugin').value = upstream.plugin_id || '';
+        document.getElementById('upstream-admin-credential').value = upstream.credential_id_plain || upstream.credential_id || '';
+        var credHint = document.getElementById('upstream-admin-credential-hint');
+        if (credHint) credHint.textContent = '';
+        document.getElementById('upstream-admin-status').value = upstream.status || 'active';
+        renderUpstreamDynamicFields(upstream);
+        renderCredentialsList(upstream.credentials || []);
+      }
       function viewUpstream(id) { var upstream = findOverviewUpstream(id); if (!upstream) { setStatus('未找到上游：' + id, 'error'); return; } var raw = findConfigUpstream(id) || upstream; var name = upstream.name || upstream.id; document.getElementById('upstream-view-title').textContent = '查看上游：' + name; document.getElementById('upstream-view-content').innerHTML = renderUpstreamDetail(upstream, raw); document.getElementById('upstream-view-json').textContent = JSON.stringify(toUpstreamDetailJson(upstream, raw), null, 2); openModal('upstream-view-modal', 'upstream-view-title', '查看上游：' + name); }
 
       // ── 一键拉取模型 ──
@@ -4392,41 +4444,77 @@ const ADMIN_APP_HTML = `<!doctype html>
         return parsed;
       }
 
-      // Cloudflare Workers AI：协议参数框就是账号 ID（纯文本），保存时包成 {"account_id": ...}；
-      // 其他插件：保留 JSON 对象输入。回填时反向拆出账号 ID。
-      function isCloudflarePlugin() { return value('upstream-admin-plugin') === 'cloudflare-workers-ai'; }
-      function syncConfigFieldMode() {
-        var label = document.getElementById('upstream-config-label');
-        var hint = document.getElementById('upstream-config-hint');
-        var box = document.getElementById('upstream-admin-config');
-        var baseField = document.getElementById('upstream-admin-base-url-field');
-        var credField = document.getElementById('upstream-admin-credential-field');
-        var customField = document.getElementById('upstream-admin-custom-fields-field');
-        var credInput = document.getElementById('upstream-admin-credential');
-        if (!label || !hint || !box) return;
-        var isCF = isCloudflarePlugin();
-        if (baseField) baseField.style.display = isCF ? 'none' : '';
-        if (customField) customField.style.display = isCF ? 'none' : '';
-        if (credField) credField.firstChild.textContent = isCF ? 'Cloudflare API Token（默认凭证）' : 'API Key（默认凭证，凭证池为空时使用）';
-        if (credInput) credInput.setAttribute('placeholder', isCF ? 'env:CLOUDFLARE_API_TOKEN' : 'env:MY_SECRET 或直接填写 sk-...');
-        if (isCF) {
-          label.textContent = 'Cloudflare 账号 ID';
-          hint.textContent = '填你的 Cloudflare Account ID（也可留空走全局 CLOUDFLARE_ACCOUNT_ID）。保存后自动写入 config.account_id。';
-          box.setAttribute('placeholder', '例如 0a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p');
-        } else {
-          label.textContent = '协议参数（JSON）';
-          hint.textContent = '插件私有配置，不含密钥（如异步轮询间隔 poll_interval_seconds）。';
-          box.setAttribute('placeholder', '{"account_id":"1234567890"}');
-        }
+      // ── 插件声明式字段：身份字段固定，其余按 manifest.config_schema 渲染 ──
+      function getSelectedPlugin() {
+        var id = value('upstream-admin-plugin');
+        var providers = (state.overview && state.overview.providers) || [];
+        return providers.find(function (p) { return p.id === id; }) || null;
       }
-      function parseUpstreamConfig() {
-        var raw = value('upstream-admin-config');
-        if (!raw) return undefined;
-        if (isCloudflarePlugin()) {
-          if (raw.trim().startsWith('{')) return parseCustomFields('upstream-admin-config', 'Cloudflare 账号 ID');
-          return { account_id: raw.trim() };
+      function declaredFields(plugin, scope) {
+        if (!plugin || !Array.isArray(plugin.config_schema)) return [];
+        return plugin.config_schema.filter(function (f) { return f.scope === scope; });
+      }
+      function fieldInputHtml(field, prefix, val) {
+        var id = prefix + field.key;
+        var input;
+        if (field.type === 'json') {
+          input = '<textarea id="' + id + '" rows="3" style="width:100%;font-family:monospace;resize:vertical;" placeholder="' + esc(field.placeholder || '{}') + '">' + esc(val == null ? '' : (typeof val === 'string' ? val : JSON.stringify(val, null, 2))) + '</textarea>';
+        } else if (field.type === 'boolean') {
+          input = '<select id="' + id + '"><option value="true"' + (val === true ? ' selected' : '') + '>开启</option><option value="false"' + (val !== true ? ' selected' : '') + '>关闭</option></select>';
+        } else {
+          input = '<input id="' + id + '" type="' + (field.type === 'secret' ? 'password' : 'text') + '" value="' + esc(val == null ? '' : val) + '" placeholder="' + esc(field.placeholder || '') + '">';
         }
-        return parseCustomFields('upstream-admin-config', '协议参数');
+        return '<label' + (field.type === 'json' ? ' style="grid-column:1/-1;"' : '') + '>' + esc(field.label) + (field.required ? ' *' : '') + input +
+          (field.help ? '<span class="muted" style="font-size:11px;">' + esc(field.help) + '</span>' : '') + '</label>';
+      }
+      function renderUpstreamDynamicFields(values) {
+        var plugin = getSelectedPlugin();
+        var container = document.getElementById('upstream-dynamic-fields');
+        if (!container) return;
+        var vals = values || {};
+        var html = '';
+        if (plugin && plugin.uses_base_url) {
+          html += '<label>基础地址<input id="upstream-admin-base-url" value="' + esc(vals.base_url || '') + '" placeholder="https://api.example.com/v1"></label>';
+        }
+        declaredFields(plugin, 'upstream').forEach(function (f) {
+          html += fieldInputHtml(f, 'upstream-decl-', vals.config ? vals.config[f.key] : undefined);
+        });
+        if (plugin && plugin.uses_custom_fields) {
+          var cf = vals.custom_fields ? (typeof vals.custom_fields === 'string' ? vals.custom_fields : JSON.stringify(vals.custom_fields, null, 2)) : '';
+          html += '<label style="grid-column:1/-1;">自定义字段（JSON，注入上游请求体）<textarea id="upstream-admin-custom-fields" rows="3" style="width:100%;font-family:monospace;resize:vertical;" placeholder=\'{"example_key":"example_value"}\'>' + esc(cf) + '</textarea><span class="muted" style="font-size:11px;">模型级优先，用户请求同名字段最优先；model/messages/stream 不可覆盖。</span></label>';
+        }
+        container.innerHTML = html;
+      }
+      function parseJsonField(id, label) {
+        var el = document.getElementById(id);
+        if (!el || !el.value.trim()) return undefined;
+        var parsed;
+        try { parsed = JSON.parse(el.value); } catch (error) { throw new Error(label + ' 不是合法 JSON：' + error.message); }
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(label + ' 必须是 JSON 对象');
+        return parsed;
+      }
+      function collectDeclaredConfig(plugin, scope) {
+        var fields = declaredFields(plugin, scope);
+        if (!fields.length) return undefined;
+        var result = {};
+        fields.forEach(function (f) {
+          var el = document.getElementById((scope === 'upstream' ? 'upstream-decl-' : 'cred-decl-') + f.key);
+          if (!el) return;
+          var raw = el.value.trim();
+          if (!raw) return;
+          if (f.type === 'json') {
+            var parsed;
+            try { parsed = JSON.parse(raw); } catch (error) { throw new Error(f.label + ' 不是合法 JSON：' + error.message); }
+            result[f.key] = parsed;
+          } else if (f.type === 'number') {
+            result[f.key] = Number(raw);
+          } else if (f.type === 'boolean') {
+            result[f.key] = raw === 'true';
+          } else {
+            result[f.key] = raw;
+          }
+        });
+        return Object.keys(result).length ? result : undefined;
       }
       function yesNo(value) { return value ? '已绑定' : '未绑定'; }
       function taskStoreText(value) { return value === 'kv' ? 'KV' : value === 'memory' ? '内存' : value; }

@@ -33,7 +33,8 @@ const MANIFEST: ProviderPluginManifest = {
         { name: "provider_params", type: "object", description: "Moark 原生参数透传区" }
       ]
     }
-  }
+  },
+  uses_base_url: true
 };
 
 const DEFAULT_BASE_URL = "https://ai.gitee.com/v1";

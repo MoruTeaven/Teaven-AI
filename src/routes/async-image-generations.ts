@@ -409,7 +409,7 @@ async function callUpstreamWithFallback(params: {
         continue;
       }
 
-      const credential = resolveProviderCredential(params.env, candidate.route, picked.credential.credential_id);
+      const credential = resolveProviderCredential(params.env, candidate.route, picked.credential);
       const requestBody = { ...params.body, model: candidate.alias };
 
       const response = await adapter.imageGenerations(

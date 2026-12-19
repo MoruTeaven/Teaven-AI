@@ -50,6 +50,7 @@ function createContext(overrides?: {
   baseUrl?: string;
   providerModel?: string;
   config?: Record<string, unknown>;
+  credentialConfig?: Record<string, unknown>;
   env?: Partial<Env>;
 }): ProviderRequestContext {
   const baseUrl = overrides?.baseUrl;
@@ -71,7 +72,8 @@ function createContext(overrides?: {
       id: "env:CLOUDFLARE_API_TOKEN",
       plugin_id: "cloudflare-workers-ai",
       api_key: "test-token",
-      base_url: baseUrl
+      base_url: baseUrl,
+      config: overrides?.credentialConfig
     } as ProviderCredential
   };
 }
@@ -265,4 +267,43 @@ test("拉取模型列表：account_id 缺失时报 503", async () => {
     () => createAdapter().listModels!(createContext({ baseUrl: undefined, env: {} })),
     /Cloudflare account_id is missing/
   );
+});
+
+test("account_id 优先取凭证级（每个 token 配自己的账号），覆盖上游级", async () => {
+  const mock = installFetchMock(() => jsonResponse({ result: [] }));
+  try {
+    await createAdapter().chatCompletions(
+      { model: "cf-llama", messages: [{ role: "user", content: "hi" }] } as ChatCompletionRequest,
+      createContext({
+        baseUrl: undefined,
+        config: { account_id: "upstream_acc" },
+        credentialConfig: { account_id: "credential_acc" }
+      })
+    );
+
+    assert.equal(mock.calls[0].url, "https://api.cloudflare.com/client/v4/accounts/credential_acc/ai/v1/chat/completions");
+  } finally {
+    mock.restore();
+  }
+});
+
+test("account_id 回退链：凭证级 -> 上游级 -> env", async () => {
+  const mock = installFetchMock(() => jsonResponse({ result: [] }));
+  try {
+    // 只有上游级
+    await createAdapter().chatCompletions(
+      { model: "cf-llama", messages: [{ role: "user", content: "hi" }] } as ChatCompletionRequest,
+      createContext({ baseUrl: undefined, config: { account_id: "upstream_acc" } })
+    );
+    assert.equal(mock.calls[0].url, "https://api.cloudflare.com/client/v4/accounts/upstream_acc/ai/v1/chat/completions");
+
+    // 都没有，用 env
+    await createAdapter().chatCompletions(
+      { model: "cf-llama", messages: [{ role: "user", content: "hi" }] } as ChatCompletionRequest,
+      createContext({ baseUrl: undefined, env: { CLOUDFLARE_ACCOUNT_ID: "env_acc" } })
+    );
+    assert.equal(mock.calls[1].url, "https://api.cloudflare.com/client/v4/accounts/env_acc/ai/v1/chat/completions");
+  } finally {
+    mock.restore();
+  }
 });

@@ -1,5 +1,5 @@
 import { providerUnavailable } from "../http/errors";
-import type { Env, ProviderRouteConfig } from "../types";
+import type { Env, ProviderRouteConfig, UpstreamCredential } from "../types";
 import { createCloudflareWorkersAIPlugin } from "./cloudflare-workers-ai";
 import { createOpenAICompatiblePlugin } from "./openai-compatible";
 import { createMoarkAsyncPlugin } from "./moark-async";
@@ -52,11 +52,13 @@ export function createProviderRegistry(env: Env): ProviderRegistry {
 export function resolveProviderCredential(
   env: Env,
   route: ProviderRouteConfig,
-  credentialIdOverride?: string
+  selectedCredential?: UpstreamCredential | string
 ): ProviderCredential {
-  // 多凭证场景下，调用方传入实际选中的 credential_id（来自 UpstreamCredential.credential_id）。
-  // 未传时回退到 route.credential_id（legacy 单凭证）。
-  const credentialId = credentialIdOverride || route.credential_id;
+  // 多凭证场景下，调用方传入实际选中的凭证对象（含凭证级 config）；
+  // 也可传 credential_id 字符串（旧调用方式与单凭证场景）。
+  const credentialId = typeof selectedCredential === "string"
+    ? selectedCredential
+    : selectedCredential?.credential_id || route.credential_id;
   if (!credentialId) {
     throw providerUnavailable(`Provider credential is not configured for upstream: ${route.upstream_id}`);
   }
@@ -80,12 +82,17 @@ export function resolveProviderCredential(
     apiKey = credentialId;
   }
 
+  const selectedConfig = typeof selectedCredential === "object" && selectedCredential
+    ? selectedCredential.config
+    : undefined;
+
   return {
     id: credentialId,
     plugin_id: route.plugin_id,
     api_key: apiKey,
     base_url: route.base_url,
-    config: route.config
+    // 凭证级参数覆盖上游级同名键（如 Cloudflare 的 account_id 与该 token 配对）
+    config: selectedConfig ? { ...route.config, ...selectedConfig } : route.config
   };
 }
 
