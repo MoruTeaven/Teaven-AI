@@ -1,7 +1,8 @@
 import { jsonResponse } from "../http/response";
 import { upstreamError } from "../http/errors";
 import type { ChatCompletionRequest, Env } from "../types";
-import type { ProviderPlugin, ProviderPluginManifest, ProviderRequestContext } from "./types";
+import type { ProviderModelInfo, ProviderPlugin, ProviderPluginManifest, ProviderRequestContext } from "./types";
+import { joinUrl, mapUpstreamError } from "./upstream";
 
 const MANIFEST: ProviderPluginManifest = {
   id: "cloudflare-workers-ai",
@@ -24,6 +25,9 @@ export function createCloudflareWorkersAIPlugin(_env: Env): ProviderPlugin {
         manifest: MANIFEST,
         async chatCompletions(request: ChatCompletionRequest, context: ProviderRequestContext): Promise<Response> {
           return forwardChatCompletion(request, context);
+        },
+        async listModels(context: ProviderRequestContext): Promise<ProviderModelInfo[]> {
+          return fetchWorkersAIModels(context);
         }
       };
     }
@@ -54,7 +58,7 @@ async function forwardChatCompletion(request: ChatCompletionRequest, context: Pr
   });
 
   if (!upstream.ok) {
-    throw await mapUpstreamError(upstream);
+    throw await mapUpstreamError(upstream, `Cloudflare Workers AI returned ${upstream.status}`);
   }
 
   if (request.stream) {
@@ -83,50 +87,52 @@ function buildChatCompletionsUrl(context: ProviderRequestContext): string {
     return joinUrl(context.credential.base_url, "/chat/completions");
   }
 
+  return joinUrl(resolveAccountBase(context), "/chat/completions");
+}
+
+/**
+ * 解析账号级基址 `https://api.cloudflare.com/client/v4/accounts/{id}/ai/v1`。
+ * 显式配置 base_url 时不走这里（自定义代理整体替换官方端点）。
+ */
+function resolveAccountBase(context: ProviderRequestContext): string {
   const accountId = stringConfig(context.route.config, "account_id") || context.env.CLOUDFLARE_ACCOUNT_ID;
   if (!accountId) {
     throw upstreamError("Cloudflare account_id is missing", 503, "provider_unavailable");
   }
 
-  return `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/v1/chat/completions`;
+  return `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/v1`;
 }
 
-async function mapUpstreamError(response: Response): Promise<Error> {
-  let message = `Cloudflare Workers AI returned ${response.status}`;
-  let code = "upstream_error";
-
-  try {
-    const body = (await response.json()) as {
-      errors?: Array<{ message?: string; code?: string | number }>;
-      error?: { message?: string; code?: string | number };
-    };
-    const cloudflareError = Array.isArray(body.errors) ? body.errors[0] : undefined;
-    if (body.error?.message) {
-      message = body.error.message;
-    } else if (cloudflareError?.message) {
-      message = cloudflareError.message;
-    }
-    if (body.error?.code) {
-      code = String(body.error.code);
-    } else if (cloudflareError?.code) {
-      code = String(cloudflareError.code);
-    }
-  } catch {
-    const text = await response.text().catch(() => "");
-    if (text) {
-      message = text.slice(0, 500);
-    }
+/**
+ * 拉取 Workers AI 模型列表（管理后台「一键拉取模型」）。
+ * Cloudflare 官方 `GET .../ai/v1/models` 返回 `{ result: [{ id }] }`，
+ * 与 OpenAI 的 `{ data: [...] }` 不同，解析在这里归一。
+ */
+async function fetchWorkersAIModels(context: ProviderRequestContext): Promise<ProviderModelInfo[]> {
+  const apiToken = context.credential.api_key;
+  if (!apiToken) {
+    throw upstreamError("Cloudflare API token is missing", 503, "provider_unavailable");
   }
 
-  const status = response.status >= 400 && response.status < 500 ? response.status : 502;
-  return upstreamError(message, status, code);
+  const upstream = await fetch(joinUrl(resolveAccountBase(context), "/models"), {
+    headers: {
+      Authorization: `Bearer ${apiToken}`,
+      "X-Request-Id": context.request_id
+    },
+    signal: context.signal
+  });
+
+  if (!upstream.ok) {
+    throw await mapUpstreamError(upstream, `Cloudflare Workers AI models list returned ${upstream.status}`);
+  }
+
+  const body = (await upstream.json()) as { result?: Array<{ id?: unknown }> };
+  return (body.result ?? [])
+    .filter((item) => typeof item.id === "string" && item.id.length > 0)
+    .map((item) => ({ id: item.id as string }));
 }
 
 function stringConfig(config: Record<string, unknown> | undefined, key: string): string | undefined {
   const value = config?.[key];
   return typeof value === "string" && value.length > 0 ? value : undefined;
-}
-
-function joinUrl(baseUrl: string, path: string): string {
-  return `${baseUrl.replace(/\/+$/, "")}/${path.replace(/^\/+/, "")}`;
 }

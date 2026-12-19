@@ -92,6 +92,7 @@ Adapter 建议实现以下能力：
 | `extractUsage` | 是 | 提取或估算 usage。 |
 | `verifyWebhook` | 回调上游必需 | 校验上游 webhook。 |
 | `healthCheck` | 可选 | 校验凭证和 endpoint 可用性。 |
+| `listModels` | 可选 | 从上游拉取可用模型列表，供管理后台「一键拉取模型」。 |
 
 ## 6. 执行模式
 
@@ -131,7 +132,17 @@ R2 文件默认保存 24 小时，受 `storage_ttl_seconds` 控制，最大 24 �
 7. 在上游实例下添加模型条目，填写 `alias`、`provider_model` 和模型能力，不填写密钥或域名。
 8. 用文本流式、非流式、异步任务、错误场景做回归测试。
 
-## 9. Remote Plugin 要求
+## 9. 模型列表拉取（可选能力）
+
+上游若提供模型列表接口（如 OpenAI 的 `GET /v1/models`、Cloudflare 的 `GET .../ai/v1/models`），插件可实现 Adapter 的 `listModels`，管理后台「上游」卡片就会出现「拉取模型」按钮：
+
+1. 点击后网关以该上游的凭证调用 `listModels`，拉回模型 ID 列表。
+2. 已添加过的模型自动置灰并标记「已添加」，避免重复。
+3. 勾选需要的模型一键批量添加，别名缺省时使用上游模型名本身。
+
+未实现 `listModels` 的插件（如异步任务型插件）不显示该按钮，管理后台提示手动添加。归一后的条目形状为 `{ id, owned_by? }`，各插件负责把自家响应体（`data[]` 或 `result[]`）转换到这个形状。
+
+## 10. Remote Plugin 要求
 
 Remote Plugin 必须遵守同一标准输入输出协议，并满足：
 

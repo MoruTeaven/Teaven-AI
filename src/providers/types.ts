@@ -89,11 +89,30 @@ export interface TaskPollResult {
   upstream_raw_body?: string;
 }
 
+/**
+ * 上游模型列表条目（管理后台「一键拉取模型」的数据源）。
+ * 不同上游的列表接口字段不同（OpenAI 的 `data[].id`、Cloudflare 的 `result[].id`），
+ * 插件各自归一成这个形状。
+ */
+export interface ProviderModelInfo {
+  /** 上游真实模型名（如 `@cf/meta/llama-3.1-8b-instruct`） */
+  id: string;
+  /** 上游归属信息（OpenAI 的 owned_by 等），仅展示用 */
+  owned_by?: string;
+  /** 上游返回的其他元数据，原样保留 */
+  [key: string]: unknown;
+}
+
 export interface ProviderAdapter {
   manifest: ProviderPluginManifest;
   chatCompletions?: (request: ChatCompletionRequest, context: ProviderRequestContext) => Promise<Response>;
   imageGenerations?: (request: ImageGenerationRequest, context: ProviderRequestContext) => Promise<Response>;
   healthCheck?: (context: ProviderRequestContext) => Promise<void>;
+  /**
+   * 从上游拉取可用模型列表（管理后台「一键拉取模型」用）。
+   * 仅声明支持该能力的插件实现；未实现时管理后台提示手动添加。
+   */
+  listModels?: (context: ProviderRequestContext) => Promise<ProviderModelInfo[]>;
   /**
    * 轮询上游异步任务状态。
    * consumer 调用此方法获取上游任务最新状态和结果。

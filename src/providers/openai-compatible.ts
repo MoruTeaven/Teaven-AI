@@ -1,7 +1,7 @@
 import { jsonResponse } from "../http/response";
 import { upstreamError } from "../http/errors";
 import type { ChatCompletionRequest, Env, ImageGenerationRequest } from "../types";
-import type { ProviderPlugin, ProviderPluginManifest, ProviderRequestContext } from "./types";
+import type { ProviderModelInfo, ProviderPlugin, ProviderPluginManifest, ProviderRequestContext } from "./types";
 import { forwardOpenAICompatibleChat } from "./openai-chat";
 import { joinUrl, mapUpstreamError } from "./upstream";
 
@@ -52,6 +52,9 @@ export function createOpenAICompatiblePlugin(_env: Env): ProviderPlugin {
         },
         async imageGenerations(request: ImageGenerationRequest, context: ProviderRequestContext): Promise<Response> {
           return forwardImageGeneration(request, context);
+        },
+        async listModels(context: ProviderRequestContext): Promise<ProviderModelInfo[]> {
+          return fetchOpenAIModels(context);
         }
       };
     }
@@ -226,4 +229,33 @@ function numberParam(...values: unknown[]): number | undefined {
     }
   }
   return undefined;
+}
+
+/**
+ * 拉取上游模型列表（管理后台「一键拉取模型」）。
+ * OpenAI 兼容协议统一是 `GET {base}/models`，返回 `{ data: [{ id, owned_by }] }`。
+ */
+async function fetchOpenAIModels(context: ProviderRequestContext): Promise<ProviderModelInfo[]> {
+  const apiKey = context.credential.api_key;
+  if (!apiKey) {
+    throw upstreamError("Provider API key is missing", 503, "provider_unavailable");
+  }
+
+  const baseUrl = context.credential.base_url || "https://api.openai.com/v1";
+  const upstream = await fetch(joinUrl(baseUrl, "/models"), {
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "X-Request-Id": context.request_id
+    },
+    signal: context.signal
+  });
+
+  if (!upstream.ok) {
+    throw await mapUpstreamError(upstream, `Provider models list returned ${upstream.status}`);
+  }
+
+  const body = (await upstream.json()) as { data?: Array<{ id?: unknown; owned_by?: unknown }> };
+  return (body.data ?? [])
+    .filter((item) => typeof item.id === "string" && item.id.length > 0)
+    .map((item) => ({ id: item.id as string, owned_by: typeof item.owned_by === "string" ? item.owned_by : undefined }));
 }

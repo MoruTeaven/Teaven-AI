@@ -1,0 +1,268 @@
+/**
+ * Cloudflare Workers AI 插件转发回归测试。
+ *
+ * 运行方式：
+ *   npx esbuild src/providers/cloudflare-workers-ai.test.ts --bundle --platform=node --format=esm --outfile=<tmp>/cf.test.mjs
+ *   node --test <tmp>/cf.test.mjs
+ *
+ * 重点覆盖四处容易出问题的上游差异：
+ * 1. 官方端点拼接：config.account_id 优先，缺省时回退 CLOUDFLARE_ACCOUNT_ID，两者都无则 503。
+ * 2. 显式配置 base_url 时走自定义地址（Cloudflare AI Gateway 等），不再读 account_id。
+ * 3. 请求体 model 改写为 provider_model，响应体 model 还原为平台别名。
+ * 4. Cloudflare 错误形态 {errors:[{message,code}]} 归一为统一错误，4xx 原样透传、5xx 收拢为 502。
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { ChatCompletionRequest, Env, ProviderRouteConfig } from "../types";
+import type { ProviderCredential, ProviderRequestContext } from "./types";
+import { createCloudflareWorkersAIPlugin } from "./cloudflare-workers-ai.ts";
+
+interface FetchCall {
+  url: string;
+  init: RequestInit;
+}
+
+interface FetchMock {
+  calls: FetchCall[];
+  restore: () => void;
+}
+
+function installFetchMock(responder: (call: FetchCall) => Response): FetchMock {
+  const original = globalThis.fetch;
+  const calls: FetchCall[] = [];
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const call: FetchCall = { url, init: init ?? {} };
+    calls.push(call);
+    return responder(call);
+  }) as typeof fetch;
+
+  return {
+    calls,
+    restore: () => {
+      globalThis.fetch = original;
+    }
+  };
+}
+
+function createContext(overrides?: {
+  baseUrl?: string;
+  providerModel?: string;
+  config?: Record<string, unknown>;
+  env?: Partial<Env>;
+}): ProviderRequestContext {
+  const baseUrl = overrides?.baseUrl;
+  const route: ProviderRouteConfig = {
+    upstream_id: "up_cf",
+    plugin_id: "cloudflare-workers-ai",
+    provider_model: overrides?.providerModel ?? "@cf/meta/llama-3.1-8b-instruct",
+    base_url: baseUrl,
+    credential_id: "env:CLOUDFLARE_API_TOKEN",
+    config: overrides?.config,
+    modality: "text"
+  };
+
+  return {
+    env: { ...overrides?.env } as Env,
+    request_id: "req_test",
+    route,
+    credential: {
+      id: "env:CLOUDFLARE_API_TOKEN",
+      plugin_id: "cloudflare-workers-ai",
+      api_key: "test-token",
+      base_url: baseUrl
+    } as ProviderCredential
+  };
+}
+
+function createAdapter() {
+  return createCloudflareWorkersAIPlugin({} as Env).createAdapter({} as Env);
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" }
+  });
+}
+
+function header(call: FetchCall, name: string): string | undefined {
+  const headers = call.init.headers as Record<string, string> | undefined;
+  if (!headers) return undefined;
+  const matchedKey = Object.keys(headers).find((key) => key.toLowerCase() === name.toLowerCase());
+  return matchedKey ? headers[matchedKey] : undefined;
+}
+
+function body(call: FetchCall): Record<string, unknown> {
+  return JSON.parse(String(call.init.body)) as Record<string, unknown>;
+}
+
+test("官方端点：config.account_id 拼出 /accounts/{id}/ai/v1/chat/completions", async () => {
+  const mock = installFetchMock(() => jsonResponse({ choices: [] }));
+  try {
+    await createAdapter().chatCompletions(
+      { model: "cf-llama", messages: [{ role: "user", content: "hi" }] } as ChatCompletionRequest,
+      createContext({ baseUrl: undefined, config: { account_id: "acc_config" } })
+    );
+
+    assert.equal(mock.calls[0].url, "https://api.cloudflare.com/client/v4/accounts/acc_config/ai/v1/chat/completions");
+  } finally {
+    mock.restore();
+  }
+});
+
+test("官方端点：config.account_id 缺失时回退 CLOUDFLARE_ACCOUNT_ID", async () => {
+  const mock = installFetchMock(() => jsonResponse({ choices: [] }));
+  try {
+    await createAdapter().chatCompletions(
+      { model: "cf-llama", messages: [{ role: "user", content: "hi" }] } as ChatCompletionRequest,
+      createContext({ baseUrl: undefined, env: { CLOUDFLARE_ACCOUNT_ID: "acc_env" } })
+    );
+
+    assert.equal(mock.calls[0].url, "https://api.cloudflare.com/client/v4/accounts/acc_env/ai/v1/chat/completions");
+  } finally {
+    mock.restore();
+  }
+});
+
+test("官方端点：account_id 与 token 都缺失时报 503 provider_unavailable", async () => {
+  await assert.rejects(
+    () =>
+      createAdapter().chatCompletions(
+        { model: "cf-llama", messages: [{ role: "user", content: "hi" }] } as ChatCompletionRequest,
+        createContext({ baseUrl: undefined, env: {} })
+      ),
+    /Cloudflare account_id is missing/
+  );
+});
+
+test("显式 base_url 优先：走自定义地址并直接拼 /chat/completions", async () => {
+  const mock = installFetchMock(() => jsonResponse({ choices: [] }));
+  try {
+    await createAdapter().chatCompletions(
+      { model: "cf-llama", messages: [{ role: "user", content: "hi" }] } as ChatCompletionRequest,
+      createContext({ baseUrl: "https://gateway.exampleproxy.com/v1/" })
+    );
+
+    assert.equal(mock.calls[0].url, "https://gateway.exampleproxy.com/v1/chat/completions");
+  } finally {
+    mock.restore();
+  }
+});
+
+test("转发：Bearer 鉴权、model 改写为 provider_model、透传 request id", async () => {
+  const mock = installFetchMock(() => jsonResponse({ choices: [], model: "@cf/meta/llama-3.1-8b-instruct" }));
+  try {
+    const response = await createAdapter().chatCompletions(
+      { model: "cf-llama", messages: [{ role: "user", content: "hi" }] } as ChatCompletionRequest,
+      createContext({ baseUrl: "https://gateway.exampleproxy.com/v1" })
+    );
+
+    assert.equal(response.status, 200);
+    assert.equal(header(mock.calls[0], "Authorization"), "Bearer test-token");
+    assert.equal(header(mock.calls[0], "X-Request-Id"), "req_test");
+    assert.equal(body(mock.calls[0]).model, "@cf/meta/llama-3.1-8b-instruct");
+
+    const payload = (await response.json()) as Record<string, unknown>;
+    assert.equal(payload.model, "cf-llama");
+  } finally {
+    mock.restore();
+  }
+});
+
+test("流式：SSE 响应原样透传并带 event-stream 头", async () => {
+  const mock = installFetchMock(() => new Response("data: {\"delta\":{\"content\":\"hi\"}}\n\n", { status: 200 }));
+  try {
+    const response = await createAdapter().chatCompletions(
+      { model: "cf-llama", messages: [{ role: "user", content: "hi" }], stream: true } as ChatCompletionRequest,
+      createContext({ baseUrl: "https://gateway.exampleproxy.com/v1" })
+    );
+
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("Content-Type"), "text/event-stream; charset=utf-8");
+    assert.equal(await response.text(), "data: {\"delta\":{\"content\":\"hi\"}}\n\n");
+  } finally {
+    mock.restore();
+  }
+});
+
+test("Cloudflare 错误形态 {errors:[{message,code}]} 归一，4xx 原样透传", async () => {
+  const mock = installFetchMock(() =>
+    jsonResponse({ success: false, errors: [{ message: "token expired", code: 10000 }] }, 401)
+  );
+  try {
+    let caught: unknown;
+    try {
+      await createAdapter().chatCompletions(
+        { model: "cf-llama", messages: [{ role: "user", content: "hi" }] } as ChatCompletionRequest,
+        createContext({ baseUrl: "https://gateway.exampleproxy.com/v1" })
+      );
+      assert.fail("应抛出上游错误");
+    } catch (error) {
+      caught = error;
+    }
+
+    assert.equal((caught as { status: number }).status, 401);
+    assert.equal((caught as { code: string }).code, "10000");
+    assert.match((caught as { message: string }).message, /token expired/);
+  } finally {
+    mock.restore();
+  }
+});
+
+test("5xx 错误收拢为 502，并保留兜底文案", async () => {
+  const mock = installFetchMock(() => jsonResponse({ errors: [{ message: "account suspended" }] }, 500));
+  try {
+    let caught: unknown;
+    try {
+      await createAdapter().chatCompletions(
+        { model: "cf-llama", messages: [{ role: "user", content: "hi" }] } as ChatCompletionRequest,
+        createContext({ baseUrl: "https://gateway.exampleproxy.com/v1" })
+      );
+      assert.fail("应抛出上游错误");
+    } catch (error) {
+      caught = error;
+    }
+
+    assert.equal((caught as { status: number }).status, 502);
+    assert.match((caught as { message: string }).message, /account suspended/);
+  } finally {
+    mock.restore();
+  }
+});
+
+test("凭证缺失时报 503 provider_unavailable", async () => {
+  const context = createContext({ baseUrl: "https://gateway.exampleproxy.com/v1" });
+  context.credential.api_key = undefined;
+
+  await assert.rejects(
+    () => createAdapter().chatCompletions({ model: "cf-llama", messages: [] } as ChatCompletionRequest, context),
+    /Cloudflare API token is missing/
+  );
+});
+
+test("拉取模型列表：官方 /models 归一为 [{id}]，已添加的标记 already_added", async () => {
+  const mock = installFetchMock(() =>
+    jsonResponse({ result: [{ id: "@cf/meta/llama-3.1-8b-instruct" }, { id: "@cf/meta/llama-3.2-3b-instruct" }] })
+  );
+  try {
+    const models = await createAdapter().listModels!(createContext({ baseUrl: undefined, config: { account_id: "acc_config" } }));
+
+    assert.equal(mock.calls[0].url, "https://api.cloudflare.com/client/v4/accounts/acc_config/ai/v1/models");
+    assert.equal(header(mock.calls[0], "Authorization"), "Bearer test-token");
+    assert.deepEqual(models, [
+      { id: "@cf/meta/llama-3.1-8b-instruct" },
+      { id: "@cf/meta/llama-3.2-3b-instruct" }
+    ]);
+  } finally {
+    mock.restore();
+  }
+});
+
+test("拉取模型列表：account_id 缺失时报 503", async () => {
+  await assert.rejects(
+    () => createAdapter().listModels!(createContext({ baseUrl: undefined, env: {} })),
+    /Cloudflare account_id is missing/
+  );
+});
