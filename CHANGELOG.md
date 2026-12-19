@@ -2,6 +2,10 @@
 
 本项目每个版本更新都有记录。格式遵循 [SemVer](https://semver.org/lang/zh-CN/)，预发布版用 `-dev` 标识。
 
+## 0.1.1-dev.2 — 2026-12-19
+
+- 新增 OpenAI 通用接口适配：`POST /v1/embeddings`（文本向量化）、`POST /v1/audio/transcriptions` 与 `/v1/audio/translations`（语音转写与翻译）、`POST /v1/audio/speech`（语音合成）、`POST /v1/images/edits` 与 `/v1/images/variations`（图生图与图像变体）、Files API（`/v1/files` 上传、列表、元数据、下载、删除）。调用方换 base_url 即可直接用 OpenAI 官方 SDK。
+
 ## 0.1.1-dev.1 — 2026-12-16
 
 - 修复 管理后台页面脚本因正则转义错误整体失效的问题。
