@@ -12,7 +12,7 @@ import { handleDeleteFile, handleGetFileContent, handleGetFileMetadata, handleLi
 import { handleImageGenerations } from "./routes/image-generations";
 import { handleAsyncImageGenerations } from "./routes/async-image-generations";
 import { handleImageEdits, handleImageVariations } from "./routes/image-edits";
-import { handleListModels } from "./routes/models";
+import { handleListAggregationGroups, handleListModels } from "./routes/models";
 import { handleCancelTask, handleCreateTask, handleGetTask, handleListTasks } from "./routes/tasks";
 import { processTask } from "./tasks/processor";
 import type { Env } from "./types";
@@ -83,6 +83,7 @@ export async function routeRequest(request: Request, env: Env, requestId: string
           admin: "/admin",
           account: "/account",
           models: "/v1/models",
+          aggregation_groups: "/v1/aggregation-groups",
           chat_completions: "/v1/chat/completions",
           embeddings: "/v1/embeddings",
           image_generations: "/v1/images/generations",
@@ -134,6 +135,10 @@ export async function routeRequest(request: Request, env: Env, requestId: string
 
   if (request.method === "GET" && pathname === "/v1/models") {
     return handleListModels(request, env, auth, requestId);
+  }
+
+  if (request.method === "GET" && pathname === "/v1/aggregation-groups") {
+    return handleListAggregationGroups(request, env, auth, requestId);
   }
 
   if (request.method === "POST" && pathname === "/v1/chat/completions") {

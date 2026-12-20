@@ -250,6 +250,21 @@ GET /v1/models
 }
 ```
 
+#### 聚合组列表
+
+接口：
+
+```http
+GET /v1/aggregation-groups
+```
+
+用途：
+
+- 返回当前 API Key 可访问的全部聚合组（`kind` 为 `aggregation` 且未停用），与 `GET /v1/models?aggregation=<聚合组别名>` 搭配使用。
+- 仅列出聚合组，不包含裸模型与模型组；不受站点设置 `model_list_kinds` 限制。
+- 仍受 API Key 白名单、用户启用设置约束；支持可选的 `modality` 查询参数按模态筛选，非法值返回空列表。
+- 响应为 OpenAI 列表格式 `{ "object": "list", "data": [...] }`，条目字段与 `/v1/models` 中的聚合组条目一致（`id`、`name`、`description`、`modality`、`members_count`、`fallback_member`、`input_types`、`output_types`、`architecture`、价格字段等）。其中 `id` 即 `/v1/models?aggregation=<id>` 的参数取值。
+
 ### 5.4 OpenAI 兼容扩展端点
 
 除 Chat Completions 与 Models 外，网关按 OpenAI 公开 API 契约补齐以下同步透传端点，全部走同一编排：鉴权 → 模型别名解析 → 路由选择 → 凭证挑选 → Provider Adapter 调用 → 用量记录。

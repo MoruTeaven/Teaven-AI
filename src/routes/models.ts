@@ -121,3 +121,44 @@ export async function handleListModels(
     }
   );
 }
+
+/**
+ * 聚合组列表：返回当前 API Key 可访问的全部聚合组（与 /v1/models?aggregation=<别名> 搭配使用）。
+ * 仅列出 kind 为 aggregation 的分组，不受站点设置 model_list_kinds 限制；
+ * 仍受 API Key 白名单、用户启用与可选 modality 过滤。
+ */
+export async function handleListAggregationGroups(
+  request: Request,
+  env: Env,
+  auth: AuthContext,
+  requestId: string
+): Promise<Response> {
+  const url = new URL(request.url);
+  const modality = url.searchParams.get("modality") as Modality | null;
+  if (modality && !VALID_MODALITIES.includes(modality)) {
+    return jsonResponse(
+      { object: "list", data: [] },
+      { headers: { "X-Request-Id": requestId } }
+    );
+  }
+
+  const config = await loadGatewayConfig(env);
+  const groups = listModelGroups(config)
+    .filter((group) => group.kind === "aggregation")
+    .filter((group) => !auth.allowed_models || auth.allowed_models.includes(group.alias))
+    .filter((group) => userEnabledModelAllows(auth, group.alias))
+    .filter((group) => !modality || group.modality === modality)
+    .map((group) => toGroupEntry(config, group));
+
+  return jsonResponse(
+    {
+      object: "list",
+      data: groups
+    },
+    {
+      headers: {
+        "X-Request-Id": requestId
+      }
+    }
+  );
+}

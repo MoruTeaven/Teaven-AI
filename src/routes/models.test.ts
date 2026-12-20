@@ -12,7 +12,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AuthContext, Env } from "../types.ts";
 import { handleAdminRequest } from "./admin.ts";
-import { handleListModels } from "./models.ts";
+import { handleListAggregationGroups, handleListModels } from "./models.ts";
+import { routeRequest } from "../index.ts";
 
 const ADMIN_TOKEN = "test-admin-token";
 
@@ -446,6 +447,93 @@ test("/v1/models：aggregation 过滤与 modality、访问控制组合生效，�
   // 空参数等同于不传，走普通模型列表
   const emptyParam = await listModelIds(env, {}, "?aggregation=");
   assert.deepEqual(emptyParam.map((item) => item.id), ["tier:std"]);
+});
+
+async function listAggregationGroups(env: Env, auth?: Partial<AuthContext>, query = ""): Promise<any[]> {
+  const request = new Request("http://localhost:3000/v1/aggregation-groups" + query);
+  const response = await handleListAggregationGroups(
+    request,
+    env,
+    { organization_id: "org1", api_key_id: "key1", ...auth },
+    "test-request"
+  );
+  const data = (await response.json()) as { data: any[] };
+  return data.data;
+}
+
+test("聚合组列表：仅返回聚合组，不受站点展示种类设置影响", async () => {
+  const config = {
+    ...CONFIG,
+    model_groups: [
+      ...CONFIG.model_groups,
+      {
+        alias: "agg:std",
+        name: "标准聚合组",
+        modality: "text",
+        status: "active",
+        kind: "aggregation",
+        members: [{ alias: "tier:std" }]
+      },
+      {
+        alias: "agg:off",
+        modality: "text",
+        status: "disabled",
+        kind: "aggregation",
+        members: [{ alias: "tier:std" }]
+      }
+    ]
+  };
+  const { db } = createFakeDb(config);
+  const env = { ADMIN_TOKEN, DB: db } as unknown as Env;
+
+  const groups = await listAggregationGroups(env);
+  assert.deepEqual(groups.map((item) => item.id), ["agg:text", "agg:std"]);
+  assert.equal(groups.every((item) => item.kind === "aggregation" && item.is_group === true), true);
+  assert.equal(groups.find((item) => item.id === "agg:text")?.members_count, 2);
+  assert.equal(groups.find((item) => item.id === "agg:std")?.members_count, 1);
+  assert.equal(groups.some((item) => item.id === "tier:std" || item.id === "agg:off"), false);
+
+  // 站点设置仅展示模型组时，聚合组列表依然返回聚合组
+  await callAdmin(env, "PUT", "/admin/api/settings", { model_list_kinds: ["model_group"] });
+  const again = await listAggregationGroups(env);
+  assert.deepEqual(again.map((item) => item.id), ["agg:text", "agg:std"]);
+});
+
+test("聚合组列表：受访问控制与 modality 过滤，非法 modality 返回空", async () => {
+  const { db } = createFakeDb(CONFIG);
+  const env = { ADMIN_TOKEN, DB: db } as unknown as Env;
+
+  const allowed = await listAggregationGroups(env, { allowed_models: ["agg:text"] });
+  assert.deepEqual(allowed.map((item) => item.id), ["agg:text"]);
+  const notAllowed = await listAggregationGroups(env, { allowed_models: ["tier:std"] });
+  assert.deepEqual(notAllowed, []);
+
+  const enabled = await listAggregationGroups(env, { enabled_models: ["agg:text"] });
+  assert.deepEqual(enabled.map((item) => item.id), ["agg:text"]);
+  const disabledAll = await listAggregationGroups(env, { enabled_models: [] });
+  assert.deepEqual(disabledAll, []);
+
+  const textOnly = await listAggregationGroups(env, {}, "?modality=text");
+  assert.deepEqual(textOnly.map((item) => item.id), ["agg:text"]);
+  const imageOnly = await listAggregationGroups(env, {}, "?modality=image");
+  assert.deepEqual(imageOnly, []);
+  const invalidModality = await listAggregationGroups(env, {}, "?modality=bogus");
+  assert.deepEqual(invalidModality, []);
+});
+
+test("路由：GET /v1/aggregation-groups 已接入鉴权入口", async () => {
+  const { db } = createFakeDb(CONFIG);
+  const env = { ADMIN_TOKEN, DB: db, DEV_API_KEY: "test-dev-key" } as unknown as Env;
+  const response = await routeRequest(
+    new Request("http://localhost:3000/v1/aggregation-groups", {
+      headers: { Authorization: "Bearer test-dev-key" }
+    }),
+    env,
+    "test-request"
+  );
+  assert.equal(response.status, 200);
+  const data = (await response.json()) as { data: any[] };
+  assert.deepEqual(data.data.map((item) => item.id), ["agg:text"]);
 });
 
 test("价格：旧版单一 price 兼容为输入/输出同价，非法价格被拒绝", async () => {
