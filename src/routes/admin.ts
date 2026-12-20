@@ -879,7 +879,7 @@ async function handleDeleteAdminModelGroup(alias: string, env: Env, requestId: s
 }
 
 /**
- * 一键初始化默认三组（tier:advanced / tier:standard / tier:basic）。
+ * 一键初始化默认三组聚合组（tier:advanced / tier:standard / tier:basic）。
  * - 已存在的默认组跳过
  * - 没有可用 text 模型时报错（提示先添加模型）
  * - 默认把所有 text 模型作为成员填入各组（weight=1），fallback 取第一个成员
@@ -910,7 +910,8 @@ async function handleInitDefaultModelGroups(env: Env, requestId: string): Promis
       name: alias,
       level,
       modality: "text",
-      description: level === "advanced" ? "高级模型组" : level === "standard" ? "标准模型组" : "基础模型组",
+      kind: "aggregation",
+      description: level === "advanced" ? "高级聚合组" : level === "standard" ? "标准聚合组" : "基础聚合组",
       status: "active",
       fallback_member_alias: fallbackAlias,
       members: defaultMembers
@@ -2881,7 +2882,6 @@ const ADMIN_APP_HTML = `<!doctype html>
                 <p class="subtitle">把多个不同模型组合成一个对外别名（如 tier:advanced），调用时按权重随机挑选成员，失败自动回退。成员只能是裸模型；响应 model 返回组别名，actual_model 返回实际命中的裸模型名。</p>
               </div>
               <div class="actions" style="gap: 8px;">
-                <button id="init-default-groups" class="secondary" type="button">初始化默认三组</button>
                 <button id="open-group-modal" type="button">添加模型组</button>
               </div>
             </div>
@@ -2898,7 +2898,10 @@ const ADMIN_APP_HTML = `<!doctype html>
                 <h3>聚合组</h3>
                 <p class="subtitle">透明路由入口，可聚合模型组或裸模型，用于同一模型多上游/多模型组路由。按权重挑选成员；对外不返回聚合组自身别名，返回实际命中的模型组别名或裸模型名。</p>
               </div>
-              <button id="open-aggregation-modal" type="button">添加聚合组</button>
+              <div class="actions" style="gap: 8px;">
+                <button id="init-default-groups" class="secondary" type="button">初始化默认三组</button>
+                <button id="open-aggregation-modal" type="button">添加聚合组</button>
+              </div>
             </div>
             <div id="aggregation-groups-list" class="entity-grid"></div>
           </div>
@@ -3747,8 +3750,8 @@ const ADMIN_APP_HTML = `<!doctype html>
         var groups = state.modelGroups || [];
         var modelGroups = groups.filter(function (g) { return (g.kind || 'model_group') === 'model_group'; });
         var aggregations = groups.filter(function (g) { return g.kind === 'aggregation'; });
-        renderGroupList('model-groups-list', modelGroups, '尚未配置模型组。点击「添加模型组」创建；「初始化默认三组」可一键创建高级/标准/基础骨架。');
-        renderGroupList('aggregation-groups-list', aggregations, '尚未配置聚合组。点击「添加聚合组」创建透明路由，可聚合模型组或裸模型。');
+        renderGroupList('model-groups-list', modelGroups, '尚未配置模型组。点击「添加模型组」创建。');
+        renderGroupList('aggregation-groups-list', aggregations, '尚未配置聚合组。点击「添加聚合组」创建，或用「初始化默认三组」一键创建高级/标准/基础聚合组。');
       }
 
       function renderGroupList(listId, groups, emptyText) {
@@ -3926,7 +3929,7 @@ const ADMIN_APP_HTML = `<!doctype html>
       }
 
       async function initDefaultGroups() {
-        if (!confirm('初始化默认三组（tier:advanced / tier:standard / tier:basic）？已存在的默认组将被跳过，未存在的会用所有同模态模型作为初始成员创建。')) return;
+        if (!confirm('初始化默认三组聚合组（tier:advanced / tier:standard / tier:basic）？已存在的默认组将被跳过，未存在的会用所有同模态文本模型作为初始成员创建。')) return;
         try {
           var data = await api('/admin/api/model-groups/init-defaults', { method: 'POST' });
           await loadAll();
