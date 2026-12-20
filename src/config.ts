@@ -275,6 +275,19 @@ export function resolveModelAlias(config: GatewayConfig, alias: string): Resolve
   };
 }
 
+/**
+ * 对外暴露的实际模型名（actual_model 字段）。
+ * - 命中聚合组（kind=aggregation）：返回组别名，隐藏带上游前缀的成员名。
+ * - 其他（直接调用模型或模型组）：返回实际执行的模型别名。
+ */
+export function resolveActualModelName(config: GatewayConfig, requestedAlias: string, actualAlias: string): string {
+  const group = findModelGroup(config, requestedAlias);
+  if (group?.kind === "aggregation") {
+    return requestedAlias;
+  }
+  return actualAlias;
+}
+
 export function listModels(config: GatewayConfig): ModelConfig[] {
   const models = new Map<string, ModelConfig>();
 
@@ -565,6 +578,29 @@ function validateModelGroups(
 
     if (group.status !== undefined && !["active", "disabled"].includes(group.status)) {
       throw new Error(`model group ${group.alias} 的 status 无效`);
+    }
+
+    if (group.kind !== undefined && !["aggregation", "model_group"].includes(group.kind)) {
+      throw new Error(`model group ${group.alias} 的 kind 无效：${String(group.kind)}`);
+    }
+
+    const isAggregation = group.kind === "aggregation";
+    if (isAggregation) {
+      // 聚合组：成员必须是同一个 provider_model（同一模型挂多个上游/凭证）
+      const providerModels = new Set<string>();
+      for (const member of group.members) {
+        const memberModel = findModel(config, member.alias);
+        const providerModel = memberModel?.routes[0]?.provider_model;
+        if (!providerModel) {
+          throw new Error(`model group ${group.alias} 的成员 ${member.alias} 缺少 provider_model，聚合组要求所有成员指向同一个上游模型`);
+        }
+        providerModels.add(providerModel);
+      }
+      if (providerModels.size > 1) {
+        throw new Error(
+          `model group ${group.alias} 是聚合组，成员必须指向同一个上游模型，但发现多个：${[...providerModels].join(", ")}`
+        );
+      }
     }
 
     if (!Array.isArray(group.members) || group.members.length === 0) {

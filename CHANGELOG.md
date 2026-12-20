@@ -2,14 +2,15 @@
 
 本项目每个版本更新都有记录。格式遵循 [SemVer](https://semver.org/lang/zh-CN/)，预发布版用 `-dev` 标识。
 
-## 0.1.1-dev.3 — 2026-12-20
-
-- 修复 管理后台保存上游或模型后模型分组被清空、重新打开分组页看不到已配置分组的问题。
-
 ## 0.1.1-dev.2 — 2026-12-19
 
 - 新增 OpenAI 通用接口适配：`POST /v1/embeddings`（文本向量化）、`POST /v1/audio/transcriptions` 与 `/v1/audio/translations`（语音转写与翻译）、`POST /v1/audio/speech`（语音合成）、`POST /v1/images/edits` 与 `/v1/images/variations`（图生图与图像变体）、Files API（`/v1/files` 上传、列表、元数据、下载、删除）。调用方换 base_url 即可直接用 OpenAI 官方 SDK。
-- 新增 所有 OpenAI 兼容接口的响应额外返回 `actual_model` 字段，标识本次实际调用的模型名；调用模型分组（如 tier:advanced）时它与请求的模型名不同，可直接区分命中的真实模型。
+- 新增 所有 OpenAI 兼容接口的响应额外返回 `actual_model` 字段，标识本次实际调用的模型名；调用模型组（如 tier:advanced）时它与请求的模型名不同，可直接区分命中的真实模型；调用聚合组时两者都返回组别名。
+
+## 0.1.1-dev.3 — 2026-12-20
+
+- 修复 管理后台保存上游或模型后模型分组被清空、重新打开分组页看不到已配置分组的问题。
+- 新增 模型分组分两种：**模型组**（不同模型按能力聚合，如 tier:advanced，actual_model 暴露实际命中的模型）与**聚合组**（同一个模型挂多个上游/凭证，成员名带上游前缀仅供内部区分，组名即正式模型名；对外的 model 与 actual_model 都返回组别名）。管理后台新建/编辑分组时可选择分组种类，聚合组要求所有成员指向同一个上游模型。
 
 ## 0.1.1-dev.1 — 2026-12-16
 

@@ -8,7 +8,7 @@ import {
   verifyAccountAccessToken
 } from "../auth/account";
 import { enforceSameOriginForUnsafeRequest } from "../auth/csrf";
-import { listModels, loadGatewayConfig, findModel, selectRoute } from "../config";
+import { listModels, loadGatewayConfig, findModel, resolveActualModelName, selectRoute } from "../config";
 import { conflict, invalidRequest, notFound, providerUnavailable } from "../http/errors";
 import { jsonResponse } from "../http/response";
 import {
@@ -31,7 +31,7 @@ import { appendTaskEvent, lastTaskEvent, taskDiagnostics } from "../tasks/events
 import { normalizeStoredObjectKey, publicTaskOutput } from "../tasks/output";
 import { getTask, listTasksByOrganization, saveTask } from "../tasks/store";
 import { createProviderRegistry, resolveProviderCredential } from "../providers/registry";
-import type { AsyncTaskOutputItem, AsyncTaskRecord, Env, ModelConfig } from "../types";
+import type { AsyncTaskOutputItem, AsyncTaskRecord, Env, GatewayConfig, ModelConfig } from "../types";
 import { createId } from "../utils/ids";
 import { readJsonObject, requireString } from "../utils/request";
 
@@ -208,7 +208,7 @@ async function handleAccountProfile(user: AdminUser, env: Env, requestId: string
       user: publicUser(user),
       api_keys: apiKeys.map(publicApiKey),
       usage,
-      tasks: userTasks.map(publicTaskSummary),
+      tasks: userTasks.map((task) => publicTaskSummary(task, config)),
       models,
       storage: {
         durable: Boolean(env.DB || env.AI_GATEWAY_KV),
@@ -267,11 +267,12 @@ async function handleAccountUsage(user: AdminUser, env: Env, requestId: string):
 async function handleAccountTasks(user: AdminUser, searchParams: URLSearchParams, env: Env, requestId: string): Promise<Response> {
   const limit = normalizeTaskLimit(searchParams.get("limit"));
   const tasks = await listTasksByOrganization(env, user.organization_id, limit);
+  const config = await loadGatewayConfig(env);
 
   return jsonResponse(
     {
       object: "list",
-      data: tasks.map(publicTaskSummary)
+      data: tasks.map((task) => publicTaskSummary(task, config))
     },
     {
       headers: {
@@ -440,9 +441,10 @@ async function handleCancelAccountTask(user: AdminUser, taskId: string, env: Env
   });
   await saveTask(env, task);
 
+  const config = await loadGatewayConfig(env);
   return jsonResponse(
     {
-      task: publicTaskSummary(task)
+      task: publicTaskSummary(task, config)
     },
     {
       headers: {
@@ -669,12 +671,13 @@ async function handleAccountAsyncTest(
   await saveTask(env, task);
   await enqueueAccountTestTask(env, task);
 
+  const config = await loadGatewayConfig(env);
   return jsonResponse(
     {
       mode: "async_task",
       model: modelName,
       modality: model.modality,
-      task: publicTaskSummary(task),
+      task: publicTaskSummary(task, config),
       input: taskInput
     },
     {
@@ -818,11 +821,12 @@ function publicApiKey(apiKey: AdminApiKey): Record<string, unknown> {
   };
 }
 
-function publicTaskSummary(task: AsyncTaskRecord): Record<string, unknown> {
+function publicTaskSummary(task: AsyncTaskRecord, config: GatewayConfig): Record<string, unknown> {
   return {
     id: task.id,
     type: task.type,
-    model: task.model,
+    model: task.requested_model || task.model,
+    actual_model: resolveActualModelName(config, task.requested_model || task.model, task.model),
     status: task.status,
     upstream_id: task.upstream_id || null,
     plugin_id: task.plugin_id || null,
@@ -839,11 +843,21 @@ function publicTaskSummary(task: AsyncTaskRecord): Record<string, unknown> {
 }
 
 async function publicTaskFull(task: AsyncTaskRecord, env: Env, requestUrl?: string): Promise<Record<string, unknown>> {
+  // 聚合组隐藏带上游前缀的成员名：actual_model 与 model 都返回组别名
+  let actualModel = task.model;
+  try {
+    const config = await loadGatewayConfig(env);
+    actualModel = resolveActualModelName(config, task.requested_model || task.model, task.model);
+  } catch {
+    /* 配置加载失败时回退为任务记录中的实际模型 */
+  }
+
   return {
     id: task.id,
     object: task.object,
     type: task.type,
-    model: task.model,
+    model: task.requested_model || task.model,
+    actual_model: actualModel,
     status: task.status,
     upstream_id: task.upstream_id || null,
     plugin_id: task.plugin_id || null,

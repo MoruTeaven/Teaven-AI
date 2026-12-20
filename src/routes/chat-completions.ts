@@ -1,4 +1,4 @@
-import { findModel, findUpstream, loadGatewayConfig, pickAvailableCredential, resolveModelAlias, selectRoute } from "../config";
+import { findModel, findUpstream, loadGatewayConfig, pickAvailableCredential, resolveActualModelName, resolveModelAlias, selectRoute } from "../config";
 import { invalidRequest, permissionDenied, providerUnavailable } from "../http/errors";
 import { createProviderRegistry, resolveProviderCredential } from "../providers/registry";
 import { recordChatUsage } from "../admin/store";
@@ -179,8 +179,8 @@ export async function handleChatCompletions(
 
   const responseFields = {
     model_average_speed: modelAverageSpeed,
-    /** 实际执行调用的模型别名（命中分组时为成员模型，与响应 model 字段的组别名可能不同） */
-    actual_model: usedAlias
+    /** 对外暴露的实际调用模型：聚合组返回组别名，模型组/直调返回实际成员 */
+    actual_model: resolveActualModelName(config, requestedModelName, usedAlias)
   };
   const targetModel = resolved.group ? requestedModelName : undefined;
 

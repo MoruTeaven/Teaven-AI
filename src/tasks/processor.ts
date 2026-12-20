@@ -17,6 +17,7 @@ import { publicTaskOutput } from "../tasks/output";
 import { claimTask, saveTask } from "../tasks/store";
 import { recordTaskUsage } from "../admin/store";
 import { recordCredentialUsage } from "../admin/credentials-store";
+import { loadGatewayConfig, resolveActualModelName } from "../config";
 import { createId } from "../utils/ids";
 import { sendAlert } from "../alerts/notify";
 
@@ -762,12 +763,22 @@ async function deliverCallback(env: Env, task: AsyncTaskRecord, processId: strin
   });
 
   try {
+    // 聚合组隐藏带上游前缀的成员名：actual_model 与 model 都返回组别名
+    let actualModel = task.model;
+    try {
+      const config = await loadGatewayConfig(env);
+      actualModel = resolveActualModelName(config, task.requested_model || task.model, task.model);
+    } catch {
+      /* 配置加载失败时回退为任务记录中的实际模型 */
+    }
+
     const payload = {
       id: task.id,
       object: task.object,
       type: task.type,
       // 对外展示用组别名（若用户请求的是组），否则用实际模型
       model: task.requested_model || task.model,
+      actual_model: actualModel,
       status: task.status,
       output: await publicTaskOutput(task.output, env),
       error: task.error,

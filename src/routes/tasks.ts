@@ -1,4 +1,4 @@
-import { findModel, findUpstream, loadGatewayConfig, pickAvailableCredential, resolveModelAlias, selectRoute } from "../config";
+import { findModel, findModelGroup, findUpstream, loadGatewayConfig, pickAvailableCredential, resolveActualModelName, resolveModelAlias, selectRoute } from "../config";
 import { conflict, invalidRequest, notFound, permissionDenied, providerUnavailable } from "../http/errors";
 import { jsonResponse } from "../http/response";
 import { recordTaskUsage } from "../admin/store";
@@ -281,6 +281,15 @@ function isTerminalTask(task: AsyncTaskRecord): boolean {
 }
 
 async function publicTask(task: AsyncTaskRecord, env: Env, requestUrl?: string, includeEvents = true): Promise<Record<string, unknown>> {
+  // 聚合组隐藏带上游前缀的成员名：actual_model 与 model 都返回组别名
+  let actualModel = task.model;
+  try {
+    const config = await loadGatewayConfig(env);
+    actualModel = resolveActualModelName(config, task.requested_model || task.model, task.model);
+  } catch {
+    /* 配置加载失败时回退为任务记录中的实际模型 */
+  }
+
   const payload: Record<string, unknown> = {
     id: task.id,
     object: task.object,
@@ -288,6 +297,7 @@ async function publicTask(task: AsyncTaskRecord, env: Env, requestUrl?: string, 
     status: task.status,
     // 对外展示用组别名（若用户请求的是组），否则用实际模型
     model: task.requested_model || task.model,
+    actual_model: actualModel,
     upstream_id: task.upstream_id || null,
     plugin_id: task.plugin_id || null,
     provider_execution_mode: task.provider_execution_mode || null,

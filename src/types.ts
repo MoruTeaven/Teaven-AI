@@ -268,6 +268,15 @@ export interface GatewayConfig {
  */
 export type ModelGroupLevel = "advanced" | "standard" | "basic" | "custom";
 
+/**
+ * 分组种类——两种根本不同的概念：
+ * - aggregation（聚合组）：同一个模型挂多个上游/凭证，成员别名带上游前缀仅供内部区分，
+ *   组名即正式模型名。对外隐藏成员名：model 与 actual_model 都返回组别名。
+ * - model_group（模型组）：不同模型按能力聚合（如 tier:advanced），加权随机挑选成员，
+ *   actual_model 暴露本次实际命中的模型。
+ */
+export type ModelGroupKind = "aggregation" | "model_group";
+
 export interface ModelGroupMember {
   /** 引用现有模型别名，必须已在 upstreams 中定义 */
   alias: string;
@@ -287,6 +296,13 @@ export interface ModelGroup {
   /** 组模态，决定能被哪个接口调用 */
   modality: Modality;
   status?: "active" | "disabled";
+  /**
+   * 分组种类。默认 model_group。
+   * aggregation（聚合组）：同一模型多上游，成员名带上游前缀，组名即正式模型名，
+   * 对外 model 与 actual_model 都返回组别名，隐藏带前缀的成员名。
+   * model_group（模型组）：不同模型按能力聚合，actual_model 暴露实际命中的成员。
+   */
+  kind?: ModelGroupKind;
   /** 失败回退成员别名，必须存在于 members 中 */
   fallback_member_alias?: string;
   members: ModelGroupMember[];

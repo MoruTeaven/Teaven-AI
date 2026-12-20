@@ -1441,6 +1441,7 @@ function publicModelGroup(group: ModelGroup, models: ModelConfig[]): Record<stri
     name: group.name || null,
     level: group.level,
     is_default: reservedAliases.has(group.alias),
+    kind: group.kind || "model_group",
     description: group.description || null,
     modality: group.modality,
     status: group.status || "active",
@@ -1654,9 +1655,19 @@ function normalizeModelGroupInput(value: unknown): ModelGroup {
     throw invalidRequest("level 必须是 advanced、standard、basic 或 custom", "level");
   }
   const modalityRaw = requireString(input.modality, "modality");
-  if (!["text", "image", "video", "file"].includes(modalityRaw)) {
-    throw invalidRequest("modality 必须是 text、image、video 或 file", "modality");
+  if (!["text", "image", "video", "audio", "file"].includes(modalityRaw)) {
+    throw invalidRequest("modality 必须是 text、image、video、audio 或 file", "modality");
   }
+
+  const kindRaw = input.kind;
+  const kind: ModelGroup["kind"] =
+    kindRaw === undefined || kindRaw === null || kindRaw === ""
+      ? "model_group"
+      : kindRaw === "aggregation" || kindRaw === "model_group"
+        ? kindRaw
+        : (() => {
+            throw invalidRequest("kind 必须是 aggregation（聚合组）或 model_group（模型组）", "kind");
+          })();
 
   if (!Array.isArray(input.members) || input.members.length === 0) {
     throw invalidRequest("members 必须是非空数组", "members");
@@ -1702,6 +1713,7 @@ function normalizeModelGroupInput(value: unknown): ModelGroup {
     level: levelRaw as ModelGroupLevel,
     description: optionalBodyString(input.description, "description"),
     modality: modalityRaw as Modality,
+    kind,
     status,
     fallback_member_alias: fallback,
     members
@@ -3070,6 +3082,7 @@ const ADMIN_APP_HTML = `<!doctype html>
           <label>组别名<input id="group-alias" placeholder="tier:advanced 或自定义组名"></label>
           <label>显示名<input id="group-name" placeholder="高级模型组（可选）"></label>
           <label>分组级别<select id="group-level"><option value="advanced">advanced（高级）</option><option value="standard">standard（标准）</option><option value="basic">basic（基础）</option><option value="custom">custom（自定义）</option></select></label>
+          <label>分组种类<select id="group-kind"><option value="model_group">模型组（不同模型按能力聚合，actual_model 暴露实际命中的模型）</option><option value="aggregation">聚合组（同一模型挂多个上游，组名即正式模型名，对外隐藏成员名）</option></select></label>
           <label>模态<select id="group-modality"><option value="text">文本</option><option value="image">图片</option><option value="video">视频</option><option value="file">文件</option></select></label>
           <label>状态<select id="group-status"><option value="active">启用</option><option value="disabled">停用</option></select></label>
           <label>回退成员<select id="group-fallback"><option value="">不指定</option></select></label>
@@ -3753,6 +3766,7 @@ const ADMIN_APP_HTML = `<!doctype html>
         document.getElementById('group-alias').disabled = false;
         document.getElementById('group-name').value = '';
         document.getElementById('group-level').value = 'advanced';
+        document.getElementById('group-kind').value = 'model_group';
         document.getElementById('group-modality').value = 'text';
         document.getElementById('group-status').value = 'active';
         document.getElementById('group-description').value = '';
@@ -3767,6 +3781,7 @@ const ADMIN_APP_HTML = `<!doctype html>
         document.getElementById('group-alias').disabled = false;
         document.getElementById('group-name').value = group.name || '';
         document.getElementById('group-level').value = group.level;
+        document.getElementById('group-kind').value = group.kind || 'model_group';
         document.getElementById('group-modality').value = group.modality;
         document.getElementById('group-status').value = group.status || 'active';
         document.getElementById('group-description').value = group.description || '';
@@ -3850,6 +3865,7 @@ const ADMIN_APP_HTML = `<!doctype html>
           alias: alias,
           name: document.getElementById('group-name').value.trim() || undefined,
           level: document.getElementById('group-level').value,
+          kind: document.getElementById('group-kind').value,
           modality: document.getElementById('group-modality').value,
           status: document.getElementById('group-status').value,
           description: document.getElementById('group-description').value.trim() || undefined,

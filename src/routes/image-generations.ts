@@ -1,4 +1,4 @@
-import { findModel, findUpstream, loadGatewayConfig, pickAvailableCredential, resolveModelAlias, selectRoute } from "../config";
+import { findModel, findUpstream, loadGatewayConfig, pickAvailableCredential, resolveActualModelName, resolveModelAlias, selectRoute } from "../config";
 import { invalidRequest, permissionDenied, providerUnavailable } from "../http/errors";
 import { createProviderRegistry, resolveProviderCredential } from "../providers/registry";
 import { recordChatUsage } from "../admin/store";
@@ -227,10 +227,10 @@ export async function handleImageGenerations(
     await recordCredentialUsage(env, usedCredentialRef, usedCredentialLimits, 0).catch(() => { /* 计数器失败不阻断响应 */ });
   }
 
-  // 命中分组时把响应 model 改回组别名；始终附加实际调用的模型别名
+  // 命中分组时把响应 model 改回组别名；始终附加对外暴露的实际调用模型（聚合组返回组别名）
   return patchJsonResponse(response, {
     targetModel: resolved.group ? requestedModelName : undefined,
-    fields: { actual_model: usedAlias }
+    fields: { actual_model: resolveActualModelName(config, requestedModelName, usedAlias) }
   });
 }
 

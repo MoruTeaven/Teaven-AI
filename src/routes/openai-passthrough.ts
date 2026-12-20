@@ -4,7 +4,7 @@
  * embeddings / audio / images edits / variations 等「同步透传」类端点共用这段逻辑，
  * 各自只负责请求体校验与 adapter 方法选择。
  */
-import { findModel, findUpstream, loadGatewayConfig, pickAvailableCredential, resolveModelAlias, selectRoute } from "../config";
+import { findModel, findUpstream, loadGatewayConfig, pickAvailableCredential, resolveActualModelName, resolveModelAlias, selectRoute } from "../config";
 import { recordChatUsage } from "../admin/store";
 import { recordCredentialUsage } from "../admin/credentials-store";
 import { createProviderRegistry, resolveProviderCredential } from "../providers/registry";
@@ -119,7 +119,7 @@ export async function runOpenAIPassthrough(
   // 命中分组时回写组别名；始终暴露实际调用的模型别名（audio/speech 为二进制，patch 自动跳过）
   return patchJsonResponse(response, {
     targetModel: resolved.group ? requestedModelName : undefined,
-    fields: { actual_model: resolved.resolvedAlias }
+    fields: { actual_model: resolveActualModelName(config, requestedModelName, resolved.resolvedAlias) }
   });
 }
 
