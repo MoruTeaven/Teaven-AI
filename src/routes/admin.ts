@@ -3111,7 +3111,7 @@ const ADMIN_APP_HTML = `<!doctype html>
           <label>组别名<input id="group-alias" placeholder="tier:advanced 或自定义组名"></label>
           <label>显示名<input id="group-name" placeholder="高级模型组（可选）"></label>
           <label>分组级别<select id="group-level"><option value="advanced">advanced（高级）</option><option value="standard">standard（标准）</option><option value="basic">basic（基础）</option><option value="custom">custom（自定义）</option></select></label>
-          <label>分组种类<select id="group-kind"><option value="model_group">模型组（不同模型按能力聚合，对外返回组名）</option><option value="aggregation">聚合组（可聚合模型组或模型，对外返回具体模型或模型组名，不返回聚合组名）</option></select></label>
+          <input id="group-kind" type="hidden" value="model_group">
           <label>模态<select id="group-modality"><option value="text">文本</option><option value="image">图片</option><option value="video">视频</option><option value="file">文件</option></select></label>
           <label>状态<select id="group-status"><option value="active">启用</option><option value="disabled">停用</option></select></label>
           <label>回退成员<select id="group-fallback"><option value="">不指定</option></select></label>
@@ -3239,7 +3239,6 @@ const ADMIN_APP_HTML = `<!doctype html>
       document.getElementById('save-group-form').addEventListener('click', function () { runWrite(this, saveGroupFromForm); });
       document.getElementById('group-add-member').addEventListener('click', function () { appendGroupMemberRow({ alias: '', weight: 1 }); refreshGroupFallbackOptions(); });
       document.getElementById('group-modality').addEventListener('change', function () { refreshGroupMemberOptions(); refreshGroupFallbackOptions(); });
-      document.getElementById('group-kind').addEventListener('change', function () { refreshGroupMemberOptions(); refreshGroupFallbackOptions(); });
       document.getElementById('model-groups-list').addEventListener('click', handleGroupAction);
       document.getElementById('aggregation-groups-list').addEventListener('click', handleGroupAction);
       document.getElementById('upstream-view-content').addEventListener('click', handleModelAction);
