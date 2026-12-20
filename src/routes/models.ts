@@ -35,7 +35,6 @@ export async function handleListModels(
       modality: group.modality,
       is_group: true,
       kind: group.kind || "model_group",
-      level: group.level,
       name: group.name || null,
       description: group.description || null,
       members_count: group.members.length,

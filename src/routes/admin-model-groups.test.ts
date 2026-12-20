@@ -123,7 +123,6 @@ test("模型分组在后续模型/上游写操作后仍然保留", async () => {
     group: {
       alias: "tier:custom1",
       name: "自定义组",
-      level: "custom",
       modality: "text",
       status: "active",
       description: "regression",

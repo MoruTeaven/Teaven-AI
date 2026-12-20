@@ -39,14 +39,12 @@ const config: GatewayConfig = {
   model_groups: [
     {
       alias: "tier:advanced",
-      level: "advanced",
       modality: "text",
       status: "active",
       members: [{ alias: "up1/gpt-4o" }, { alias: "up1/claude" }]
     },
     {
       alias: "pool",
-      level: "custom",
       modality: "text",
       status: "active",
       kind: "aggregation",
@@ -103,7 +101,6 @@ test("校验拒绝：模型组引用模型组、聚合组引用聚合组", () =>
       ...(config.model_groups || []),
       {
         alias: "bad",
-        level: "custom",
         modality: "text",
         status: "active",
         members: [{ alias: "tier:advanced" }]
@@ -118,7 +115,6 @@ test("校验拒绝：模型组引用模型组、聚合组引用聚合组", () =>
       ...(config.model_groups || []),
       {
         alias: "nested",
-        level: "custom",
         modality: "text",
         status: "active",
         kind: "aggregation",

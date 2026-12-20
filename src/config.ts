@@ -681,10 +681,6 @@ function validateModelGroups(
       throw new Error(`model group alias 与已有模型 alias 冲突：${group.alias}`);
     }
 
-    if (!["advanced", "standard", "basic", "custom"].includes(group.level)) {
-      throw new Error(`model group ${group.alias} 的 level 无效`);
-    }
-
     if (!["text", "image", "video", "audio", "file"].includes(group.modality)) {
       throw new Error(`model group ${group.alias} 的 modality 无效`);
     }

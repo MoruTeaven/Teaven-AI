@@ -260,20 +260,11 @@ export interface GatewayConfig {
 }
 
 /**
- * 模型分组级别。
- * - advanced: 高级模型
- * - standard: 中级模型
- * - basic:    低级模型
- * - custom:   管理员自定义组
- */
-export type ModelGroupLevel = "advanced" | "standard" | "basic" | "custom";
-
-/**
  * 分组种类——两种根本不同的概念：
- * - aggregation（聚合组）：同一个模型挂多个上游/凭证，成员别名带上游前缀仅供内部区分，
- *   组名即正式模型名。对外隐藏成员名：model 与 actual_model 都返回组别名。
  * - model_group（模型组）：不同模型按能力聚合（如 tier:advanced），加权随机挑选成员，
- *   actual_model 暴露本次实际命中的模型。
+ *   model 返回组别名，actual_model 返回实际命中的裸模型名。
+ * - aggregation（聚合组）：聚合模型组或裸模型（同一模型多上游/多模型组路由），
+ *   对外不返回聚合组自身别名，返回实际命中的模型组别名或裸模型名。
  */
 export type ModelGroupKind = "aggregation" | "model_group";
 
@@ -289,8 +280,6 @@ export interface ModelGroup {
   alias: string;
   /** 显示名 */
   name?: string;
-  /** 分组级别 */
-  level: ModelGroupLevel;
   /** 描述 */
   description?: string;
   /** 组模态，决定能被哪个接口调用 */

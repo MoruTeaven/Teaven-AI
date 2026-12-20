@@ -46,7 +46,6 @@ import type {
   GatewayConfig,
   ModelConfig,
   ModelGroup,
-  ModelGroupLevel,
   ModelGroupMember,
   Modality,
   ProviderRouteConfig,
@@ -888,7 +887,7 @@ async function handleDeleteAdminModelGroup(alias: string, env: Env, requestId: s
 async function handleInitDefaultModelGroups(env: Env, requestId: string): Promise<Response> {
   const config = await loadGatewayConfig(env);
   const groups = Array.isArray(config.model_groups) ? [...config.model_groups] : [];
-  const reservedAliases: ModelGroupLevel[] = ["advanced", "standard", "basic"];
+  const reservedAliases = ["advanced", "standard", "basic"];
   const textModels = listModels(config).filter((model) => model.modality === "text");
   if (textModels.length === 0) {
     throw invalidRequest("请先添加至少一个 text 模型后再初始化默认分组", "models");
@@ -908,7 +907,6 @@ async function handleInitDefaultModelGroups(env: Env, requestId: string): Promis
     groups.push({
       alias,
       name: alias,
-      level,
       modality: "text",
       kind: "aggregation",
       description: level === "advanced" ? "高级聚合组" : level === "standard" ? "标准聚合组" : "基础聚合组",
@@ -1453,7 +1451,6 @@ function publicModelGroup(group: ModelGroup, models: ModelConfig[], groups: Mode
   return {
     alias: group.alias,
     name: group.name || null,
-    level: group.level,
     is_default: reservedAliases.has(group.alias),
     kind: group.kind || "model_group",
     description: group.description || null,
@@ -1683,10 +1680,6 @@ function normalizeModelGroupInput(value: unknown): ModelGroup {
 
   const input = value as Record<string, unknown>;
   const alias = requireString(input.alias, "alias");
-  const levelRaw = requireString(input.level, "level");
-  if (!["advanced", "standard", "basic", "custom"].includes(levelRaw)) {
-    throw invalidRequest("level 必须是 advanced、standard、basic 或 custom", "level");
-  }
   const modalityRaw = requireString(input.modality, "modality");
   if (!["text", "image", "video", "audio", "file"].includes(modalityRaw)) {
     throw invalidRequest("modality 必须是 text、image、video、audio 或 file", "modality");
@@ -1743,7 +1736,6 @@ function normalizeModelGroupInput(value: unknown): ModelGroup {
   return {
     alias,
     name: optionalBodyString(input.name, "name"),
-    level: levelRaw as ModelGroupLevel,
     description: optionalBodyString(input.description, "description"),
     modality: modalityRaw as Modality,
     kind,
@@ -3110,7 +3102,6 @@ const ADMIN_APP_HTML = `<!doctype html>
         <div class="form-grid modal-form">
           <label>组别名<input id="group-alias" placeholder="tier:advanced 或自定义组名"></label>
           <label>显示名<input id="group-name" placeholder="高级模型组（可选）"></label>
-          <label>分组级别<select id="group-level"><option value="advanced">advanced（高级）</option><option value="standard">standard（标准）</option><option value="basic">basic（基础）</option><option value="custom">custom（自定义）</option></select></label>
           <input id="group-kind" type="hidden" value="model_group">
           <label>模态<select id="group-modality"><option value="text">文本</option><option value="image">图片</option><option value="video">视频</option><option value="file">文件</option></select></label>
           <label>状态<select id="group-status"><option value="active">启用</option><option value="disabled">停用</option></select></label>
@@ -3739,12 +3730,6 @@ const ADMIN_APP_HTML = `<!doctype html>
       async function resetModels() { if (!confirm('确定重置模型配置？')) return; await api('/admin/api/models/reset', { method: 'POST' }); document.getElementById('model-json').value = ''; await loadAll(); setStatus('模型配置已重置。', 'ok'); }
 
       // ── 模型分组 ──
-      function levelText(level) {
-        return level === 'advanced' ? '高级' : level === 'standard' ? '标准' : level === 'basic' ? '基础' : '自定义';
-      }
-      function levelPillClass(level) {
-        return level === 'advanced' ? 'ok' : level === 'standard' ? 'warn' : level === 'basic' ? 'muted' : '';
-      }
       function renderModelGroups() {
         var groups = state.modelGroups || [];
         var modelGroups = groups.filter(function (g) { return (g.kind || 'model_group') === 'model_group'; });
@@ -3775,7 +3760,6 @@ const ADMIN_APP_HTML = `<!doctype html>
             '<div class="actions"><button class="secondary compact" data-group-edit="' + esc(group.alias) + '">编辑</button>' +
             '<button class="danger compact" data-group-delete="' + esc(group.alias) + '">删除</button></div></header>' +
             '<div class="meta-row">' +
-              '<span class="badge ' + levelPillClass(group.level) + '">' + levelText(group.level) + '</span>' +
               '<span class="badge">' + esc(group.modality) + '</span>' +
               '<span class="badge ' + (group.status === 'active' ? 'ok' : 'muted') + '">' + (group.status === 'active' ? '启用' : '停用') + '</span>' +
               '<span class="muted-label">成员 ' + group.members_count + ' · ' + fallbackText + '</span>' +
@@ -3790,7 +3774,6 @@ const ADMIN_APP_HTML = `<!doctype html>
         document.getElementById('group-alias').value = '';
         document.getElementById('group-alias').disabled = false;
         document.getElementById('group-name').value = '';
-        document.getElementById('group-level').value = 'advanced';
         document.getElementById('group-kind').value = defaultKind || 'model_group';
         document.getElementById('group-modality').value = 'text';
         document.getElementById('group-status').value = 'active';
@@ -3805,7 +3788,6 @@ const ADMIN_APP_HTML = `<!doctype html>
         document.getElementById('group-alias').value = group.alias;
         document.getElementById('group-alias').disabled = false;
         document.getElementById('group-name').value = group.name || '';
-        document.getElementById('group-level').value = group.level;
         document.getElementById('group-kind').value = group.kind || 'model_group';
         document.getElementById('group-modality').value = group.modality;
         document.getElementById('group-status').value = group.status || 'active';
@@ -3905,7 +3887,6 @@ const ADMIN_APP_HTML = `<!doctype html>
         var group = {
           alias: alias,
           name: document.getElementById('group-name').value.trim() || undefined,
-          level: document.getElementById('group-level').value,
           kind: document.getElementById('group-kind').value,
           modality: document.getElementById('group-modality').value,
           status: document.getElementById('group-status').value,
