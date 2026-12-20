@@ -400,6 +400,54 @@ test("管理后台：模型与模型组均可配置输入/输出/缓存三档价
   assert.equal(bare.cache_price, "0.3");
 });
 
+test("/v1/models：aggregation 参数仅展示指定聚合组的成员模型，且不受展示种类设置影响", async () => {
+  const { db } = createFakeDb(CONFIG);
+  const env = { ADMIN_TOKEN, DB: db } as unknown as Env;
+
+  // 默认站点设置仅展示模型组；显式指定聚合组仍返回其直接成员（裸模型 + 模型组）
+  const members = await listModelIds(env, {}, "?aggregation=agg%3Atext");
+  assert.deepEqual(members.map((item) => item.id), ["up1/gpt-b", "tier:std"]);
+  assert.equal(members.find((item) => item.id === "up1/gpt-b")?.kind, "model");
+  assert.equal(members.find((item) => item.id === "tier:std")?.kind, "model_group");
+  assert.equal(members.some((item) => item.id === "agg:text"), false);
+  assert.equal(members.some((item) => item.id === "up1/gpt-a"), false);
+
+  // 站点设置只勾选聚合组时，显式聚合组过滤依然返回其成员
+  await callAdmin(env, "PUT", "/admin/api/settings", { model_list_kinds: ["aggregation"] });
+  const again = await listModelIds(env, {}, "?aggregation=agg%3Atext");
+  assert.deepEqual(again.map((item) => item.id), ["up1/gpt-b", "tier:std"]);
+});
+
+test("/v1/models：aggregation 过滤与 modality、访问控制组合生效，未知/非聚合组别名返回空", async () => {
+  const { db } = createFakeDb(CONFIG);
+  const env = { ADMIN_TOKEN, DB: db } as unknown as Env;
+
+  const imageOnly = await listModelIds(env, {}, "?aggregation=agg%3Atext&modality=image");
+  assert.deepEqual(imageOnly, []);
+
+  const textOnly = await listModelIds(env, {}, "?aggregation=agg%3Atext&modality=text");
+  assert.deepEqual(textOnly.map((item) => item.id), ["up1/gpt-b", "tier:std"]);
+
+  const allowed = await listModelIds(env, { allowed_models: ["up1/gpt-b"] }, "?aggregation=agg%3Atext");
+  assert.deepEqual(allowed.map((item) => item.id), ["up1/gpt-b"]);
+
+  const enabled = await listModelIds(env, { enabled_models: ["tier:std"] }, "?aggregation=agg%3Atext");
+  assert.deepEqual(enabled.map((item) => item.id), ["tier:std"]);
+
+  const disabledAll = await listModelIds(env, { enabled_models: [] }, "?aggregation=agg%3Atext");
+  assert.deepEqual(disabledAll, []);
+
+  const unknown = await listModelIds(env, {}, "?aggregation=agg%3Amissing");
+  assert.deepEqual(unknown, []);
+
+  const notAggregation = await listModelIds(env, {}, "?aggregation=tier%3Astd");
+  assert.deepEqual(notAggregation, []);
+
+  // 空参数等同于不传，走普通模型列表
+  const emptyParam = await listModelIds(env, {}, "?aggregation=");
+  assert.deepEqual(emptyParam.map((item) => item.id), ["tier:std"]);
+});
+
 test("价格：旧版单一 price 兼容为输入/输出同价，非法价格被拒绝", async () => {
   const { db } = createFakeDb(CONFIG);
   const env = { ADMIN_TOKEN, DB: db } as unknown as Env;

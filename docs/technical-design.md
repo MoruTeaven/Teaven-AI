@@ -212,6 +212,7 @@ GET /v1/models
 用途：
 
 - 返回当前 API Key 可访问的公开模型列表。展示哪些种类由管理后台「站点设置 → 模型列表展示」（站点设置字段 `model_list_kinds`）控制，可多选 `model`（裸模型）、`model_group`（模型组）、`aggregation`（聚合组）；未配置时默认只展示模型组。
+- 支持查询参数 `aggregation=<聚合组别名>`：仅返回该聚合组的直接成员模型（裸模型或模型组，不含聚合组自身，也不递归展开成员模型组）。显式指定时不受 `model_list_kinds` 影响，仍受 API Key 白名单、用户启用与 `modality` 过滤；未知、停用或非聚合组别名返回空列表。
 - `id` 为模型或分组别名；不暴露上游凭证。裸模型条目 `kind` 为 `model`、`is_group` 为 `false`，其余条目 `kind` 为 `model_group` 或 `aggregation`、`is_group` 为 `true`。
 - 每个条目返回 `input_types`（可接受的输入类型）与 `output_types`（可产出的输出类型），取值均为 `text`、`image`、`audio`、`video`、`file` 的子集，可多选。管理后台模型表单可逐项勾选配置；未配置时按 `modality` 推断。模型组 / 聚合组取其可达成员模型的并集。
 - 同时返回 `architecture` 字段，兼容 OpenRouter 等聚合网关的事实标准：`modality` 形如 `text+image->text`，`input_modalities` / `output_modalities` 与上表中的 `input_types` / `output_types` 一致。保留扁平字段是为了兼容已有调用方。
