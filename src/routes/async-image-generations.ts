@@ -1,4 +1,4 @@
-import { findModel, findUpstream, loadGatewayConfig, pickAvailableCredential, resolveActualModelName, resolvePublicModelAlias, selectRoute } from "../config";
+import { findModel, findUpstream, loadGatewayConfig, pickAvailableCredential, resolvePublicModelAlias, resolveTaskModelNames, selectRoute } from "../config";
 import { invalidRequest, permissionDenied, providerUnavailable } from "../http/errors";
 import { createProviderRegistry, resolveProviderCredential } from "../providers/registry";
 import { recordChatUsage } from "../admin/store";
@@ -151,7 +151,7 @@ export async function handleAsyncImageGenerations(
   if (idempotencyKey) {
     const existing = await getTaskByIdempotencyKey(env, auth.organization_id, idempotencyKey);
     if (existing) {
-      return await asyncTaskResponse(existing, requestedModelName, config, requestId, true);
+      return await asyncTaskResponse(existing, config, requestId, true);
     }
   }
 
@@ -217,7 +217,7 @@ export async function handleAsyncImageGenerations(
   } catch (err) {
     const existing = idempotencyKey ? await getTaskByIdempotencyKey(env, auth.organization_id, idempotencyKey) : undefined;
     if (existing) {
-      return await asyncTaskResponse(existing, requestedModelName, config, requestId, true);
+      return await asyncTaskResponse(existing, config, requestId, true);
     }
     throw err;
   }
@@ -239,7 +239,7 @@ export async function handleAsyncImageGenerations(
     usage: undefined
   });
 
-  return await asyncTaskResponse(task, resolved.group ? requestedModelName : usedAlias, config, requestId, false);
+  return await asyncTaskResponse(task, config, requestId, false);
 }
 
 async function selectUpstreamWithFallback(params: {
@@ -313,7 +313,6 @@ async function selectUpstreamWithFallback(params: {
 
 async function asyncTaskResponse(
   task: AsyncTaskRecord,
-  requestedModelName: string,
   config: GatewayConfig,
   requestId: string,
   idempotentReplay: boolean
@@ -326,20 +325,15 @@ async function asyncTaskResponse(
     headers["Idempotent-Replayed"] = "true";
   }
 
-  const actualModel = resolveActualModelName(
-    config,
-    task.requested_model || requestedModelName || task.model,
-    taskRawModelName(task),
-    task.model
-  );
+  const { model, actual_model } = resolveTaskModelNames(config, task);
 
   return new Response(
     JSON.stringify({
       id: task.id,
       object: "task",
       type: task.type,
-      model: task.requested_model || requestedModelName || task.model,
-      actual_model: actualModel,
+      model,
+      actual_model,
       status: task.status,
       provider_task_id: task.provider_task_id || null,
       diagnostics: taskDiagnostics(task),

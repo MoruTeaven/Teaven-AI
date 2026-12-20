@@ -1,4 +1,4 @@
-import { findModel, findUpstream, loadGatewayConfig, pickAvailableCredential, resolveActualModelName, resolvePublicModelAlias, selectRoute } from "../config";
+import { findModel, findUpstream, loadGatewayConfig, pickAvailableCredential, resolveExposedModelName, resolvePublicModelAlias, selectRoute } from "../config";
 import { invalidRequest, permissionDenied, providerUnavailable } from "../http/errors";
 import { createProviderRegistry, resolveProviderCredential } from "../providers/registry";
 import { recordChatUsage } from "../admin/store";
@@ -211,12 +211,16 @@ export async function handleImageGenerations(
     throw providerUnavailable(`No active provider route for model: ${requestedModelName}`);
   }
 
+  const routeRawName = routeRawModelName(usedRoute);
+  const actualModelName = routeRawName || usedAlias;
+  const exposedModelName = resolveExposedModelName(config, requestedModelName, usedAlias, routeRawName);
+
   await recordChatUsage(env, {
     request_id: requestId,
     organization_id: auth.organization_id,
     api_key_id: auth.api_key_id,
     endpoint: "/v1/images/generations",
-    model: usedAlias,
+    model: exposedModelName,
     requested_model: requestedModelName,
     route: usedRoute,
     credential_ref: usedCredentialRef,
@@ -231,17 +235,10 @@ export async function handleImageGenerations(
     await recordCredentialUsage(env, usedCredentialRef, usedCredentialLimits, 0).catch(() => { /* 计数器失败不阻断响应 */ });
   }
 
-  // 分组回写组别名；actual_model：模型组=上游标识符/模型名，聚合组=组别名
+  // model 回写为对外暴露的模型名（模型组别名 / 聚合组选中的具体模型或模型组名）
   return patchJsonResponse(response, {
-    targetModel: resolved.group ? requestedModelName : undefined,
-    fields: {
-      actual_model: resolveActualModelName(
-        config,
-        requestedModelName,
-        routeRawModelName(usedRoute),
-        usedAlias
-      )
-    }
+    targetModel: exposedModelName,
+    fields: { actual_model: actualModelName }
   });
 }
 

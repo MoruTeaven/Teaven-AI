@@ -2,7 +2,9 @@ import { invalidRequest } from "./http/errors";
 import { clearManagedGatewayConfig, loadManagedGatewayConfig, saveManagedGatewayConfig } from "./admin/store";
 import { checkCredentialQuota } from "./admin/credentials-store";
 import { createId } from "./utils/ids";
+import { taskRawModelName } from "./utils/model-name";
 import type {
+  AsyncTaskRecord,
   CredentialLimit,
   CredentialLimitWindow,
   Env,
@@ -244,8 +246,8 @@ export interface ResolvedModel {
 
 /**
  * 内部模型别名解析。
- * 命中分组时按权重随机挑选一个成员 alias 返回；未命中组时原样返回 alias。
- * 公开 API 入口请使用 resolvePublicModelAlias（裸模型不对外可调用）。
+ * 只在「模型组」内按权重挑选一个成员裸模型 alias；未命中分组时原样返回 alias。
+ * 公开 API 入口请使用 resolvePublicModelAlias。
  */
 export function resolveModelAlias(config: GatewayConfig, alias: string): ResolvedModel {
   const group = findModelGroup(config, alias);
@@ -276,33 +278,122 @@ export function resolveModelAlias(config: GatewayConfig, alias: string): Resolve
 }
 
 /**
- * 公开模型解析：只有「分组」才是公开模型，裸模型别名不对外可调用。
- * 命中分组时按权重挑选成员 alias 返回；未命中任何分组返回 undefined。
+ * 把某个成员引用解析到最终执行的裸模型 alias。
+ * 成员可以是裸模型 alias，也可以是模型组 alias（仅聚合组允许）。
  */
-export function resolvePublicModelAlias(config: GatewayConfig, alias: string): ResolvedModel | undefined {
-  if (!findModelGroup(config, alias)) {
+function resolveMemberAliasToRaw(config: GatewayConfig, alias: string): string | undefined {
+  const group = findModelGroup(config, alias);
+  if (!group) {
+    return alias;
+  }
+  if (group.kind === "aggregation") {
     return undefined;
   }
-  return resolveModelAlias(config, alias);
+  const member = pickWeightedMember(group.members);
+  if (!member) {
+    return group.fallback_member_alias;
+  }
+  return member.alias;
 }
 
 /**
- * 对外暴露的真实模型名（actual_model 字段）。
- * - 聚合组（kind=aggregation）：返回组别名，隐藏带上游前缀的成员名。
- * - 模型组（kind=model_group，以及兜底）：返回实际执行的真实模型名，
- *   形如 `上游唯一标识符/上游模型名`。
+ * 公开模型解析：只有「分组」才是公开模型，裸模型别名不对外可调用。
+ *
+ * - 模型组：在自己的裸模型成员中按权重挑选。
+ * - 聚合组：在成员（裸模型或模型组）中按权重挑选；若选中模型组，再从其成员中挑选裸模型。
+ *   聚合组自身的别名只作为调用入口，不出现在响应 model 中。
+ *
+ * 未命中任何分组返回 undefined。
  */
-export function resolveActualModelName(
+export function resolvePublicModelAlias(config: GatewayConfig, alias: string): ResolvedModel | undefined {
+  const group = findModelGroup(config, alias);
+  if (!group) {
+    return undefined;
+  }
+
+  if (group.kind !== "aggregation") {
+    return resolveModelAlias(config, alias);
+  }
+
+  const member = pickWeightedMember(group.members);
+  const chosenMemberAlias = member?.alias ?? group.fallback_member_alias;
+  let resolvedAlias = chosenMemberAlias
+    ? resolveMemberAliasToRaw(config, chosenMemberAlias)
+    : undefined;
+
+  let fallbackAlias: string | undefined;
+  if (group.fallback_member_alias && group.fallback_member_alias !== chosenMemberAlias) {
+    fallbackAlias = resolveMemberAliasToRaw(config, group.fallback_member_alias);
+  }
+
+  if (!resolvedAlias) {
+    resolvedAlias = group.fallback_member_alias || alias;
+  }
+
+  return {
+    requestedAlias: alias,
+    resolvedAlias,
+    group,
+    fallbackAlias
+  };
+}
+
+/**
+ * 对外响应 `model` 字段应返回的名字。
+ *
+ * - 模型组（请求名是模型组）：返回模型组别名。
+ * - 聚合组：不返回聚合组别名；返回它选中的具体模型或模型组名。
+ *   - 成员是裸模型 → 具体模型名（上游标识符/上游模型名）
+ *   - 成员是模型组 → 模型组别名
+ * - 非分组（兜底）→ 具体模型名。
+ */
+export function resolveExposedModelName(
   config: GatewayConfig,
   requestedAlias: string,
-  actualRawName: string | undefined,
-  fallbackAlias: string
+  rawAlias: string,
+  routeRawName?: string
 ): string {
   const group = findModelGroup(config, requestedAlias);
-  if (group?.kind === "aggregation") {
+  if (!group) {
+    return routeRawName || rawAlias;
+  }
+  if (group.kind !== "aggregation") {
     return requestedAlias;
   }
-  return actualRawName || fallbackAlias;
+
+  // 聚合组：若选中的裸模型是聚合组的直接成员 → 具体模型名
+  for (const member of group.members) {
+    if (member.alias === rawAlias) {
+      return routeRawName || rawAlias;
+    }
+  }
+  // 聚合组：若选中的裸模型属于某个成员模型组 → 返回该模型组别名
+  for (const member of group.members) {
+    const memberGroup = findModelGroup(config, member.alias);
+    if (!memberGroup || memberGroup.kind === "aggregation") {
+      continue;
+    }
+    if (
+      memberGroup.members.some((item) => item.alias === rawAlias) ||
+      memberGroup.fallback_member_alias === rawAlias
+    ) {
+      return memberGroup.alias;
+    }
+  }
+  return routeRawName || rawAlias;
+}
+
+/** 异步任务对外展示的 model / actual_model 字段。 */
+export function resolveTaskModelNames(
+  config: GatewayConfig,
+  task: AsyncTaskRecord
+): { model: string; actual_model: string } {
+  const requestedAlias = task.requested_model || task.model;
+  const rawName = taskRawModelName(task) || task.model;
+  return {
+    model: resolveExposedModelName(config, requestedAlias, task.model, rawName),
+    actual_model: rawName
+  };
 }
 
 export function listModels(config: GatewayConfig): ModelConfig[] {
@@ -570,8 +661,10 @@ function validateModelGroups(
   }
 
   const groupAliases = new Set<string>();
+  const groupByAlias = new Map<string, ModelGroup>();
   const reservedDefaultAliases = new Set(["tier:advanced", "tier:standard", "tier:basic"]);
 
+  // 第一遍：基础字段、别名唯一性与成员结构
   for (const group of groups) {
     if (typeof group.alias !== "string" || group.alias.length === 0) {
       throw new Error("model group alias 不能为空");
@@ -601,25 +694,6 @@ function validateModelGroups(
       throw new Error(`model group ${group.alias} 的 kind 无效：${String(group.kind)}`);
     }
 
-    const isAggregation = group.kind === "aggregation";
-    if (isAggregation) {
-      // 聚合组：成员必须是同一个 provider_model（同一模型挂多个上游/凭证）
-      const providerModels = new Set<string>();
-      for (const member of group.members) {
-        const memberModel = findModel(config, member.alias);
-        const providerModel = memberModel?.routes[0]?.provider_model;
-        if (!providerModel) {
-          throw new Error(`model group ${group.alias} 的成员 ${member.alias} 缺少 provider_model，聚合组要求所有成员指向同一个上游模型`);
-        }
-        providerModels.add(providerModel);
-      }
-      if (providerModels.size > 1) {
-        throw new Error(
-          `model group ${group.alias} 是聚合组，成员必须指向同一个上游模型，但发现多个：${[...providerModels].join(", ")}`
-        );
-      }
-    }
-
     if (!Array.isArray(group.members) || group.members.length === 0) {
       throw new Error(`model group ${group.alias} 必须至少有一个成员`);
     }
@@ -634,16 +708,6 @@ function validateModelGroups(
       }
       memberAliases.add(member.alias);
 
-      const memberModel = aliases.get(member.alias);
-      if (!memberModel) {
-        throw new Error(`model group ${group.alias} 引用了不存在的模型：${member.alias}`);
-      }
-      if (memberModel.modality !== group.modality) {
-        throw new Error(
-          `model group ${group.alias} 的 modality(${group.modality}) 与成员 ${member.alias} 的 modality(${memberModel.modality}) 不一致`
-        );
-      }
-
       if (member.weight !== undefined) {
         if (typeof member.weight !== "number" || !Number.isFinite(member.weight) || member.weight < 0) {
           throw new Error(`model group ${group.alias} 的 member ${member.alias} weight 必须是非负数`);
@@ -655,6 +719,42 @@ function validateModelGroups(
       if (!memberAliases.has(group.fallback_member_alias)) {
         throw new Error(
           `model group ${group.alias} 的 fallback_member_alias ${group.fallback_member_alias} 不在 members 中`
+        );
+      }
+    }
+
+    groupByAlias.set(group.alias, group);
+  }
+
+  // 第二遍：成员引用、模态与分组种类约束
+  // - 模型组成员必须是裸模型；
+  // - 聚合组成员可以是裸模型，也可以是非聚合的模型组；不能聚合另一个聚合组。
+  for (const group of groups) {
+    const isAggregation = group.kind === "aggregation";
+    for (const member of group.members) {
+      const memberModel = aliases.get(member.alias);
+      if (memberModel) {
+        if (memberModel.modality !== group.modality) {
+          throw new Error(
+            `model group ${group.alias} 的 modality(${group.modality}) 与成员 ${member.alias} 的 modality(${memberModel.modality}) 不一致`
+          );
+        }
+        continue;
+      }
+
+      const memberGroup = groupByAlias.get(member.alias);
+      if (!memberGroup) {
+        throw new Error(`model group ${group.alias} 引用了不存在的模型或模型组：${member.alias}`);
+      }
+      if (!isAggregation) {
+        throw new Error(`模型组 ${group.alias} 的成员必须是模型；只有聚合组可以引用模型组：${member.alias}`);
+      }
+      if (memberGroup.kind === "aggregation") {
+        throw new Error(`聚合组 ${group.alias} 不能聚合另一个聚合组：${member.alias}`);
+      }
+      if (memberGroup.modality !== group.modality) {
+        throw new Error(
+          `model group ${group.alias} 的 modality(${group.modality}) 与成员模型组 ${member.alias} 的 modality(${memberGroup.modality}) 不一致`
         );
       }
     }

@@ -22,8 +22,9 @@ export async function handleListModels(
 
   const config = await loadGatewayConfig(env);
 
-  // 公开模型目录只包含分组（模型组与聚合组）；裸模型不对外暴露
+  // 公开模型目录只包含模型组；裸模型与聚合组都不对外列出（聚合组别名只在调用时作为路由入口，不出现在模型名中）
   const groups = listModelGroups(config)
+    .filter((group) => (group.kind || "model_group") !== "aggregation")
     .filter((group) => !auth.allowed_models || auth.allowed_models.includes(group.alias))
     .filter((group) => userEnabledModelAllows(auth, group.alias))
     .filter((group) => !modality || group.modality === modality)

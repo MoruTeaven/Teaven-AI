@@ -17,7 +17,7 @@ import { publicTaskOutput } from "../tasks/output";
 import { claimTask, saveTask } from "../tasks/store";
 import { recordTaskUsage } from "../admin/store";
 import { recordCredentialUsage } from "../admin/credentials-store";
-import { loadGatewayConfig, resolveActualModelName } from "../config";
+import { loadGatewayConfig, resolveTaskModelNames } from "../config";
 import { createId } from "../utils/ids";
 import { taskRawModelName } from "../utils/model-name";
 import { sendAlert } from "../alerts/notify";
@@ -764,26 +764,23 @@ async function deliverCallback(env: Env, task: AsyncTaskRecord, processId: strin
   });
 
   try {
-    // actual_model：模型组返回 上游标识符/模型名；聚合组与 model 一样返回组别名
+    // model：模型组别名 / 聚合组选中的具体模型或模型组名；actual_model：真实裸模型名
+    let model = task.requested_model || task.model;
     let actualModel = taskRawModelName(task) || task.model;
     try {
       const config = await loadGatewayConfig(env);
-      actualModel = resolveActualModelName(
-        config,
-        task.requested_model || task.model,
-        taskRawModelName(task),
-        task.model
-      );
+      const names = resolveTaskModelNames(config, task);
+      model = names.model;
+      actualModel = names.actual_model;
     } catch {
-      /* 配置加载失败时回退为任务记录中的真实模型名 */
+      /* 配置加载失败时回退为任务记录中的模型名 */
     }
 
     const payload = {
       id: task.id,
       object: task.object,
       type: task.type,
-      // 对外展示用组别名（若用户请求的是组），否则用实际模型
-      model: task.requested_model || task.model,
+      model,
       actual_model: actualModel,
       status: task.status,
       output: await publicTaskOutput(task.output, env),

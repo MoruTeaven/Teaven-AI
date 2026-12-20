@@ -1,4 +1,4 @@
-import { findModel, findUpstream, loadGatewayConfig, pickAvailableCredential, resolveActualModelName, resolvePublicModelAlias, selectRoute } from "../config";
+import { findModel, findUpstream, loadGatewayConfig, pickAvailableCredential, resolveExposedModelName, resolvePublicModelAlias, selectRoute } from "../config";
 import { invalidRequest, permissionDenied, providerUnavailable } from "../http/errors";
 import { createProviderRegistry, resolveProviderCredential } from "../providers/registry";
 import { recordChatUsage } from "../admin/store";
@@ -152,12 +152,15 @@ export async function handleChatCompletions(
 
   const usage = streamRequested ? undefined : await readUsage(response.clone());
   const latencyMs = Date.now() - startedAt;
+  const routeRawName = routeRawModelName(usedRoute);
+  const actualModelName = routeRawName || usedAlias;
+  const exposedModelName = resolveExposedModelName(config, requestedModelName, usedAlias, routeRawName);
   await recordChatUsage(env, {
     request_id: requestId,
     organization_id: auth.organization_id,
     api_key_id: auth.api_key_id,
     endpoint: "/v1/chat/completions",
-    model: usedAlias,
+    model: exposedModelName,
     requested_model: requestedModelName,
     route: usedRoute,
     credential_ref: usedCredentialRef,
@@ -183,15 +186,10 @@ export async function handleChatCompletions(
 
   const responseFields = {
     model_average_speed: modelAverageSpeed,
-    /** 对外暴露的真实模型：模型组为 上游标识符/模型名，聚合组回组别名 */
-    actual_model: resolveActualModelName(
-      config,
-      requestedModelName,
-      routeRawModelName(usedRoute),
-      usedAlias
-    )
+    /** 真实执行的裸模型名：上游标识符/上游模型名 */
+    actual_model: actualModelName
   };
-  const targetModel = resolved.group ? requestedModelName : undefined;
+  const targetModel = exposedModelName;
 
   if (streamRequested) {
     return patchStreamResponse(response, {

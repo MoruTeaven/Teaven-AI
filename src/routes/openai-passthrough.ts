@@ -4,7 +4,7 @@
  * embeddings / audio / images edits / variations 等「同步透传」类端点共用这段逻辑，
  * 各自只负责请求体校验与 adapter 方法选择。
  */
-import { findModel, findUpstream, loadGatewayConfig, pickAvailableCredential, resolveActualModelName, resolvePublicModelAlias, selectRoute } from "../config";
+import { findModel, findUpstream, loadGatewayConfig, pickAvailableCredential, resolveExposedModelName, resolvePublicModelAlias, selectRoute } from "../config";
 import { recordChatUsage } from "../admin/store";
 import { recordCredentialUsage } from "../admin/credentials-store";
 import { createProviderRegistry, resolveProviderCredential } from "../providers/registry";
@@ -95,14 +95,18 @@ export async function runOpenAIPassthrough(
 
   const response = await handler(requestBody as never, context);
 
+  const routeRawName = routeRawModelName(route);
+  const actualModelName = routeRawName || resolved.resolvedAlias;
+  const exposedModelName = resolveExposedModelName(config, requestedModelName, resolved.resolvedAlias, routeRawName);
+
   const usage = response.status < 400 ? await readUsage(response.clone()) : undefined;
   await recordChatUsage(env, {
     request_id: requestId,
     organization_id: auth.organization_id,
     api_key_id: auth.api_key_id,
     endpoint: options.endpoint,
-    model: resolved.group ? requestedModelName : resolved.resolvedAlias,
-    requested_model: resolved.group ? requestedModelName : undefined,
+    model: exposedModelName,
+    requested_model: requestedModelName,
     route,
     credential_ref: picked.ref,
     status_code: response.status,
@@ -120,17 +124,10 @@ export async function runOpenAIPassthrough(
     });
   }
 
-  // 模型组回写组别名并暴露真实模型名（上游标识符/模型名）；聚合组两者都回组别名（audio/speech 二进制自动跳过）
+  // model 回写为对外暴露的模型名（模型组别名 / 聚合组选中的具体模型或模型组名）
   return patchJsonResponse(response, {
-    targetModel: resolved.group ? requestedModelName : undefined,
-    fields: {
-      actual_model: resolveActualModelName(
-        config,
-        requestedModelName,
-        routeRawModelName(route),
-        resolved.resolvedAlias
-      )
-    }
+    targetModel: exposedModelName,
+    fields: { actual_model: actualModelName }
   });
 }
 

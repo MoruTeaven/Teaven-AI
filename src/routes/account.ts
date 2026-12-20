@@ -8,7 +8,7 @@ import {
   verifyAccountAccessToken
 } from "../auth/account";
 import { enforceSameOriginForUnsafeRequest } from "../auth/csrf";
-import { listModelGroups, listModels, loadGatewayConfig, findModel, resolveActualModelName, resolvePublicModelAlias, selectRoute } from "../config";
+import { listModelGroups, listModels, loadGatewayConfig, findModel, resolveExposedModelName, resolvePublicModelAlias, resolveTaskModelNames, selectRoute } from "../config";
 import { conflict, invalidRequest, notFound, providerUnavailable } from "../http/errors";
 import { jsonResponse } from "../http/response";
 import {
@@ -195,6 +195,7 @@ async function handleAccountProfile(user: AdminUser, env: Env, requestId: string
   const rawModels = new Map(listModels(config).map((model) => [model.alias, model]));
   const models = listModelGroups(config)
     .filter((group) => group.status !== "disabled")
+    .filter((group) => (group.kind || "model_group") !== "aggregation")
     .map((group) => {
       const members = group.members
         .map((member) => rawModels.get(member.alias))
@@ -568,6 +569,10 @@ async function handleAccountTest(user: AdminUser, request: Request, env: Env, re
     stream: mode === "stream"
   };
 
+  const routeRawName = routeRawModelName(route);
+  const actualModelName = routeRawName || modelAlias;
+  const exposedModelName = resolveExposedModelName(config, modelName, modelAlias, routeRawName);
+
   const startTime = Date.now();
   const response = await adapter.chatCompletions(chatRequest as any, {
     env,
@@ -596,8 +601,8 @@ async function handleAccountTest(user: AdminUser, request: Request, env: Env, re
     return jsonResponse(
       {
         mode: "stream",
-        model: modelName,
-        actual_model: resolveActualModelName(config, modelName, routeRawModelName(route), modelAlias),
+        model: exposedModelName,
+        actual_model: actualModelName,
         duration_ms: Date.now() - startTime,
         content: chunks.join("")
       },
@@ -613,8 +618,8 @@ async function handleAccountTest(user: AdminUser, request: Request, env: Env, re
     return jsonResponse(
       {
         mode: "sync",
-        model: modelName,
-        actual_model: resolveActualModelName(config, modelName, routeRawModelName(route), modelAlias),
+        model: exposedModelName,
+        actual_model: actualModelName,
         duration_ms: Date.now() - startTime,
         response: data
       },
@@ -690,11 +695,12 @@ async function handleAccountAsyncTest(
   await enqueueAccountTestTask(env, task);
 
   const config = await loadGatewayConfig(env);
+  const routeRawName = routeRawModelName(route);
   return jsonResponse(
     {
       mode: "async_task",
-      model: modelName,
-      actual_model: resolveActualModelName(config, modelName, routeRawModelName(route), modelAlias),
+      model: resolveExposedModelName(config, modelName, modelAlias, routeRawName),
+      actual_model: routeRawName || modelAlias,
       modality: model.modality,
       task: publicTaskSummary(task, config),
       input: taskInput
@@ -841,16 +847,12 @@ function publicApiKey(apiKey: AdminApiKey): Record<string, unknown> {
 }
 
 function publicTaskSummary(task: AsyncTaskRecord, config: GatewayConfig): Record<string, unknown> {
+  const { model, actual_model } = resolveTaskModelNames(config, task);
   return {
     id: task.id,
     type: task.type,
-    model: task.requested_model || task.model,
-    actual_model: resolveActualModelName(
-      config,
-      task.requested_model || task.model,
-      taskRawModelName(task),
-      task.model
-    ),
+    model,
+    actual_model,
     status: task.status,
     upstream_id: task.upstream_id || null,
     plugin_id: task.plugin_id || null,
@@ -867,25 +869,23 @@ function publicTaskSummary(task: AsyncTaskRecord, config: GatewayConfig): Record
 }
 
 async function publicTaskFull(task: AsyncTaskRecord, env: Env, requestUrl?: string): Promise<Record<string, unknown>> {
-  // actual_model：模型组返回 上游标识符/模型名；聚合组与 model 一样返回组别名
+  // model：模型组别名 / 聚合组选中的具体模型或模型组名；actual_model：真实裸模型名
+  let model = task.requested_model || task.model;
   let actualModel = taskRawModelName(task) || task.model;
   try {
     const config = await loadGatewayConfig(env);
-    actualModel = resolveActualModelName(
-      config,
-      task.requested_model || task.model,
-      taskRawModelName(task),
-      task.model
-    );
+    const names = resolveTaskModelNames(config, task);
+    model = names.model;
+    actualModel = names.actual_model;
   } catch {
-    /* 配置加载失败时回退为任务记录中的真实模型名 */
+    /* 配置加载失败时回退为任务记录中的模型名 */
   }
 
   return {
     id: task.id,
     object: task.object,
     type: task.type,
-    model: task.requested_model || task.model,
+    model,
     actual_model: actualModel,
     status: task.status,
     upstream_id: task.upstream_id || null,

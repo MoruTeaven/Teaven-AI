@@ -794,7 +794,10 @@ async function handleListAdminModelGroups(env: Env, requestId: string): Promise<
   return jsonResponse(
     {
       object: "list",
-      data: listModelGroups(config).map((group) => publicModelGroup(group, models))
+      data: (() => {
+        const groups = listModelGroups(config);
+        return groups.map((group) => publicModelGroup(group, models, groups));
+      })()
     },
     {
       headers: {
@@ -840,7 +843,7 @@ async function handleUpsertAdminModelGroup(
   const saved = models; // 仅用于 publicModelGroup 查找成员详情
   return jsonResponse(
     {
-      group: publicModelGroup(input, saved),
+      group: publicModelGroup(input, saved, listModelGroups(nextConfig)),
       config_source: env.DB ? "D1" : env.AI_GATEWAY_KV ? "AI_GATEWAY_KV" : "memory"
     },
     {
@@ -924,7 +927,10 @@ async function handleInitDefaultModelGroups(env: Env, requestId: string): Promis
     {
       created,
       skipped,
-      groups: listModelGroups(nextConfig).map((group) => publicModelGroup(group, models))
+      groups: (() => {
+        const allGroups = listModelGroups(nextConfig);
+        return allGroups.map((group) => publicModelGroup(group, models, allGroups));
+      })()
     },
     {
       headers: {
@@ -1439,8 +1445,9 @@ function publicUpstream(upstream: UpstreamConfig, config: GatewayConfig, env: En
  * 序列化模型分组为对外 JSON。
  * `models` 用于补全成员的展示信息（modality/status/provider_model 等），便于前端一次性渲染。
  */
-function publicModelGroup(group: ModelGroup, models: ModelConfig[]): Record<string, unknown> {
+function publicModelGroup(group: ModelGroup, models: ModelConfig[], groups: ModelGroup[] = []): Record<string, unknown> {
   const modelMap = new Map(models.map((model) => [model.alias, model]));
+  const groupMap = new Map(groups.map((item) => [item.alias, item]));
   const reservedAliases = new Set(["tier:advanced", "tier:standard", "tier:basic"]);
   return {
     alias: group.alias,
@@ -1455,11 +1462,26 @@ function publicModelGroup(group: ModelGroup, models: ModelConfig[]): Record<stri
     members_count: group.members.length,
     members: group.members.map((member) => {
       const model = modelMap.get(member.alias);
+      const memberGroup = groupMap.get(member.alias);
+      if (memberGroup && memberGroup.alias !== group.alias) {
+        return {
+          alias: member.alias,
+          weight: member.weight ?? 1,
+          modality: memberGroup.modality || null,
+          provider_model: null,
+          is_group: true,
+          kind: memberGroup.kind || "model_group",
+          status: memberGroup.status || null,
+          available: true
+        };
+      }
       return {
         alias: member.alias,
         weight: member.weight ?? 1,
         modality: model?.modality || null,
         provider_model: model?.routes[0]?.provider_model || null,
+        is_group: false,
+        kind: null,
         status: model?.status || null,
         available: Boolean(model)
       };
@@ -3092,7 +3114,7 @@ const ADMIN_APP_HTML = `<!doctype html>
           <label>组别名<input id="group-alias" placeholder="tier:advanced 或自定义组名"></label>
           <label>显示名<input id="group-name" placeholder="高级模型组（可选）"></label>
           <label>分组级别<select id="group-level"><option value="advanced">advanced（高级）</option><option value="standard">standard（标准）</option><option value="basic">basic（基础）</option><option value="custom">custom（自定义）</option></select></label>
-          <label>分组种类<select id="group-kind"><option value="model_group">模型组（不同模型按能力聚合，actual_model 暴露实际命中的模型）</option><option value="aggregation">聚合组（同一模型挂多个上游，组名即正式模型名，对外隐藏成员名）</option></select></label>
+          <label>分组种类<select id="group-kind"><option value="model_group">模型组（不同模型按能力聚合，对外返回组名）</option><option value="aggregation">聚合组（可聚合模型组或模型，对外返回具体模型或模型组名，不返回聚合组名）</option></select></label>
           <label>模态<select id="group-modality"><option value="text">文本</option><option value="image">图片</option><option value="video">视频</option><option value="file">文件</option></select></label>
           <label>状态<select id="group-status"><option value="active">启用</option><option value="disabled">停用</option></select></label>
           <label>回退成员<select id="group-fallback"><option value="">不指定</option></select></label>
@@ -3220,6 +3242,7 @@ const ADMIN_APP_HTML = `<!doctype html>
       document.getElementById('save-group-form').addEventListener('click', function () { runWrite(this, saveGroupFromForm); });
       document.getElementById('group-add-member').addEventListener('click', function () { appendGroupMemberRow({ alias: '', weight: 1 }); refreshGroupFallbackOptions(); });
       document.getElementById('group-modality').addEventListener('change', function () { refreshGroupMemberOptions(); refreshGroupFallbackOptions(); });
+      document.getElementById('group-kind').addEventListener('change', function () { refreshGroupMemberOptions(); refreshGroupFallbackOptions(); });
       document.getElementById('model-groups-list').addEventListener('click', handleGroupAction);
       document.getElementById('group-members').addEventListener('click', function (event) {
         var remove = event.target.closest('[data-group-member-remove]');
@@ -3802,6 +3825,24 @@ const ADMIN_APP_HTML = `<!doctype html>
         refreshGroupFallbackOptions();
       }
 
+      function groupMemberCandidates() {
+        var modality = document.getElementById('group-modality').value;
+        var kind = document.getElementById('group-kind').value;
+        var candidates = (state.models || [])
+          .filter(function (m) { return m.modality === modality; })
+          .map(function (m) { return { alias: m.alias, label: m.alias }; });
+        if (kind === 'aggregation') {
+          (state.modelGroups || [])
+            .filter(function (g) {
+              return g.modality === modality &&
+                (g.kind || 'model_group') !== 'aggregation' &&
+                g.alias !== state.editingGroupAlias;
+            })
+            .forEach(function (g) { candidates.push({ alias: g.alias, label: g.alias + '（模型组）' }); });
+        }
+        return candidates;
+      }
+
       function appendGroupMemberRow(member) {
         var container = document.getElementById('group-members');
         var row = document.createElement('div');
@@ -3814,12 +3855,11 @@ const ADMIN_APP_HTML = `<!doctype html>
           '<button class="danger compact" type="button" data-group-member-remove>移除</button>';
         container.appendChild(row);
         var aliasSelect = row.querySelector('.group-member-alias');
-        var modality = document.getElementById('group-modality').value;
-        var candidates = (state.models || []).filter(function (m) { return m.modality === modality; });
+        var candidates = groupMemberCandidates();
         var current = member.alias || '';
         aliasSelect.innerHTML = candidates.map(function (m) {
           var selected = m.alias === current ? ' selected' : '';
-          return '<option value="' + esc(m.alias) + '"' + selected + '>' + esc(m.alias) + '</option>';
+          return '<option value="' + esc(m.alias) + '"' + selected + '>' + esc(m.label) + '</option>';
         }).join('');
         if (current && !candidates.some(function (m) { return m.alias === current; })) {
           aliasSelect.innerHTML = '<option value="' + esc(current) + '" selected>' + esc(current) + '（不在可选列表）</option>' + aliasSelect.innerHTML;
@@ -3828,13 +3868,12 @@ const ADMIN_APP_HTML = `<!doctype html>
       }
 
       function refreshGroupMemberOptions() {
-        var modality = document.getElementById('group-modality').value;
-        var candidates = (state.models || []).filter(function (m) { return m.modality === modality; });
+        var candidates = groupMemberCandidates();
         document.querySelectorAll('#group-members .group-member-alias').forEach(function (sel) {
           var current = sel.value;
           sel.innerHTML = candidates.map(function (m) {
             var selected = m.alias === current ? ' selected' : '';
-            return '<option value="' + esc(m.alias) + '"' + selected + '>' + esc(m.alias) + '</option>';
+            return '<option value="' + esc(m.alias) + '"' + selected + '>' + esc(m.label) + '</option>';
           }).join('');
           if (current && !candidates.some(function (m) { return m.alias === current; })) {
             sel.innerHTML = '<option value="' + esc(current) + '" selected>' + esc(current) + '（不在可选列表）</option>' + sel.innerHTML;
