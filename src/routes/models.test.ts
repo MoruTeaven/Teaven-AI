@@ -143,12 +143,18 @@ test("站点设置：模型列表展示默认仅模型组，可多选保存并�
   assert.deepEqual(initial.data.settings.model_list_kinds, ["model_group"]);
 
   const saved = await callAdmin(env, "PUT", "/admin/api/settings", {
-    model_list_kinds: ["aggregation", "model", "aggregation"]
+    model_list_kinds: ["model_group", "model", "model_group"]
   });
   assert.equal(saved.status, 200);
   // 去重并按固定顺序返回
-  assert.deepEqual(saved.data.settings.model_list_kinds, ["model", "aggregation"]);
-  assert.deepEqual(getSettings()?.model_list_kinds, ["model", "aggregation"]);
+  assert.deepEqual(saved.data.settings.model_list_kinds, ["model", "model_group"]);
+  assert.deepEqual(getSettings()?.model_list_kinds, ["model", "model_group"]);
+
+  // 聚合组已从模型列表展示设置中移除，不再接受
+  await assert.rejects(
+    () => callAdmin(env, "PUT", "/admin/api/settings", { model_list_kinds: ["aggregation"] }),
+    /model_list_kinds/
+  );
 
   await assert.rejects(
     () => callAdmin(env, "PUT", "/admin/api/settings", { model_list_kinds: ["bogus"] }),
@@ -178,16 +184,16 @@ test("/v1/models：未设置时默认只返回模型组", async () => {
   assert.equal(models[0].is_group, true);
 });
 
-test("/v1/models：可多选展示裸模型、模型组与聚合组", async () => {
+test("/v1/models：可多选展示裸模型与模型组（不含聚合组）", async () => {
   const { db } = createFakeDb(CONFIG);
   const env = { ADMIN_TOKEN, DB: db } as unknown as Env;
 
   await callAdmin(env, "PUT", "/admin/api/settings", {
-    model_list_kinds: ["model", "model_group", "aggregation"]
+    model_list_kinds: ["model", "model_group"]
   });
 
   const models = await listModelIds(env);
-  assert.deepEqual(models.map((item) => item.id), ["up1/gpt-a", "up1/gpt-b", "tier:std", "agg:text"]);
+  assert.deepEqual(models.map((item) => item.id), ["up1/gpt-a", "up1/gpt-b", "tier:std"]);
 
   const bare = models.find((item) => item.id === "up1/gpt-a");
   assert.equal(bare.kind, "model");
@@ -200,23 +206,26 @@ test("/v1/models：可多选展示裸模型、模型组与聚合组", async () =
   assert.equal(modelGroup.is_group, true);
   assert.equal(modelGroup.members_count, 2);
 
-  const aggregation = models.find((item) => item.id === "agg:text");
-  assert.equal(aggregation.kind, "aggregation");
-  assert.equal(aggregation.is_group, true);
-  assert.equal(aggregation.members_count, 2);
+  // 聚合组不再出现在普通模型列表中
+  assert.equal(models.some((item) => item.id === "agg:text"), false);
 
   // 隐藏模型不展示
   assert.equal(models.some((item) => item.id === "up1/hidden"), false);
 });
 
-test("/v1/models：聚合组可单独展示", async () => {
+test("/v1/models：展示设置不再接受聚合组，普通列表始终不返回聚合组", async () => {
   const { db } = createFakeDb(CONFIG);
   const env = { ADMIN_TOKEN, DB: db } as unknown as Env;
 
-  await callAdmin(env, "PUT", "/admin/api/settings", { model_list_kinds: ["aggregation"] });
+  await assert.rejects(
+    () => callAdmin(env, "PUT", "/admin/api/settings", { model_list_kinds: ["aggregation"] }),
+    /model_list_kinds/
+  );
+
+  await callAdmin(env, "PUT", "/admin/api/settings", { model_list_kinds: ["model", "model_group"] });
   const models = await listModelIds(env);
-  assert.deepEqual(models.map((item) => item.id), ["agg:text"]);
-  assert.equal(models[0].kind, "aggregation");
+  assert.deepEqual(models.map((item) => item.id), ["up1/gpt-a", "up1/gpt-b", "tier:std"]);
+  assert.equal(models.some((item) => item.kind === "aggregation"), false);
 });
 
 test("/v1/models：裸模型同样受 API Key 白名单、用户启用与模态筛选", async () => {
@@ -224,11 +233,11 @@ test("/v1/models：裸模型同样受 API Key 白名单、用户启用与模态�
   const env = { ADMIN_TOKEN, DB: db } as unknown as Env;
 
   await callAdmin(env, "PUT", "/admin/api/settings", {
-    model_list_kinds: ["model", "model_group", "aggregation"]
+    model_list_kinds: ["model", "model_group"]
   });
 
-  const allowed = await listModelIds(env, { allowed_models: ["up1/gpt-a", "agg:text"] });
-  assert.deepEqual(allowed.map((item) => item.id), ["up1/gpt-a", "agg:text"]);
+  const allowed = await listModelIds(env, { allowed_models: ["up1/gpt-a", "tier:std"] });
+  assert.deepEqual(allowed.map((item) => item.id), ["up1/gpt-a", "tier:std"]);
 
   const enabled = await listModelIds(env, { enabled_models: ["up1/gpt-b"] });
   assert.deepEqual(enabled.map((item) => item.id), ["up1/gpt-b"]);
@@ -245,7 +254,7 @@ test("/v1/models：返回输入/输出类型，未配置时按模态推断，模
   const env = { ADMIN_TOKEN, DB: db } as unknown as Env;
 
   await callAdmin(env, "PUT", "/admin/api/settings", {
-    model_list_kinds: ["model", "model_group", "aggregation"]
+    model_list_kinds: ["model", "model_group"]
   });
   const models = await listModelIds(env);
 
@@ -279,7 +288,7 @@ test("/v1/models：返回输入/输出类型，未配置时按模态推断，模
   assert.equal(legacy.cache_price, null);
   assert.equal(legacy.price_unit, null);
 
-  // 模型组与聚合组的输入类型取可达成员的并集
+  // 模型组的输入类型取可达成员的并集
   const modelGroup = models.find((item) => item.id === "tier:std");
   assert.deepEqual(modelGroup.input_types, ["text", "image"]);
   assert.deepEqual(modelGroup.output_types, ["text"]);
@@ -288,14 +297,8 @@ test("/v1/models：返回输入/输出类型，未配置时按模态推断，模
   assert.equal(modelGroup.output_price, "1.5");
   assert.equal(modelGroup.cache_price, "0.1");
   assert.equal(modelGroup.price_unit, "per_1m_tokens");
-  const aggregation = models.find((item) => item.id === "agg:text");
-  assert.deepEqual(aggregation.input_types, ["text", "image"]);
-  assert.deepEqual(aggregation.output_types, ["text"]);
-  assert.equal(aggregation.architecture.modality, "text+image->text");
-  // 聚合组自身未配置价格 → 三档均为 null
-  assert.equal(aggregation.input_price, null);
-  assert.equal(aggregation.output_price, null);
-  assert.equal(aggregation.cache_price, null);
+  // 聚合组不在模型列表中
+  assert.equal(models.some((item) => item.id === "agg:text"), false);
 });
 
 test("管理后台：模型输入/输出类型多选可保存、去重排序并拒绝非法值", async () => {
@@ -413,8 +416,8 @@ test("/v1/models：aggregation 参数仅展示指定聚合组的成员模型，�
   assert.equal(members.some((item) => item.id === "agg:text"), false);
   assert.equal(members.some((item) => item.id === "up1/gpt-a"), false);
 
-  // 站点设置只勾选聚合组时，显式聚合组过滤依然返回其成员
-  await callAdmin(env, "PUT", "/admin/api/settings", { model_list_kinds: ["aggregation"] });
+  // 站点设置只勾选模型组时，显式聚合组过滤依然返回其成员
+  await callAdmin(env, "PUT", "/admin/api/settings", { model_list_kinds: ["model_group"] });
   const again = await listModelIds(env, {}, "?aggregation=agg%3Atext");
   assert.deepEqual(again.map((item) => item.id), ["up1/gpt-b", "tier:std"]);
 });

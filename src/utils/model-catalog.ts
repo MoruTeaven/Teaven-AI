@@ -8,7 +8,6 @@ import type {
   ModelMediaType,
   ReasoningType
 } from "../types";
-import { resolveModelGroupListKind } from "./model-list";
 import {
   defaultModelInputTypes,
   defaultModelOutputTypes,
@@ -67,7 +66,7 @@ export function buildAccountModels(
     : [];
 
   const groupModels: AccountModelEntry[] = listModelGroups(config)
-    .filter((group) => kinds.includes(resolveModelGroupListKind(group)))
+    .filter((group) => kinds.includes("model_group") && (group.kind || "model_group") !== "aggregation")
     .map((group) => {
       const members = listGroupRawModels(config, group);
       const inputTypes = unionModelMediaTypes(...members.map((member) => member.input_types));
@@ -80,7 +79,7 @@ export function buildAccountModels(
         input_types: effectiveInputTypes,
         output_types: effectiveOutputTypes,
         architecture: toModelArchitecture(effectiveInputTypes, effectiveOutputTypes),
-        kind: group.kind || "model_group",
+        kind: "model_group",
         reasoning_type: members.some((model) => model.reasoning_type === "reasoning") ? "reasoning" : "standard",
         supports_stream: group.modality === "text" && members.some((model) => model.supports_stream !== false),
         supports_async: group.modality !== "text",

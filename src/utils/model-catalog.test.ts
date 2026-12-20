@@ -67,8 +67,8 @@ test("用户中心模型列表：只展示勾选的种类并跳过隐藏/停用�
   const onlyGroups = buildAccountModels(CONFIG, ["model_group"]);
   assert.deepEqual(onlyGroups.map((item) => item.id), ["tier:std"]);
 
-  const all = buildAccountModels(CONFIG, ["model", "model_group", "aggregation"]);
-  assert.deepEqual(all.map((item) => item.id), ["m-a", "m-img", "m-r", "tier:std", "agg:text"]);
+  const all = buildAccountModels(CONFIG, ["model", "model_group"]);
+  assert.deepEqual(all.map((item) => item.id), ["m-a", "m-img", "m-r", "tier:std"]);
 
   const bareReasoning = all.find((item) => item.id === "m-r");
   assert.equal(bareReasoning?.kind, "model");
@@ -107,25 +107,22 @@ test("用户中心模型列表：只展示勾选的种类并跳过隐藏/停用�
     price_unit: null
   });
 
-  // 聚合组通过成员模型组递归得到推理链能力
-  const aggregation = all.find((item) => item.id === "agg:text");
-  assert.equal(aggregation?.kind, "aggregation");
-  assert.equal(aggregation?.reasoning_type, "reasoning");
-  assert.equal(aggregation?.supports_stream, true);
-  assert.equal(aggregation?.architecture.modality, "text->text");
-
+  // 聚合组不再出现在模型列表中
+  assert.equal(all.some((item) => item.id === "agg:text"), false);
+  // 已停用的模型组不展示；隐藏的裸模型不展示
   assert.equal(all.some((item) => item.id === "m-hidden" || item.id === "tier:old"), false);
 });
 
 test("用户中心模型列表：按用户启用白名单标记 enabled", () => {
-  const models = buildAccountModels(CONFIG, ["model", "aggregation"], ["m-a", "agg:text"]);
+  const models = buildAccountModels(CONFIG, ["model", "model_group"], ["m-a", "tier:std"]);
   assert.deepEqual(
     models.map((item) => [item.id, item.enabled]),
     [
       ["m-a", true],
       ["m-img", false],
       ["m-r", false],
-      ["agg:text", true]
+      ["tier:std", true]
     ]
   );
+  assert.equal(models.some((item) => item.id === "agg:text"), false);
 });

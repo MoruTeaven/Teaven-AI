@@ -315,9 +315,9 @@ export type ModelGroupKind = "aggregation" | "model_group";
  * 公开模型列表（/v1/models 与用户中心）中可展示的条目种类。
  * - model：裸模型（上游标识符/模型名）
  * - model_group：模型组
- * - aggregation：聚合组
+ * 聚合组不在模型列表中展示，由独立接口 /v1/aggregation-groups 提供。
  */
-export type ModelListKind = "model" | "model_group" | "aggregation";
+export type ModelListKind = "model" | "model_group";
 
 export interface ModelGroupMember {
   /** 引用现有模型别名，必须已在 upstreams 中定义 */

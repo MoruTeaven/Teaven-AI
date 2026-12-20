@@ -3,7 +3,7 @@ import { listGroupRawModels, listModelGroups, listModels, loadGatewayConfig } fr
 import { jsonResponse } from "../http/response";
 import type { AuthContext, Env, GatewayConfig, Modality, ModelConfig, ModelGroup } from "../types";
 import { userEnabledModelAllows } from "../utils/model-access";
-import { resolveModelGroupListKind, resolveModelListKinds } from "../utils/model-list";
+import { resolveModelListKinds } from "../utils/model-list";
 import {
   defaultModelInputTypes,
   defaultModelOutputTypes,
@@ -101,9 +101,14 @@ export async function handleListModels(
     .filter((model) => !modality || model.modality === modality)
     .map(toBareModelEntry);
 
-  // 分组：普通列表按站点设置勾选的种类展示；聚合组过滤时按成员命中模型组。
+  // 分组：普通列表只展示模型组（聚合组由 /v1/aggregation-groups 提供）；aggregation 过滤时按成员命中模型组。
   const groups = listModelGroups(config)
-    .filter((group) => (memberAliases ? memberAliases.has(group.alias) : kinds.includes(resolveModelGroupListKind(group))))
+    .filter((group) => {
+      if (memberAliases) {
+        return memberAliases.has(group.alias);
+      }
+      return kinds.includes("model_group") && (group.kind || "model_group") !== "aggregation";
+    })
     .filter((group) => !auth.allowed_models || auth.allowed_models.includes(group.alias))
     .filter((group) => userEnabledModelAllows(auth, group.alias))
     .filter((group) => !modality || group.modality === modality)

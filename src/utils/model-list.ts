@@ -1,7 +1,7 @@
-import type { ModelGroup, ModelListKind } from "../types";
+import type { ModelListKind } from "../types";
 
 /** 公开模型列表可展示的全部条目种类（固定顺序，供界面与校验复用） */
-export const MODEL_LIST_KINDS: readonly ModelListKind[] = ["model", "model_group", "aggregation"];
+export const MODEL_LIST_KINDS: readonly ModelListKind[] = ["model", "model_group"];
 
 /** 未配置模型列表展示设置时的默认值：只展示模型组（保持原有行为） */
 export const DEFAULT_MODEL_LIST_KINDS: readonly ModelListKind[] = ["model_group"];
@@ -23,9 +23,4 @@ export function normalizeModelListKinds(value: unknown): ModelListKind[] {
 export function resolveModelListKinds(settings: { model_list_kinds?: ModelListKind[] }): ModelListKind[] {
   const normalized = normalizeModelListKinds(settings.model_list_kinds);
   return normalized.length > 0 ? normalized : [...DEFAULT_MODEL_LIST_KINDS];
-}
-
-/** 分组的展示种类：kind 缺省视为模型组 */
-export function resolveModelGroupListKind(group: Pick<ModelGroup, "kind">): Extract<ModelListKind, "model_group" | "aggregation"> {
-  return group.kind === "aggregation" ? "aggregation" : "model_group";
 }

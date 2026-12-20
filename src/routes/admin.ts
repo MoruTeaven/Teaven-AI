@@ -1314,7 +1314,7 @@ async function handleUpdateSettings(request: Request, env: Env, requestId: strin
     } else {
       const raw = body.model_list_kinds;
       if (!Array.isArray(raw) || raw.some((item) => !isModelListKind(item))) {
-        throw invalidRequest("model_list_kinds 仅支持 model（裸模型）、model_group（模型组）、aggregation（聚合组）", "model_list_kinds");
+        throw invalidRequest("model_list_kinds 仅支持 model（裸模型）、model_group（模型组）", "model_list_kinds");
       }
       const normalized = normalizeModelListKinds(raw);
       if (normalized.length === 0) {
@@ -3060,12 +3060,11 @@ const ADMIN_APP_HTML = `<!doctype html>
           </div>
           <div class="card span-12">
             <h3>模型列表展示</h3>
-            <p style="color: var(--muted); margin: 8px 0 16px;">选择公开模型列表（<code>/v1/models</code> 与用户中心「我的模型」）中展示的模型类型，可多选；未配置时默认只展示模型组。</p>
+            <p style="color: var(--muted); margin: 8px 0 16px;">选择公开模型列表（<code>/v1/models</code> 与用户中心「我的模型」）中展示的模型类型，可多选；未配置时默认只展示模型组。聚合组由独立的 <code>/v1/aggregation-groups</code> 列表接口提供。</p>
             <div style="display: grid; gap: 12px;">
               <div style="display: flex; gap: 8px; flex-wrap: wrap;">
                 <label class="models-check-item"><input id="settings-show-model" type="checkbox"><span>裸模型</span></label>
                 <label class="models-check-item"><input id="settings-show-model-group" type="checkbox"><span>模型组</span></label>
-                <label class="models-check-item"><input id="settings-show-aggregation" type="checkbox"><span>聚合组</span></label>
               </div>
               <div class="actions" style="margin-top: 4px;"><button id="save-model-list-settings" type="button">保存展示设置</button></div>
               <div id="model-list-settings-message" class="settings-message" role="status" aria-live="polite"></div>
@@ -4456,7 +4455,6 @@ const ADMIN_APP_HTML = `<!doctype html>
         var list = Array.isArray(kinds) && kinds.length ? kinds : ['model_group'];
         document.getElementById('settings-show-model').checked = list.indexOf('model') !== -1;
         document.getElementById('settings-show-model-group').checked = list.indexOf('model_group') !== -1;
-        document.getElementById('settings-show-aggregation').checked = list.indexOf('aggregation') !== -1;
       }
 
       function setModelListSettingsMessage(message, type) {
@@ -4470,7 +4468,6 @@ const ADMIN_APP_HTML = `<!doctype html>
         var kinds = [];
         if (document.getElementById('settings-show-model').checked) kinds.push('model');
         if (document.getElementById('settings-show-model-group').checked) kinds.push('model_group');
-        if (document.getElementById('settings-show-aggregation').checked) kinds.push('aggregation');
         if (kinds.length === 0) {
           setModelListSettingsMessage('请至少选择一种模型类型。', 'error');
           return;
