@@ -1,4 +1,4 @@
-import type { ImageGenerationMode, Modality, ModelMediaType } from "../types";
+import type { ImageGenerationMode, ModelArchitecture, Modality, ModelMediaType } from "../types";
 
 /** 媒体类型的规范顺序，用于校验、去重与对外输出。 */
 export const MODEL_MEDIA_TYPES: readonly ModelMediaType[] = ["text", "image", "audio", "video", "file"];
@@ -57,4 +57,28 @@ export function resolveModelOutputTypes(model: {
   return model.output_types && model.output_types.length > 0
     ? unionModelMediaTypes(model.output_types)
     : defaultModelOutputTypes(model.modality);
+}
+
+/** 按 OpenRouter 风格生成 modality 字符串，例如 "text+image->text"。 */
+export function formatModelModality(
+  inputTypes: readonly ModelMediaType[] | undefined,
+  outputTypes: readonly ModelMediaType[] | undefined
+): string {
+  const inputs = unionModelMediaTypes(inputTypes);
+  const outputs = unionModelMediaTypes(outputTypes);
+  return `${inputs.join("+") || "unknown"}->${outputs.join("+") || "unknown"}`;
+}
+
+/** 生成兼容 OpenRouter architecture 字段的模型能力结构。 */
+export function toModelArchitecture(
+  inputTypes: readonly ModelMediaType[] | undefined,
+  outputTypes: readonly ModelMediaType[] | undefined
+): ModelArchitecture {
+  const input_modalities = unionModelMediaTypes(inputTypes);
+  const output_modalities = unionModelMediaTypes(outputTypes);
+  return {
+    modality: formatModelModality(input_modalities, output_modalities),
+    input_modalities,
+    output_modalities
+  };
 }

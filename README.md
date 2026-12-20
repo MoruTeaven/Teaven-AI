@@ -306,6 +306,7 @@ http://localhost:8787/account
 | `model` | `modality` | `text`、`image`、`audio`、`video` 或 `file` |
 | `model` | `input_types` | 模型可接受的输入类型数组，可多选：`text`、`image`、`audio`、`video`、`file`；模型组取成员并集 |
 | `model` | `output_types` | 模型可产出的输出类型数组，可多选：`text`、`image`、`audio`、`video`、`file`；模型组取成员并集 |
+| `model` | `architecture` | 兼容 OpenRouter 等聚合网关的能力结构：`modality`（如 `text+image->text`）、`input_modalities`、`output_modalities`；与 `input_types` / `output_types` 同时返回 |
 | `model` | `supports_stream` | 是否支持流式文本调用 |
 | `model` | `supports_async` | 是否支持异步任务 |
 | `model` | `image_mode` | 图片生成模式标签，仅 `image` 模态有值：`text-to-image`（文生图）、`image-to-image`（图生图）、`both`（都支持） |

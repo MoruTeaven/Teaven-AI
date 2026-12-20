@@ -62,7 +62,8 @@ import {
   isModelMediaType,
   MODEL_MEDIA_TYPES,
   resolveModelInputTypes,
-  resolveModelOutputTypes
+  resolveModelOutputTypes,
+  toModelArchitecture
 } from "../utils/model-media";
 
 const DEFAULT_TASK_LIMIT = 50;
@@ -1384,6 +1385,7 @@ function publicModel(model: ModelConfig, env: Env): Record<string, unknown> {
     modality: model.modality,
     input_types: model.input_types,
     output_types: model.output_types,
+    architecture: toModelArchitecture(model.input_types, model.output_types),
     model_type: model.model_type || "ai",
     reasoning_type: model.reasoning_type || "standard",
     supports_stream: model.supports_stream !== false,

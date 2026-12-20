@@ -3,6 +3,7 @@ import type {
   GatewayConfig,
   ImageGenerationMode,
   Modality,
+  ModelArchitecture,
   ModelListKind,
   ModelMediaType,
   ReasoningType
@@ -11,6 +12,7 @@ import { resolveModelGroupListKind } from "./model-list";
 import {
   defaultModelInputTypes,
   defaultModelOutputTypes,
+  toModelArchitecture,
   unionModelMediaTypes
 } from "./model-media";
 
@@ -20,6 +22,7 @@ export interface AccountModelEntry {
   modality: Modality;
   input_types: ModelMediaType[];
   output_types: ModelMediaType[];
+  architecture: ModelArchitecture;
   kind: ModelListKind;
   reasoning_type: ReasoningType;
   supports_stream: boolean;
@@ -48,6 +51,7 @@ export function buildAccountModels(
           modality: model.modality,
           input_types: model.input_types,
           output_types: model.output_types,
+          architecture: toModelArchitecture(model.input_types, model.output_types),
           kind: "model",
           reasoning_type: model.reasoning_type || "standard",
           supports_stream: model.modality === "text" && model.supports_stream !== false,
@@ -64,11 +68,14 @@ export function buildAccountModels(
       const members = listGroupRawModels(config, group);
       const inputTypes = unionModelMediaTypes(...members.map((member) => member.input_types));
       const outputTypes = unionModelMediaTypes(...members.map((member) => member.output_types));
+      const effectiveInputTypes = inputTypes.length ? inputTypes : defaultModelInputTypes(group.modality);
+      const effectiveOutputTypes = outputTypes.length ? outputTypes : defaultModelOutputTypes(group.modality);
       return {
         id: group.alias,
         modality: group.modality,
-        input_types: inputTypes.length ? inputTypes : defaultModelInputTypes(group.modality),
-        output_types: outputTypes.length ? outputTypes : defaultModelOutputTypes(group.modality),
+        input_types: effectiveInputTypes,
+        output_types: effectiveOutputTypes,
+        architecture: toModelArchitecture(effectiveInputTypes, effectiveOutputTypes),
         kind: group.kind || "model_group",
         reasoning_type: members.some((model) => model.reasoning_type === "reasoning") ? "reasoning" : "standard",
         supports_stream: group.modality === "text" && members.some((model) => model.supports_stream !== false),

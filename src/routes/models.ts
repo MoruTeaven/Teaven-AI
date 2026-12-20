@@ -9,6 +9,7 @@ import {
   defaultModelOutputTypes,
   unionModelMediaTypes
 } from "../utils/model-media";
+import { toModelArchitecture } from "../utils/model-media";
 
 const VALID_MODALITIES: Modality[] = ["text", "image", "video", "audio", "file"];
 
@@ -44,6 +45,7 @@ export async function handleListModels(
           modality: model.modality,
           input_types: model.input_types,
           output_types: model.output_types,
+          architecture: toModelArchitecture(model.input_types, model.output_types),
           kind: "model" as const,
           model_type: model.model_type || "ai",
           reasoning_type: model.reasoning_type || "standard",
@@ -65,13 +67,16 @@ export async function handleListModels(
       const members = listGroupRawModels(config, group);
       const inputTypes = unionModelMediaTypes(...members.map((member) => member.input_types));
       const outputTypes = unionModelMediaTypes(...members.map((member) => member.output_types));
+      const effectiveInputTypes = inputTypes.length ? inputTypes : defaultModelInputTypes(group.modality);
+      const effectiveOutputTypes = outputTypes.length ? outputTypes : defaultModelOutputTypes(group.modality);
       return {
         id: group.alias,
         object: "model",
         owned_by: "teaven",
         modality: group.modality,
-        input_types: inputTypes.length ? inputTypes : defaultModelInputTypes(group.modality),
-        output_types: outputTypes.length ? outputTypes : defaultModelOutputTypes(group.modality),
+        input_types: effectiveInputTypes,
+        output_types: effectiveOutputTypes,
+        architecture: toModelArchitecture(effectiveInputTypes, effectiveOutputTypes),
         is_group: true,
         kind: group.kind || "model_group",
         name: group.name || null,

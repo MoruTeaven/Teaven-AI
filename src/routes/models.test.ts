@@ -244,19 +244,31 @@ test("/v1/models：返回输入/输出类型，未配置时按模态推断，模
   const legacy = models.find((item) => item.id === "up1/gpt-a");
   assert.deepEqual(legacy.input_types, ["text"]);
   assert.deepEqual(legacy.output_types, ["text"]);
+  assert.deepEqual(legacy.architecture, {
+    modality: "text->text",
+    input_modalities: ["text"],
+    output_modalities: ["text"]
+  });
 
   // 显式配置的多选输入类型原样返回
   const vision = models.find((item) => item.id === "up1/gpt-b");
   assert.deepEqual(vision.input_types, ["text", "image"]);
   assert.deepEqual(vision.output_types, ["text"]);
+  assert.deepEqual(vision.architecture, {
+    modality: "text+image->text",
+    input_modalities: ["text", "image"],
+    output_modalities: ["text"]
+  });
 
   // 模型组与聚合组的输入类型取可达成员的并集
   const modelGroup = models.find((item) => item.id === "tier:std");
   assert.deepEqual(modelGroup.input_types, ["text", "image"]);
   assert.deepEqual(modelGroup.output_types, ["text"]);
+  assert.equal(modelGroup.architecture.modality, "text+image->text");
   const aggregation = models.find((item) => item.id === "agg:text");
   assert.deepEqual(aggregation.input_types, ["text", "image"]);
   assert.deepEqual(aggregation.output_types, ["text"]);
+  assert.equal(aggregation.architecture.modality, "text+image->text");
 });
 
 test("管理后台：模型输入/输出类型多选可保存、去重排序并拒绝非法值", async () => {
@@ -276,6 +288,11 @@ test("管理后台：模型输入/输出类型多选可保存、去重排序并�
   assert.equal(saved.status, 200);
   assert.deepEqual(saved.data.model.input_types, ["text", "image"]);
   assert.deepEqual(saved.data.model.output_types, ["text", "image"]);
+  assert.deepEqual(saved.data.model.architecture, {
+    modality: "text+image->text+image",
+    input_modalities: ["text", "image"],
+    output_modalities: ["text", "image"]
+  });
 
   await assert.rejects(
     () => callAdmin(env, "POST", "/admin/api/models", {

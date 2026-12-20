@@ -59,12 +59,18 @@ test("用户中心模型列表：只展示勾选的种类并跳过隐藏/停用�
   const bareImage = all.find((item) => item.id === "m-img");
   assert.equal(bareImage?.image_mode, "both");
   assert.equal(bareImage?.supports_stream, false);
+  assert.deepEqual(bareImage?.architecture, {
+    modality: "text->image",
+    input_modalities: ["text"],
+    output_modalities: ["image"]
+  });
 
   // 聚合组通过成员模型组递归得到推理链能力
   const aggregation = all.find((item) => item.id === "agg:text");
   assert.equal(aggregation?.kind, "aggregation");
   assert.equal(aggregation?.reasoning_type, "reasoning");
   assert.equal(aggregation?.supports_stream, true);
+  assert.equal(aggregation?.architecture.modality, "text->text");
 
   assert.equal(all.some((item) => item.id === "m-hidden" || item.id === "tier:old"), false);
 });

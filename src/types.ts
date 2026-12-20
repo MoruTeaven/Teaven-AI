@@ -69,6 +69,16 @@ export type Modality = "text" | "image" | "video" | "audio" | "file";
 export type ModelMediaType = "text" | "image" | "audio" | "video" | "file";
 
 /**
+ * 模型能力结构，兼容 OpenRouter 等聚合网关的 architecture 字段。
+ * modality 形如 "text+image->text"；input_modalities / output_modalities 为多选数组。
+ */
+export interface ModelArchitecture {
+  modality: string;
+  input_modalities: ModelMediaType[];
+  output_modalities: ModelMediaType[];
+}
+
+/**
  * 模型类型。
  * - ai: AI 大模型（如 GPT、Claude 等）
  * - traditional: 传统模型（如规则引擎、统计模型等）
