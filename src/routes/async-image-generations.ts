@@ -1,4 +1,4 @@
-import { findModel, findUpstream, loadGatewayConfig, pickAvailableCredential, resolveActualModelName, resolveModelAlias, selectRoute } from "../config";
+import { findModel, findUpstream, loadGatewayConfig, pickAvailableCredential, resolveActualModelName, resolvePublicModelAlias, selectRoute } from "../config";
 import { invalidRequest, permissionDenied, providerUnavailable } from "../http/errors";
 import { createProviderRegistry, resolveProviderCredential } from "../providers/registry";
 import { recordChatUsage } from "../admin/store";
@@ -9,6 +9,7 @@ import type { AuthContext, AsyncTaskRecord, CredentialLimit, Env, GatewayConfig,
 import { createId } from "../utils/ids";
 import { optionalHttpsUrl, readJsonObject, requireString, resolveImageInputs, resolveImageInput } from "../utils/request";
 import { rewriteModelInJsonResponse } from "../utils/model-rewrite";
+import { taskRawModelName } from "../utils/model-name";
 import { resolveImageSize } from "../utils/image-size";
 import { applyWatermarkConfig } from "../utils/image-watermark";
 import { userEnabledModelAllows } from "../utils/model-access";
@@ -86,7 +87,10 @@ export async function handleAsyncImageGenerations(
   }
 
   const config = await loadGatewayConfig(env);
-  const resolved = resolveModelAlias(config, requestedModelName);
+  const resolved = resolvePublicModelAlias(config, requestedModelName);
+  if (!resolved) {
+    throw invalidRequest(`Unknown model: ${requestedModelName}`, "model", "model_not_found");
+  }
 
   // 校验主候选模型
   const model = findModel(config, resolved.resolvedAlias);
@@ -325,6 +329,7 @@ async function asyncTaskResponse(
   const actualModel = resolveActualModelName(
     config,
     task.requested_model || requestedModelName || task.model,
+    taskRawModelName(task),
     task.model
   );
 

@@ -1,4 +1,4 @@
-import { findModel, findUpstream, loadGatewayConfig, pickAvailableCredential, resolveActualModelName, resolveModelAlias, selectRoute } from "../config";
+import { findModel, findUpstream, loadGatewayConfig, pickAvailableCredential, resolveActualModelName, resolvePublicModelAlias, selectRoute } from "../config";
 import { invalidRequest, permissionDenied, providerUnavailable } from "../http/errors";
 import { createProviderRegistry, resolveProviderCredential } from "../providers/registry";
 import { recordChatUsage } from "../admin/store";
@@ -6,6 +6,7 @@ import { recordCredentialUsage } from "../admin/credentials-store";
 import type { AuthContext, CredentialLimit, Env, GatewayConfig, ImageGenerationRequest, ProviderRouteConfig } from "../types";
 import { readJsonObject, requireString, resolveImageInputs, resolveImageInput } from "../utils/request";
 import { patchJsonResponse } from "../utils/model-rewrite";
+import { routeRawModelName } from "../utils/model-name";
 import { resolveImageSize } from "../utils/image-size";
 import { applyWatermarkConfig } from "../utils/image-watermark";
 import { userEnabledModelAllows } from "../utils/model-access";
@@ -55,7 +56,10 @@ export async function handleImageGenerations(
   }
 
   const config = await loadGatewayConfig(env);
-  const resolved = resolveModelAlias(config, requestedModelName);
+  const resolved = resolvePublicModelAlias(config, requestedModelName);
+  if (!resolved) {
+    throw invalidRequest(`Unknown model: ${requestedModelName}`, "model", "model_not_found");
+  }
 
   // 校验主候选模型
   const model = findModel(config, resolved.resolvedAlias);
@@ -227,10 +231,17 @@ export async function handleImageGenerations(
     await recordCredentialUsage(env, usedCredentialRef, usedCredentialLimits, 0).catch(() => { /* 计数器失败不阻断响应 */ });
   }
 
-  // 命中分组时把响应 model 改回组别名；始终附加对外暴露的实际调用模型（聚合组返回组别名）
+  // 分组回写组别名；actual_model：模型组=上游标识符/模型名，聚合组=组别名
   return patchJsonResponse(response, {
     targetModel: resolved.group ? requestedModelName : undefined,
-    fields: { actual_model: resolveActualModelName(config, requestedModelName, usedAlias) }
+    fields: {
+      actual_model: resolveActualModelName(
+        config,
+        requestedModelName,
+        routeRawModelName(usedRoute),
+        usedAlias
+      )
+    }
   });
 }
 

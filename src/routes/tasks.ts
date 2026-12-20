@@ -1,4 +1,4 @@
-import { findModel, findModelGroup, findUpstream, loadGatewayConfig, pickAvailableCredential, resolveActualModelName, resolveModelAlias, selectRoute } from "../config";
+import { findModel, findUpstream, loadGatewayConfig, pickAvailableCredential, resolveActualModelName, resolvePublicModelAlias, selectRoute } from "../config";
 import { conflict, invalidRequest, notFound, permissionDenied, providerUnavailable } from "../http/errors";
 import { jsonResponse } from "../http/response";
 import { recordTaskUsage } from "../admin/store";
@@ -8,6 +8,7 @@ import { getTask, getTaskByIdempotencyKey, listTasksByOrganization, saveTask } f
 import type { AsyncTaskRecord, AuthContext, Env } from "../types";
 import { createId } from "../utils/ids";
 import { optionalHttpsUrl, readJsonObject, requireObject, requireString } from "../utils/request";
+import { taskRawModelName } from "../utils/model-name";
 import { userEnabledModelAllows } from "../utils/model-access";
 
 const DEFAULT_STORAGE_TTL_SECONDS = 24 * 60 * 60;
@@ -51,7 +52,10 @@ export async function handleCreateTask(request: Request, env: Env, auth: AuthCon
   }
 
   const config = await loadGatewayConfig(env);
-  const resolved = resolveModelAlias(config, requestedModelName);
+  const resolved = resolvePublicModelAlias(config, requestedModelName);
+  if (!resolved) {
+    throw invalidRequest(`Unknown model: ${requestedModelName}`, "model", "model_not_found");
+  }
   resolvedModel = resolved.resolvedAlias;
   hitGroup = Boolean(resolved.group);
 
@@ -281,13 +285,18 @@ function isTerminalTask(task: AsyncTaskRecord): boolean {
 }
 
 async function publicTask(task: AsyncTaskRecord, env: Env, requestUrl?: string, includeEvents = true): Promise<Record<string, unknown>> {
-  // 聚合组隐藏带上游前缀的成员名：actual_model 与 model 都返回组别名
-  let actualModel = task.model;
+  // actual_model：模型组返回 上游标识符/模型名；聚合组与 model 一样返回组别名
+  let actualModel = taskRawModelName(task) || task.model;
   try {
     const config = await loadGatewayConfig(env);
-    actualModel = resolveActualModelName(config, task.requested_model || task.model, task.model);
+    actualModel = resolveActualModelName(
+      config,
+      task.requested_model || task.model,
+      taskRawModelName(task),
+      task.model
+    );
   } catch {
-    /* 配置加载失败时回退为任务记录中的实际模型 */
+    /* 配置加载失败时回退为任务记录中的真实模型名 */
   }
 
   const payload: Record<string, unknown> = {

@@ -56,6 +56,7 @@ import type {
 } from "../types";
 import { readJsonObject, requireString } from "../utils/request";
 import { createId } from "../utils/ids";
+import { rawModelName } from "../utils/model-name";
 
 const DEFAULT_TASK_LIMIT = 50;
 const MAX_TASK_LIMIT = 100;
@@ -596,11 +597,15 @@ async function handleFetchUpstreamModels(upstreamId: string, env: Env, requestId
     {
       supported: true,
       upstream_id: upstream.id,
-      models: models.map((model) => ({
-        id: model.id,
-        owned_by: model.owned_by || null,
-        already_added: existing.has(model.id)
-      }))
+      models: models.map((model) => {
+        const alias = rawModelName(upstream.id, model.id) || model.id;
+        return {
+          id: model.id,
+          alias,
+          owned_by: model.owned_by || null,
+          already_added: existing.has(alias) || existing.has(model.id)
+        };
+      })
     },
     {
       headers: {
@@ -612,7 +617,7 @@ async function handleFetchUpstreamModels(upstreamId: string, env: Env, requestId
 
 /**
  * 批量添加拉取到的模型（管理后台勾选后一键添加）。
- * alias 缺省时使用上游模型名本身；同别名重复添加视为替换。
+ * alias 缺省时使用 上游唯一标识符/上游模型名；同别名重复添加视为替换。
  */
 async function handleBatchAddUpstreamModels(
   upstreamId: string,
@@ -638,10 +643,11 @@ async function handleBatchAddUpstreamModels(
     }
     const input = item as Record<string, unknown>;
     const providerModel = requireString(input.id, "models[].id");
-    const alias = requireString(input.alias || providerModel, "models[].alias");
+    // 裸模型默认命名：上游唯一标识符/上游模型名
+    const alias = requireString(input.alias || rawModelName(upstreamId, providerModel), "models[].alias");
     const modality = requireString(input.modality || "text", "models[].modality");
-    if (!["text", "image", "video", "file"].includes(modality)) {
-      throw invalidRequest("模态必须是 text、image、video 或 file", "modality");
+    if (!["text", "image", "video", "audio", "file"].includes(modality)) {
+      throw invalidRequest("模态必须是 text、image、video、audio 或 file", "modality");
     }
 
     return {
@@ -1574,11 +1580,15 @@ function normalizeModelInput(value: unknown): AdminModelMutation {
 
   const input = value as Record<string, unknown>;
   const upstream_id = requireString(input.upstream_id, "upstream_id");
-  const alias = requireString(input.alias, "alias");
   const provider_model = requireString(input.provider_model, "provider_model");
+  // 裸模型默认命名：上游唯一标识符/上游模型名；留空时自动生成
+  const alias = requireString(
+    typeof input.alias === "string" && input.alias.trim() ? input.alias : rawModelName(upstream_id, provider_model),
+    "alias"
+  );
   const modality = requireString(input.modality, "modality");
-  if (!["text", "image", "video", "file"].includes(modality)) {
-    throw invalidRequest("模态必须是 text、image、video 或 file", "modality");
+  if (!["text", "image", "video", "audio", "file"].includes(modality)) {
+    throw invalidRequest("模态必须是 text、image、video、audio 或 file", "modality");
   }
 
   const model_type = input.model_type === "traditional" || input.model_type === "ai" ? input.model_type : "ai";
@@ -3041,7 +3051,7 @@ const ADMIN_APP_HTML = `<!doctype html>
           <button class="secondary compact" type="button" data-modal-close>关闭</button>
         </div>
         <div class="form-grid modal-form">
-          <label>模型别名<input id="model-alias" placeholder="gpt-4o-mini"></label>
+          <label>模型别名<input id="model-alias" placeholder="留空自动生成：上游标识符/模型名"></label>
           <label>上游模型名<input id="route-provider-model" placeholder="gpt-4o-mini"></label>
           <label>模态<select id="model-modality"><option value="text">文本</option><option value="image">图片</option><option value="video">视频</option><option value="file">文件</option></select></label>
           <label>模型类型<select id="model-type"><option value="ai">AI 模型</option><option value="traditional">传统模型</option></select></label>
@@ -3074,7 +3084,7 @@ const ADMIN_APP_HTML = `<!doctype html>
           <div>
             <div class="eyebrow">模型分组</div>
             <h3 id="model-group-modal-title">添加分组</h3>
-            <p class="subtitle">组别名不可与现有模型别名冲突；成员必须为同一模态。</p>
+            <p class="subtitle">只有分组对外可见；成员为内部裸模型（上游标识符/模型名）。组别名不可与现有模型别名冲突，成员必须为同一模态。</p>
           </div>
           <button class="secondary compact" type="button" data-modal-close>关闭</button>
         </div>
@@ -4369,7 +4379,7 @@ const ADMIN_APP_HTML = `<!doctype html>
         var list = document.getElementById('upstream-models-list');
         list.innerHTML = models.map(function (model) {
           return '<label class="models-check-item">' +
-            '<input type="checkbox" data-model-id="' + esc(model.id) + '"' + (model.already_added ? ' disabled' : '') + '>' +
+            '<input type="checkbox" data-model-id="' + esc(model.id) + '" data-model-alias="' + esc(model.alias || model.id) + '"' + (model.already_added ? ' disabled' : '') + '>' +
             '<code>' + esc(model.id) + '</code>' +
             (model.already_added ? '<span class="badge ok">已添加</span>' : '') +
             '</label>';
@@ -4400,7 +4410,7 @@ const ADMIN_APP_HTML = `<!doctype html>
         if (!id) return;
         var checked = Array.prototype.slice.call(document.querySelectorAll('#upstream-models-list input[type="checkbox"][data-model-id]:checked:not([disabled])'));
         if (!checked.length) return;
-        var models = checked.map(function (box) { return { id: box.getAttribute('data-model-id'), alias: box.getAttribute('data-model-id') }; });
+        var models = checked.map(function (box) { return { id: box.getAttribute('data-model-id'), alias: box.getAttribute('data-model-alias') || box.getAttribute('data-model-id') }; });
         var addBtn = document.getElementById('add-selected-models-btn');
         addBtn.disabled = true;
         try {

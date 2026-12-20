@@ -8,7 +8,7 @@ import {
   verifyAccountAccessToken
 } from "../auth/account";
 import { enforceSameOriginForUnsafeRequest } from "../auth/csrf";
-import { listModels, loadGatewayConfig, findModel, resolveActualModelName, selectRoute } from "../config";
+import { listModelGroups, listModels, loadGatewayConfig, findModel, resolveActualModelName, resolvePublicModelAlias, selectRoute } from "../config";
 import { conflict, invalidRequest, notFound, providerUnavailable } from "../http/errors";
 import { jsonResponse } from "../http/response";
 import {
@@ -33,6 +33,7 @@ import { getTask, listTasksByOrganization, saveTask } from "../tasks/store";
 import { createProviderRegistry, resolveProviderCredential } from "../providers/registry";
 import type { AsyncTaskOutputItem, AsyncTaskRecord, Env, GatewayConfig, ModelConfig } from "../types";
 import { createId } from "../utils/ids";
+import { taskRawModelName, routeRawModelName } from "../utils/model-name";
 import { readJsonObject, requireString } from "../utils/request";
 
 const DEFAULT_TASK_LIMIT = 50;
@@ -190,18 +191,26 @@ async function handleAccountProfile(user: AdminUser, env: Env, requestId: string
   const userTasks = tasks.slice(0, DEFAULT_TASK_LIMIT);
   // 首次使用（从未配置过）默认全部启用；一旦用户手动配置过则严格按白名单
   const enabledModels = normalizeEnabledModels(user.enabled_models);
-  const models = listModels(config)
-    .filter((model) => model.status === "active")
-    .map((model) => ({
-      id: model.alias,
-      modality: model.modality,
-      reasoning_type: model.reasoning_type || "standard",
-      supports_stream: model.supports_stream !== false,
-      supports_async: model.supports_async !== false,
-      image_mode: model.image_mode || null,
-      status: model.status || "active",
-      enabled: !enabledModels || enabledModels.includes(model.alias)
-    }));
+  // 公开可用模型只包含分组；裸模型仅在上游/分组配置内部可见
+  const rawModels = new Map(listModels(config).map((model) => [model.alias, model]));
+  const models = listModelGroups(config)
+    .filter((group) => group.status !== "disabled")
+    .map((group) => {
+      const members = group.members
+        .map((member) => rawModels.get(member.alias))
+        .filter((model): model is ModelConfig => Boolean(model));
+      return {
+        id: group.alias,
+        modality: group.modality,
+        kind: group.kind || "model_group",
+        reasoning_type: members.some((model) => model.reasoning_type === "reasoning") ? "reasoning" : "standard",
+        supports_stream: group.modality === "text" && members.some((model) => model.supports_stream !== false),
+        supports_async: group.modality !== "text",
+        image_mode: group.modality === "image" ? "both" : null,
+        status: group.status || "active",
+        enabled: !enabledModels || enabledModels.includes(group.alias)
+      };
+    });
 
   return jsonResponse(
     {
@@ -511,13 +520,18 @@ async function handleAccountTest(user: AdminUser, request: Request, env: Env, re
   const modelName = requireString(body.model, "model");
 
   const config = await loadGatewayConfig(env);
-  const model = findModel(config, modelName);
+  const resolved = resolvePublicModelAlias(config, modelName);
+  if (!resolved) {
+    throw invalidRequest(`Unknown model: ${modelName}`, "model", "model_not_found");
+  }
+  const modelAlias = resolved.resolvedAlias;
+  const model = findModel(config, modelAlias);
   if (!model) {
     throw invalidRequest(`Unknown model: ${modelName}`, "model", "model_not_found");
   }
 
   if (model.modality !== "text") {
-    return handleAccountAsyncTest(user, body, modelName, model, env, requestId);
+    return handleAccountAsyncTest(user, body, modelName, modelAlias, model, env, requestId);
   }
 
   const mode = typeof body.mode === "string" ? body.mode : "sync";
@@ -583,6 +597,7 @@ async function handleAccountTest(user: AdminUser, request: Request, env: Env, re
       {
         mode: "stream",
         model: modelName,
+        actual_model: resolveActualModelName(config, modelName, routeRawModelName(route), modelAlias),
         duration_ms: Date.now() - startTime,
         content: chunks.join("")
       },
@@ -599,6 +614,7 @@ async function handleAccountTest(user: AdminUser, request: Request, env: Env, re
       {
         mode: "sync",
         model: modelName,
+        actual_model: resolveActualModelName(config, modelName, routeRawModelName(route), modelAlias),
         duration_ms: Date.now() - startTime,
         response: data
       },
@@ -615,6 +631,7 @@ async function handleAccountAsyncTest(
   user: AdminUser,
   body: Record<string, unknown>,
   modelName: string,
+  modelAlias: string,
   model: ModelConfig,
   env: Env,
   requestId: string
@@ -637,7 +654,8 @@ async function handleAccountAsyncTest(
     organization_id: user.organization_id,
     api_key_id: `account:${user.id}`,
     type: taskTypeForModality(model.modality),
-    model: modelName,
+    model: modelAlias,
+    requested_model: modelName,
     upstream_id: route.upstream_id,
     plugin_id: route.plugin_id,
     provider_context: {
@@ -676,6 +694,7 @@ async function handleAccountAsyncTest(
     {
       mode: "async_task",
       model: modelName,
+      actual_model: resolveActualModelName(config, modelName, routeRawModelName(route), modelAlias),
       modality: model.modality,
       task: publicTaskSummary(task, config),
       input: taskInput
@@ -826,7 +845,12 @@ function publicTaskSummary(task: AsyncTaskRecord, config: GatewayConfig): Record
     id: task.id,
     type: task.type,
     model: task.requested_model || task.model,
-    actual_model: resolveActualModelName(config, task.requested_model || task.model, task.model),
+    actual_model: resolveActualModelName(
+      config,
+      task.requested_model || task.model,
+      taskRawModelName(task),
+      task.model
+    ),
     status: task.status,
     upstream_id: task.upstream_id || null,
     plugin_id: task.plugin_id || null,
@@ -843,13 +867,18 @@ function publicTaskSummary(task: AsyncTaskRecord, config: GatewayConfig): Record
 }
 
 async function publicTaskFull(task: AsyncTaskRecord, env: Env, requestUrl?: string): Promise<Record<string, unknown>> {
-  // 聚合组隐藏带上游前缀的成员名：actual_model 与 model 都返回组别名
-  let actualModel = task.model;
+  // actual_model：模型组返回 上游标识符/模型名；聚合组与 model 一样返回组别名
+  let actualModel = taskRawModelName(task) || task.model;
   try {
     const config = await loadGatewayConfig(env);
-    actualModel = resolveActualModelName(config, task.requested_model || task.model, task.model);
+    actualModel = resolveActualModelName(
+      config,
+      task.requested_model || task.model,
+      taskRawModelName(task),
+      task.model
+    );
   } catch {
-    /* 配置加载失败时回退为任务记录中的实际模型 */
+    /* 配置加载失败时回退为任务记录中的真实模型名 */
   }
 
   return {

@@ -243,9 +243,9 @@ export interface ResolvedModel {
 }
 
 /**
- * 解析用户传入的 model 字段。
- * 若命中模型分组，按权重随机挑选一个成员 alias 返回。
- * 若未命中组或组不可用，原样返回 alias。
+ * 内部模型别名解析。
+ * 命中分组时按权重随机挑选一个成员 alias 返回；未命中组时原样返回 alias。
+ * 公开 API 入口请使用 resolvePublicModelAlias（裸模型不对外可调用）。
  */
 export function resolveModelAlias(config: GatewayConfig, alias: string): ResolvedModel {
   const group = findModelGroup(config, alias);
@@ -276,16 +276,33 @@ export function resolveModelAlias(config: GatewayConfig, alias: string): Resolve
 }
 
 /**
- * 对外暴露的实际模型名（actual_model 字段）。
- * - 命中聚合组（kind=aggregation）：返回组别名，隐藏带上游前缀的成员名。
- * - 其他（直接调用模型或模型组）：返回实际执行的模型别名。
+ * 公开模型解析：只有「分组」才是公开模型，裸模型别名不对外可调用。
+ * 命中分组时按权重挑选成员 alias 返回；未命中任何分组返回 undefined。
  */
-export function resolveActualModelName(config: GatewayConfig, requestedAlias: string, actualAlias: string): string {
+export function resolvePublicModelAlias(config: GatewayConfig, alias: string): ResolvedModel | undefined {
+  if (!findModelGroup(config, alias)) {
+    return undefined;
+  }
+  return resolveModelAlias(config, alias);
+}
+
+/**
+ * 对外暴露的真实模型名（actual_model 字段）。
+ * - 聚合组（kind=aggregation）：返回组别名，隐藏带上游前缀的成员名。
+ * - 模型组（kind=model_group，以及兜底）：返回实际执行的真实模型名，
+ *   形如 `上游唯一标识符/上游模型名`。
+ */
+export function resolveActualModelName(
+  config: GatewayConfig,
+  requestedAlias: string,
+  actualRawName: string | undefined,
+  fallbackAlias: string
+): string {
   const group = findModelGroup(config, requestedAlias);
   if (group?.kind === "aggregation") {
     return requestedAlias;
   }
-  return actualAlias;
+  return actualRawName || fallbackAlias;
 }
 
 export function listModels(config: GatewayConfig): ModelConfig[] {

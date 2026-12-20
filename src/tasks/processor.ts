@@ -19,6 +19,7 @@ import { recordTaskUsage } from "../admin/store";
 import { recordCredentialUsage } from "../admin/credentials-store";
 import { loadGatewayConfig, resolveActualModelName } from "../config";
 import { createId } from "../utils/ids";
+import { taskRawModelName } from "../utils/model-name";
 import { sendAlert } from "../alerts/notify";
 
 /** 最多轮询次数，超过后任务标记为 expired */
@@ -763,13 +764,18 @@ async function deliverCallback(env: Env, task: AsyncTaskRecord, processId: strin
   });
 
   try {
-    // 聚合组隐藏带上游前缀的成员名：actual_model 与 model 都返回组别名
-    let actualModel = task.model;
+    // actual_model：模型组返回 上游标识符/模型名；聚合组与 model 一样返回组别名
+    let actualModel = taskRawModelName(task) || task.model;
     try {
       const config = await loadGatewayConfig(env);
-      actualModel = resolveActualModelName(config, task.requested_model || task.model, task.model);
+      actualModel = resolveActualModelName(
+        config,
+        task.requested_model || task.model,
+        taskRawModelName(task),
+        task.model
+      );
     } catch {
-      /* 配置加载失败时回退为任务记录中的实际模型 */
+      /* 配置加载失败时回退为任务记录中的真实模型名 */
     }
 
     const payload = {

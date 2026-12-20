@@ -4,7 +4,7 @@
  * embeddings / audio / images edits / variations 等「同步透传」类端点共用这段逻辑，
  * 各自只负责请求体校验与 adapter 方法选择。
  */
-import { findModel, findUpstream, loadGatewayConfig, pickAvailableCredential, resolveActualModelName, resolveModelAlias, selectRoute } from "../config";
+import { findModel, findUpstream, loadGatewayConfig, pickAvailableCredential, resolveActualModelName, resolvePublicModelAlias, selectRoute } from "../config";
 import { recordChatUsage } from "../admin/store";
 import { recordCredentialUsage } from "../admin/credentials-store";
 import { createProviderRegistry, resolveProviderCredential } from "../providers/registry";
@@ -13,6 +13,7 @@ import type { AuthContext, Env, Modality } from "../types";
 import type { ProviderAdapter } from "../providers/types";
 import { requireString } from "../utils/request";
 import { patchJsonResponse } from "../utils/model-rewrite";
+import { routeRawModelName } from "../utils/model-name";
 import { userEnabledModelAllows } from "../utils/model-access";
 
 export interface PassthroughOptions {
@@ -46,7 +47,10 @@ export async function runOpenAIPassthrough(
   }
 
   const config = await loadGatewayConfig(env);
-  const resolved = resolveModelAlias(config, requestedModelName);
+  const resolved = resolvePublicModelAlias(config, requestedModelName);
+  if (!resolved) {
+    throw invalidRequest(`Unknown model: ${requestedModelName}`, "model", "model_not_found");
+  }
 
   const model = findModel(config, resolved.resolvedAlias);
   if (!model) {
@@ -116,10 +120,17 @@ export async function runOpenAIPassthrough(
     });
   }
 
-  // 命中分组时回写组别名；始终暴露实际调用的模型别名（audio/speech 为二进制，patch 自动跳过）
+  // 模型组回写组别名并暴露真实模型名（上游标识符/模型名）；聚合组两者都回组别名（audio/speech 二进制自动跳过）
   return patchJsonResponse(response, {
     targetModel: resolved.group ? requestedModelName : undefined,
-    fields: { actual_model: resolveActualModelName(config, requestedModelName, resolved.resolvedAlias) }
+    fields: {
+      actual_model: resolveActualModelName(
+        config,
+        requestedModelName,
+        routeRawModelName(route),
+        resolved.resolvedAlias
+      )
+    }
   });
 }
 

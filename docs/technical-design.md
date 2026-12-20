@@ -211,8 +211,9 @@ GET /v1/models
 
 用途：
 
-- 返回当前 API Key 可访问的模型列表。
-- 返回对外模型别名，不暴露真实上游模型名和供应商凭证。
+- 返回当前 API Key 可访问的公开模型列表，**只包含分组**（模型组与聚合组），不列出裸模型。
+- `id` 为组别名；不暴露真实上游模型名和供应商凭证。
+- 裸模型只在内部使用，真实名为 `上游唯一标识符/上游模型名`（`upstream_id/provider_model`）。想用干净模型名调用，就为它建立一个分组（单成员分组即可）。
 
 响应示例：
 
@@ -221,9 +222,12 @@ GET /v1/models
   "object": "list",
   "data": [
     {
-      "id": "deepseek-chat",
+      "id": "tier:advanced",
       "object": "model",
-      "owned_by": "teaven"
+      "owned_by": "teaven",
+      "is_group": true,
+      "kind": "model_group",
+      "modality": "text"
     }
   ]
 }
@@ -246,7 +250,8 @@ GET /v1/models
 约定：
 
 - 上述端点均为**同步透传**：请求校验在路由边界完成，响应原样回传（音频二进制除外，保留上游 Content-Type/Content-Length）。
-- 所有 OpenAI 兼容响应额外携带 `actual_model` 字段，标识本次实际执行的模型别名；调用模型组（如 `tier:advanced`）时它与 `model` 字段的组别名不同，直接暴露命中的真实模型；调用聚合组（同一模型挂多个上游，组名即正式模型名）时两者都返回组别名，隐藏带上游前缀的成员名。
+- 所有 OpenAI 兼容响应额外携带 `actual_model` 字段，标识本次实际执行的真实模型名；模型组返回 `上游标识符/模型名`，聚合组（同一模型挂多个上游，组名即正式模型名）与 `model` 一样返回组别名。
+- 公开调用只接受分组别名（模型组或聚合组）；裸模型别名（`上游标识符/模型名`）不对外可调用，请求会返回 `model_not_found`。
 - 模型按 modality 匹配：`embeddings` 接受 text 模型；`audio/*` 接受 audio 模型；`images/edits`、`images/variations` 接受 image 模型。
 - 上游协议差异（multipart 字段名、参数别名）收敛在 Provider Adapter，与 chat completions 同一原则。
 - 用量统一记入 usage_records（endpoint 字段区分端点），凭证配额计数照常累加。

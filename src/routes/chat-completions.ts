@@ -1,4 +1,4 @@
-import { findModel, findUpstream, loadGatewayConfig, pickAvailableCredential, resolveActualModelName, resolveModelAlias, selectRoute } from "../config";
+import { findModel, findUpstream, loadGatewayConfig, pickAvailableCredential, resolveActualModelName, resolvePublicModelAlias, selectRoute } from "../config";
 import { invalidRequest, permissionDenied, providerUnavailable } from "../http/errors";
 import { createProviderRegistry, resolveProviderCredential } from "../providers/registry";
 import { recordChatUsage } from "../admin/store";
@@ -7,6 +7,7 @@ import { getModelSpeedSnapshot, recordModelSpeedSample } from "../admin/model-sp
 import type { AuthContext, ChatCompletionRequest, CredentialLimit, Env, GatewayConfig, ProviderRouteConfig } from "../types";
 import { readJsonObject, requireString } from "../utils/request";
 import { patchJsonResponse, patchStreamResponse } from "../utils/model-rewrite";
+import { routeRawModelName } from "../utils/model-name";
 import { userEnabledModelAllows } from "../utils/model-access";
 
 export async function handleChatCompletions(
@@ -36,7 +37,10 @@ export async function handleChatCompletions(
   }
 
   const config = await loadGatewayConfig(env);
-  const resolved = resolveModelAlias(config, requestedModelName);
+  const resolved = resolvePublicModelAlias(config, requestedModelName);
+  if (!resolved) {
+    throw invalidRequest(`Unknown model: ${requestedModelName}`, "model", "model_not_found");
+  }
   const streamRequested = body.stream === true;
 
   // 校验主候选模型
@@ -179,8 +183,13 @@ export async function handleChatCompletions(
 
   const responseFields = {
     model_average_speed: modelAverageSpeed,
-    /** 对外暴露的实际调用模型：聚合组返回组别名，模型组/直调返回实际成员 */
-    actual_model: resolveActualModelName(config, requestedModelName, usedAlias)
+    /** 对外暴露的真实模型：模型组为 上游标识符/模型名，聚合组回组别名 */
+    actual_model: resolveActualModelName(
+      config,
+      requestedModelName,
+      routeRawModelName(usedRoute),
+      usedAlias
+    )
   };
   const targetModel = resolved.group ? requestedModelName : undefined;
 
