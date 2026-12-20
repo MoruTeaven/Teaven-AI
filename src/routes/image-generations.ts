@@ -5,7 +5,7 @@ import { recordChatUsage } from "../admin/store";
 import { recordCredentialUsage } from "../admin/credentials-store";
 import type { AuthContext, CredentialLimit, Env, GatewayConfig, ImageGenerationRequest, ProviderRouteConfig } from "../types";
 import { readJsonObject, requireString, resolveImageInputs, resolveImageInput } from "../utils/request";
-import { rewriteModelInJsonResponse } from "../utils/model-rewrite";
+import { patchJsonResponse } from "../utils/model-rewrite";
 import { resolveImageSize } from "../utils/image-size";
 import { applyWatermarkConfig } from "../utils/image-watermark";
 import { userEnabledModelAllows } from "../utils/model-access";
@@ -227,12 +227,11 @@ export async function handleImageGenerations(
     await recordCredentialUsage(env, usedCredentialRef, usedCredentialLimits, 0).catch(() => { /* 计数器失败不阻断响应 */ });
   }
 
-  // 命中分组时，把响应里的 model 字段重写回组别名
-  if (resolved.group) {
-    return rewriteModelInJsonResponse(response, requestedModelName);
-  }
-
-  return response;
+  // 命中分组时把响应 model 改回组别名；始终附加实际调用的模型别名
+  return patchJsonResponse(response, {
+    targetModel: resolved.group ? requestedModelName : undefined,
+    fields: { actual_model: usedAlias }
+  });
 }
 
 /** 构造按优先级排列的候选 alias 列表（主候选 + 可选 fallback） */

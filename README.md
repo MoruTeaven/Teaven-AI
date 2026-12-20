@@ -60,6 +60,8 @@ Teaven AI Gateway 是一个多租户 AI 基础设施项目。它面向平台用�
 - `POST /v1/images/edits`、`POST /v1/images/variations`：图生图与图像变体（multipart）。
 - Files API：`POST /v1/files` 上传、`GET /v1/files` 列表、`GET /v1/files/{file_id}` 元数据、`GET /v1/files/{file_id}/content` 下载、`DELETE /v1/files/{file_id}` 删除。
 
+所有 OpenAI 兼容响应额外携带 `actual_model` 字段，标识实际执行调用的模型别名——调用模型分组（如 `tier:advanced`）时它与 `model` 字段的组别名不同，可直接看到本次请求命中的真实模型。
+
 ### 上游适配
 
 上游不是固定清单，而是通过 Provider Plugin 自由扩充。一个 Provider Plugin 至少包含：
@@ -182,7 +184,7 @@ http://localhost:8787/admin
 - 网关配置来源、鉴权模式和 Cloudflare 绑定状态概览。
 - 功能状态矩阵、接口清单、告警和部署缺口提示。
 - 模型管理：创建、更新、删除、重置模型配置，并立即作为网关实际路由配置生效。
-- 模型分组：把多个同模态模型组合成一个对外别名（如 `tier:advanced`），用户调用时按权重随机挑选成员，失败自动回退；响应返回组别名但用量记录保留实际模型，可通过 `request_id` 反查实际调用链。支持一键初始化默认三组骨架。
+- 模型分组：把多个同模态模型组合成一个对外别名（如 `tier:advanced`），用户调用时按权重随机挑选成员，失败自动回退；响应返回组别名，实际命中的模型通过响应中的 `actual_model` 字段直接可见（用量记录同步保留）。支持一键初始化默认三组骨架。
 - 用户管理：创建用户、启用/禁用用户、查看/启用/禁用 API Key、配置 Key 可访问模型。API Key 创建应由用户中心提供。
 - 模型用量：记录聊天补全和任务创建用量，按模型聚合请求数、token 和媒体单位。
 - 上游配置、上游模型、运行时路由、Provider 插件和上游凭证状态查看。

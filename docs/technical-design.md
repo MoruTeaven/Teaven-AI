@@ -246,6 +246,7 @@ GET /v1/models
 约定：
 
 - 上述端点均为**同步透传**：请求校验在路由边界完成，响应原样回传（音频二进制除外，保留上游 Content-Type/Content-Length）。
+- 所有 OpenAI 兼容响应额外携带 `actual_model` 字段，标识实际执行调用的模型别名；调用模型分组时它与 `model` 字段的组别名不同，直接暴露本次命中的真实模型。
 - 模型按 modality 匹配：`embeddings` 接受 text 模型；`audio/*` 接受 audio 模型；`images/edits`、`images/variations` 接受 image 模型。
 - 上游协议差异（multipart 字段名、参数别名）收敛在 Provider Adapter，与 chat completions 同一原则。
 - 用量统一记入 usage_records（endpoint 字段区分端点），凭证配额计数照常累加。

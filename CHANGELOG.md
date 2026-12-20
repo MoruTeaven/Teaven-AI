@@ -9,6 +9,7 @@
 ## 0.1.1-dev.2 — 2026-12-19
 
 - 新增 OpenAI 通用接口适配：`POST /v1/embeddings`（文本向量化）、`POST /v1/audio/transcriptions` 与 `/v1/audio/translations`（语音转写与翻译）、`POST /v1/audio/speech`（语音合成）、`POST /v1/images/edits` 与 `/v1/images/variations`（图生图与图像变体）、Files API（`/v1/files` 上传、列表、元数据、下载、删除）。调用方换 base_url 即可直接用 OpenAI 官方 SDK。
+- 新增 所有 OpenAI 兼容接口的响应额外返回 `actual_model` 字段，标识本次实际调用的模型名；调用模型分组（如 tier:advanced）时它与请求的模型名不同，可直接区分命中的真实模型。
 
 ## 0.1.1-dev.1 — 2026-12-16
 

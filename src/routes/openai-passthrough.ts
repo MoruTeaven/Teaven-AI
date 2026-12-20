@@ -12,6 +12,7 @@ import { invalidRequest, permissionDenied, providerUnavailable } from "../http/e
 import type { AuthContext, Env, Modality } from "../types";
 import type { ProviderAdapter } from "../providers/types";
 import { requireString } from "../utils/request";
+import { patchJsonResponse } from "../utils/model-rewrite";
 import { userEnabledModelAllows } from "../utils/model-access";
 
 export interface PassthroughOptions {
@@ -115,7 +116,11 @@ export async function runOpenAIPassthrough(
     });
   }
 
-  return response;
+  // 命中分组时回写组别名；始终暴露实际调用的模型别名（audio/speech 为二进制，patch 自动跳过）
+  return patchJsonResponse(response, {
+    targetModel: resolved.group ? requestedModelName : undefined,
+    fields: { actual_model: resolved.resolvedAlias }
+  });
 }
 
 async function readUsage(response: Response): Promise<unknown> {

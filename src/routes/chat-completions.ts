@@ -177,7 +177,11 @@ export async function handleChatCompletions(
     });
   }
 
-  const responseFields = { model_average_speed: modelAverageSpeed };
+  const responseFields = {
+    model_average_speed: modelAverageSpeed,
+    /** 实际执行调用的模型别名（命中分组时为成员模型，与响应 model 字段的组别名可能不同） */
+    actual_model: usedAlias
+  };
   const targetModel = resolved.group ? requestedModelName : undefined;
 
   if (streamRequested) {
