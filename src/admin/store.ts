@@ -1,4 +1,4 @@
-import type { AsyncTaskRecord, Env, GatewayConfig, ProviderRouteConfig } from "../types";
+import type { AsyncTaskRecord, Env, GatewayConfig, ModelListKind, ProviderRouteConfig } from "../types";
 import { createId } from "../utils/ids";
 
 const GATEWAY_CONFIG_KEY = "admin:gateway_config";
@@ -23,6 +23,11 @@ const MEMORY = {
 
 export interface SiteSettings {
   files_public_base_url?: string;
+  /**
+   * 公开模型列表展示的条目种类（可多选）。
+   * 未设置时保持原有行为：只展示模型组。
+   */
+  model_list_kinds?: ModelListKind[];
   updated_at?: string;
 }
 

@@ -454,6 +454,37 @@ export function listModelGroups(config: GatewayConfig): ModelGroup[] {
   return (config.model_groups || []).filter((group) => group.status !== "disabled");
 }
 
+/**
+ * 收集分组可达的全部裸模型。
+ * 模型组直接引用裸模型；聚合组还可以引用非聚合的模型组，这里一并展开。
+ */
+export function listGroupRawModels(config: GatewayConfig, group: ModelGroup): ModelConfig[] {
+  const rawModels = new Map(listModels(config).map((model) => [model.alias, model]));
+  const collected: ModelConfig[] = [];
+  const visited = new Set<string>();
+
+  const visit = (current: ModelGroup): void => {
+    if (visited.has(current.alias)) {
+      return;
+    }
+    visited.add(current.alias);
+    for (const member of current.members) {
+      const rawModel = rawModels.get(member.alias);
+      if (rawModel) {
+        collected.push(rawModel);
+        continue;
+      }
+      const memberGroup = config.model_groups?.find((item) => item.alias === member.alias && item.status !== "disabled");
+      if (memberGroup && memberGroup.kind !== "aggregation") {
+        visit(memberGroup);
+      }
+    }
+  };
+
+  visit(group);
+  return collected;
+}
+
 export function selectRoute(model: ModelConfig, stream = false): ProviderRouteConfig | undefined {
   const candidates = model.routes
     .filter((route) => route.status !== "disabled" && (!stream || route.supports_stream !== false))

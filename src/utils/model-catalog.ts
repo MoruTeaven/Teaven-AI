@@ -1,0 +1,69 @@
+import { listGroupRawModels, listModelGroups, listModels } from "../config";
+import type {
+  GatewayConfig,
+  ImageGenerationMode,
+  Modality,
+  ModelListKind,
+  ReasoningType
+} from "../types";
+import { resolveModelGroupListKind } from "./model-list";
+
+/** 用户中心「我的模型」条目 */
+export interface AccountModelEntry {
+  id: string;
+  modality: Modality;
+  kind: ModelListKind;
+  reasoning_type: ReasoningType;
+  supports_stream: boolean;
+  supports_async: boolean;
+  image_mode: ImageGenerationMode | null;
+  status: string;
+  enabled: boolean;
+}
+
+/**
+ * 构建用户中心「我的模型」列表。
+ * 按站点设置勾选的种类展示裸模型、模型组、聚合组；裸模型只展示 active（管理员启用）的。
+ */
+export function buildAccountModels(
+  config: GatewayConfig,
+  kinds: ModelListKind[],
+  enabledModels?: string[]
+): AccountModelEntry[] {
+  const isEnabled = (alias: string): boolean => !enabledModels || enabledModels.includes(alias);
+
+  const bareModels: AccountModelEntry[] = kinds.includes("model")
+    ? listModels(config)
+        .filter((model) => model.status === "active")
+        .map((model) => ({
+          id: model.alias,
+          modality: model.modality,
+          kind: "model",
+          reasoning_type: model.reasoning_type || "standard",
+          supports_stream: model.modality === "text" && model.supports_stream !== false,
+          supports_async: model.modality !== "text" && model.supports_async !== false,
+          image_mode: model.modality === "image" ? model.image_mode || "both" : null,
+          status: model.status || "active",
+          enabled: isEnabled(model.alias)
+        }))
+    : [];
+
+  const groupModels: AccountModelEntry[] = listModelGroups(config)
+    .filter((group) => kinds.includes(resolveModelGroupListKind(group)))
+    .map((group) => {
+      const members = listGroupRawModels(config, group);
+      return {
+        id: group.alias,
+        modality: group.modality,
+        kind: group.kind || "model_group",
+        reasoning_type: members.some((model) => model.reasoning_type === "reasoning") ? "reasoning" : "standard",
+        supports_stream: group.modality === "text" && members.some((model) => model.supports_stream !== false),
+        supports_async: group.modality !== "text",
+        image_mode: group.modality === "image" ? "both" : null,
+        status: group.status || "active",
+        enabled: isEnabled(group.alias)
+      };
+    });
+
+  return [...bareModels, ...groupModels];
+}

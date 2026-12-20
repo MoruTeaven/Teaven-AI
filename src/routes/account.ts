@@ -8,7 +8,7 @@ import {
   verifyAccountAccessToken
 } from "../auth/account";
 import { enforceSameOriginForUnsafeRequest } from "../auth/csrf";
-import { listModelGroups, listModels, loadGatewayConfig, findModel, resolveExposedModelName, resolvePublicModelAlias, resolveTaskModelNames, selectRoute } from "../config";
+import { loadGatewayConfig, findModel, resolveExposedModelName, resolvePublicModelAlias, resolveTaskModelNames, selectRoute } from "../config";
 import { conflict, invalidRequest, notFound, providerUnavailable } from "../http/errors";
 import { jsonResponse } from "../http/response";
 import {
@@ -34,6 +34,8 @@ import { createProviderRegistry, resolveProviderCredential } from "../providers/
 import type { AsyncTaskOutputItem, AsyncTaskRecord, Env, GatewayConfig, ModelConfig } from "../types";
 import { createId } from "../utils/ids";
 import { taskRawModelName, routeRawModelName } from "../utils/model-name";
+import { buildAccountModels } from "../utils/model-catalog";
+import { resolveModelListKinds } from "../utils/model-list";
 import { readJsonObject, requireString } from "../utils/request";
 
 const DEFAULT_TASK_LIMIT = 50;
@@ -180,38 +182,22 @@ async function handleAccountLogin(request: Request, env: Env, requestId: string)
 }
 
 async function handleAccountProfile(user: AdminUser, env: Env, requestId: string): Promise<Response> {
-  const [apiKeys, usageRecords, tasks, config] = await Promise.all([
+  const [apiKeys, usageRecords, tasks, config, settings] = await Promise.all([
     listUserApiKeys(env, user),
     listUsageRecords(env),
     listTasksByOrganization(env, user.organization_id, MAX_TASK_LIMIT),
-    loadGatewayConfig(env)
+    loadGatewayConfig(env),
+    loadSiteSettings(env)
   ]);
   const userApiKeyIds = new Set(apiKeys.map((apiKey) => apiKey.id));
   const usage = summarizeUsage(usageRecords.filter((record) => record.organization_id === user.organization_id && userApiKeyIds.has(record.api_key_id)));
   const userTasks = tasks.slice(0, DEFAULT_TASK_LIMIT);
   // 首次使用（从未配置过）默认全部启用；一旦用户手动配置过则严格按白名单
   const enabledModels = normalizeEnabledModels(user.enabled_models);
-  // 公开可用模型只包含分组；裸模型仅在上游/分组配置内部可见
-  const rawModels = new Map(listModels(config).map((model) => [model.alias, model]));
-  const models = listModelGroups(config)
-    .filter((group) => group.status !== "disabled")
-    .filter((group) => (group.kind || "model_group") !== "aggregation")
-    .map((group) => {
-      const members = group.members
-        .map((member) => rawModels.get(member.alias))
-        .filter((model): model is ModelConfig => Boolean(model));
-      return {
-        id: group.alias,
-        modality: group.modality,
-        kind: group.kind || "model_group",
-        reasoning_type: members.some((model) => model.reasoning_type === "reasoning") ? "reasoning" : "standard",
-        supports_stream: group.modality === "text" && members.some((model) => model.supports_stream !== false),
-        supports_async: group.modality !== "text",
-        image_mode: group.modality === "image" ? "both" : null,
-        status: group.status || "active",
-        enabled: !enabledModels || enabledModels.includes(group.alias)
-      };
-    });
+  const kinds = resolveModelListKinds(settings);
+
+  // 裸模型、模型组、聚合组按站点设置勾选的种类展示
+  const models = buildAccountModels(config, kinds, enabledModels);
 
   return jsonResponse(
     {

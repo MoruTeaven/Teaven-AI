@@ -268,6 +268,14 @@ export interface GatewayConfig {
  */
 export type ModelGroupKind = "aggregation" | "model_group";
 
+/**
+ * 公开模型列表（/v1/models 与用户中心）中可展示的条目种类。
+ * - model：裸模型（上游标识符/模型名）
+ * - model_group：模型组
+ * - aggregation：聚合组
+ */
+export type ModelListKind = "model" | "model_group" | "aggregation";
+
 export interface ModelGroupMember {
   /** 引用现有模型别名，必须已在 upstreams 中定义 */
   alias: string;

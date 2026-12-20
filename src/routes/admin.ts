@@ -28,7 +28,8 @@ import {
   saveAdminApiKey,
   saveAdminUser,
   saveSiteSettings,
-  summarizeUsage
+  summarizeUsage,
+  type SiteSettings
 } from "../admin/store";
 import { createProviderRegistry, isAllowedProviderSecretName, resolveProviderCredential } from "../providers/registry";
 import type { ProviderPluginManifest, ProviderRequestContext } from "../providers/types";
@@ -56,6 +57,7 @@ import type {
 import { readJsonObject, requireString } from "../utils/request";
 import { createId } from "../utils/ids";
 import { rawModelName } from "../utils/model-name";
+import { isModelListKind, normalizeModelListKinds, resolveModelListKinds } from "../utils/model-list";
 
 const DEFAULT_TASK_LIMIT = 50;
 const MAX_TASK_LIMIT = 100;
@@ -1257,14 +1259,19 @@ async function handleProviderHealth(pluginId: string, env: Env, requestId: strin
   );
 }
 
+function serializeSiteSettings(env: Env, settings: SiteSettings): Record<string, unknown> {
+  return {
+    files_public_base_url: settings.files_public_base_url || null,
+    env_files_public_base_url: env.FILES_PUBLIC_BASE_URL || null,
+    model_list_kinds: resolveModelListKinds(settings)
+  };
+}
+
 async function handleGetSettings(env: Env, requestId: string): Promise<Response> {
   const settings = await loadSiteSettings(env);
   return jsonResponse(
     {
-      settings: {
-        files_public_base_url: settings.files_public_base_url || null,
-        env_files_public_base_url: env.FILES_PUBLIC_BASE_URL || null
-      }
+      settings: serializeSiteSettings(env, settings)
     },
     {
       headers: {
@@ -1290,14 +1297,28 @@ async function handleUpdateSettings(request: Request, env: Env, requestId: strin
     }
   }
 
+  if (body.model_list_kinds !== undefined) {
+    if (body.model_list_kinds === null) {
+      // 传 null 恢复默认（只展示模型组）
+      settings.model_list_kinds = undefined;
+    } else {
+      const raw = body.model_list_kinds;
+      if (!Array.isArray(raw) || raw.some((item) => !isModelListKind(item))) {
+        throw invalidRequest("model_list_kinds 仅支持 model（裸模型）、model_group（模型组）、aggregation（聚合组）", "model_list_kinds");
+      }
+      const normalized = normalizeModelListKinds(raw);
+      if (normalized.length === 0) {
+        throw invalidRequest("model_list_kinds 至少需要选择一种模型类型", "model_list_kinds");
+      }
+      settings.model_list_kinds = normalized;
+    }
+  }
+
   await saveSiteSettings(env, settings);
 
   return jsonResponse(
     {
-      settings: {
-        files_public_base_url: settings.files_public_base_url || null,
-        env_files_public_base_url: env.FILES_PUBLIC_BASE_URL || null
-      }
+      settings: serializeSiteSettings(env, settings)
     },
     {
       headers: {
@@ -2963,6 +2984,19 @@ const ADMIN_APP_HTML = `<!doctype html>
               <pre id="settings-output" class="json-view" style="margin-top: 8px;">尚未保存。</pre>
             </div>
           </div>
+          <div class="card span-12">
+            <h3>模型列表展示</h3>
+            <p style="color: var(--muted); margin: 8px 0 16px;">选择公开模型列表（<code>/v1/models</code> 与用户中心「我的模型」）中展示的模型类型，可多选；未配置时默认只展示模型组。</p>
+            <div style="display: grid; gap: 12px;">
+              <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                <label class="models-check-item"><input id="settings-show-model" type="checkbox"><span>裸模型</span></label>
+                <label class="models-check-item"><input id="settings-show-model-group" type="checkbox"><span>模型组</span></label>
+                <label class="models-check-item"><input id="settings-show-aggregation" type="checkbox"><span>聚合组</span></label>
+              </div>
+              <div class="actions" style="margin-top: 4px;"><button id="save-model-list-settings" type="button">保存展示设置</button></div>
+              <div id="model-list-settings-message" class="settings-message" role="status" aria-live="polite"></div>
+            </div>
+          </div>
         </div>
       </section>
     </main>
@@ -3262,6 +3296,7 @@ const ADMIN_APP_HTML = `<!doctype html>
       document.getElementById('validate-config').addEventListener('click', validateConfig);
       document.getElementById('save-settings').addEventListener('click', function () { runWrite(this, saveSettings); });
       document.getElementById('clear-settings').addEventListener('click', function () { runWrite(this, clearSettings); });
+      document.getElementById('save-model-list-settings').addEventListener('click', function () { runWrite(this, saveModelListSettings); });
       document.getElementById('upstreams-list').addEventListener('click', handleUpstreamAction);
       document.getElementById('users-list').addEventListener('click', handleUserAction);
       document.getElementById('keys-list').addEventListener('click', handleKeyAction);
@@ -4243,11 +4278,51 @@ const ADMIN_APP_HTML = `<!doctype html>
           var data = await api('/admin/api/settings');
           document.getElementById('settings-env-base-url').value = data.settings.env_files_public_base_url || '';
           document.getElementById('settings-files-base-url').value = data.settings.files_public_base_url || '';
+          applyModelListKinds(data.settings.model_list_kinds);
           document.getElementById('settings-output').textContent = JSON.stringify(data.settings, null, 2);
           setSettingsMessage('', '');
+          setModelListSettingsMessage('', '');
         } catch (error) {
           document.getElementById('settings-output').textContent = '加载失败：' + (error.message || String(error));
           setSettingsMessage('加载设置失败：' + (error.message || String(error)), 'error');
+        }
+      }
+
+      function applyModelListKinds(kinds) {
+        var list = Array.isArray(kinds) && kinds.length ? kinds : ['model_group'];
+        document.getElementById('settings-show-model').checked = list.indexOf('model') !== -1;
+        document.getElementById('settings-show-model-group').checked = list.indexOf('model_group') !== -1;
+        document.getElementById('settings-show-aggregation').checked = list.indexOf('aggregation') !== -1;
+      }
+
+      function setModelListSettingsMessage(message, type) {
+        var el = document.getElementById('model-list-settings-message');
+        if (!el) return;
+        el.textContent = message || '';
+        el.className = message ? 'settings-message ' + type : 'settings-message';
+      }
+
+      async function saveModelListSettings() {
+        var kinds = [];
+        if (document.getElementById('settings-show-model').checked) kinds.push('model');
+        if (document.getElementById('settings-show-model-group').checked) kinds.push('model_group');
+        if (document.getElementById('settings-show-aggregation').checked) kinds.push('aggregation');
+        if (kinds.length === 0) {
+          setModelListSettingsMessage('请至少选择一种模型类型。', 'error');
+          return;
+        }
+        try {
+          var data = await api('/admin/api/settings', {
+            method: 'PUT',
+            body: JSON.stringify({ model_list_kinds: kinds })
+          });
+          applyModelListKinds(data.settings.model_list_kinds);
+          document.getElementById('settings-output').textContent = JSON.stringify(data.settings, null, 2);
+          setModelListSettingsMessage('保存成功，新的模型列表展示设置已生效。', 'ok');
+          setStatus('模型列表展示设置已保存。', 'ok');
+        } catch (error) {
+          setModelListSettingsMessage('保存失败：' + (error.message || String(error)), 'error');
+          setStatus('保存模型列表展示设置失败：' + (error.message || String(error)), 'error');
         }
       }
 
