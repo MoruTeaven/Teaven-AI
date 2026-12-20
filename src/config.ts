@@ -2,6 +2,12 @@ import { invalidRequest } from "./http/errors";
 import { clearManagedGatewayConfig, loadManagedGatewayConfig, saveManagedGatewayConfig } from "./admin/store";
 import { checkCredentialQuota } from "./admin/credentials-store";
 import { createId } from "./utils/ids";
+import {
+  isModelMediaType,
+  resolveModelInputTypes,
+  resolveModelOutputTypes,
+  unionModelMediaTypes
+} from "./utils/model-media";
 import { taskRawModelName } from "./utils/model-name";
 import type {
   AsyncTaskRecord,
@@ -414,10 +420,14 @@ export function listModels(config: GatewayConfig): ModelConfig[] {
 
       const existing = models.get(upstreamModel.alias);
       const route = toProviderRoute(upstream, upstreamModel);
+      const inputTypes = resolveModelInputTypes(upstreamModel);
+      const outputTypes = resolveModelOutputTypes(upstreamModel);
       if (existing) {
         existing.routes.push(route);
         existing.supports_stream = existing.supports_stream !== false || upstreamModel.supports_stream !== false;
         existing.supports_async = existing.supports_async !== false || upstreamModel.supports_async !== false;
+        existing.input_types = unionModelMediaTypes(existing.input_types, inputTypes);
+        existing.output_types = unionModelMediaTypes(existing.output_types, outputTypes);
         if (existing.status === "hidden" && upstreamModel.status !== "hidden") {
           existing.status = upstreamModel.status || "active";
         }
@@ -425,6 +435,8 @@ export function listModels(config: GatewayConfig): ModelConfig[] {
         models.set(upstreamModel.alias, {
           alias: upstreamModel.alias,
           modality: upstreamModel.modality,
+          input_types: inputTypes,
+          output_types: outputTypes,
           model_type: upstreamModel.model_type || "ai",
           reasoning_type: upstreamModel.reasoning_type || "standard",
           supports_stream: upstreamModel.supports_stream !== false,
@@ -561,6 +573,21 @@ export function validateGatewayConfig(config: GatewayConfig): void {
       }
       if (model.model_type !== undefined && !["ai", "traditional"].includes(model.model_type)) {
         throw new Error(`model ${model.alias} 的 model_type 无效`);
+      }
+      for (const field of ["input_types", "output_types"] as const) {
+        const value = model[field];
+        if (value === undefined) {
+          continue;
+        }
+        if (!Array.isArray(value) || value.length === 0) {
+          throw new Error(`model ${model.alias} 的 ${field} 必须是非空数组`);
+        }
+        if (value.some((item) => !isModelMediaType(item))) {
+          throw new Error(`model ${model.alias} 的 ${field} 只能包含 text、image、audio、video、file`);
+        }
+        if (new Set(value).size !== value.length) {
+          throw new Error(`model ${model.alias} 的 ${field} 不能包含重复项`);
+        }
       }
       if (model.reasoning_type !== undefined && !["standard", "reasoning"].includes(model.reasoning_type)) {
         throw new Error(`model ${model.alias} 的 reasoning_type 无效`);
@@ -813,6 +840,8 @@ function toProviderRoute(upstream: UpstreamConfig, model: UpstreamModelConfig): 
     model_custom_fields: model.custom_fields,
     watermark: model.watermark,
     modality: model.modality,
+    input_types: model.input_types,
+    output_types: model.output_types,
     reasoning_type: model.reasoning_type || "standard",
     supports_stream: model.supports_stream !== false,
     supports_async: model.supports_async !== false,

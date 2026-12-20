@@ -67,7 +67,15 @@ const CONFIG = {
       status: "active",
       models: [
         { alias: "up1/gpt-a", provider_model: "gpt-a", modality: "text", supports_stream: true, status: "active" },
-        { alias: "up1/gpt-b", provider_model: "gpt-b", modality: "text", supports_stream: true, status: "active" },
+        {
+          alias: "up1/gpt-b",
+          provider_model: "gpt-b",
+          modality: "text",
+          input_types: ["text", "image"],
+          output_types: ["text"],
+          supports_stream: true,
+          status: "active"
+        },
         { alias: "up1/hidden", provider_model: "hidden", modality: "text", status: "hidden" }
       ]
     }
@@ -221,4 +229,76 @@ test("/v1/models：裸模型同样受 API Key 白名单、用户启用与模态�
 
   const imageOnly = await listModelIds(env, {}, "?modality=image");
   assert.deepEqual(imageOnly, []);
+});
+
+test("/v1/models：返回输入/输出类型，未配置时按模态推断，模型组取成员并集", async () => {
+  const { db } = createFakeDb(CONFIG);
+  const env = { ADMIN_TOKEN, DB: db } as unknown as Env;
+
+  await callAdmin(env, "PUT", "/admin/api/settings", {
+    model_list_kinds: ["model", "model_group", "aggregation"]
+  });
+  const models = await listModelIds(env);
+
+  // 文本模型未配置时默认输入输出均为文本
+  const legacy = models.find((item) => item.id === "up1/gpt-a");
+  assert.deepEqual(legacy.input_types, ["text"]);
+  assert.deepEqual(legacy.output_types, ["text"]);
+
+  // 显式配置的多选输入类型原样返回
+  const vision = models.find((item) => item.id === "up1/gpt-b");
+  assert.deepEqual(vision.input_types, ["text", "image"]);
+  assert.deepEqual(vision.output_types, ["text"]);
+
+  // 模型组与聚合组的输入类型取可达成员的并集
+  const modelGroup = models.find((item) => item.id === "tier:std");
+  assert.deepEqual(modelGroup.input_types, ["text", "image"]);
+  assert.deepEqual(modelGroup.output_types, ["text"]);
+  const aggregation = models.find((item) => item.id === "agg:text");
+  assert.deepEqual(aggregation.input_types, ["text", "image"]);
+  assert.deepEqual(aggregation.output_types, ["text"]);
+});
+
+test("管理后台：模型输入/输出类型多选可保存、去重排序并拒绝非法值", async () => {
+  const { db } = createFakeDb(CONFIG);
+  const env = { ADMIN_TOKEN, DB: db } as unknown as Env;
+
+  const saved = await callAdmin(env, "POST", "/admin/api/models", {
+    model: {
+      upstream_id: "up1",
+      alias: "up1/vision-plus",
+      provider_model: "vision-plus",
+      modality: "text",
+      input_types: ["image", "text", "image"],
+      output_types: ["text", "image"]
+    }
+  });
+  assert.equal(saved.status, 200);
+  assert.deepEqual(saved.data.model.input_types, ["text", "image"]);
+  assert.deepEqual(saved.data.model.output_types, ["text", "image"]);
+
+  await assert.rejects(
+    () => callAdmin(env, "POST", "/admin/api/models", {
+      model: {
+        upstream_id: "up1",
+        alias: "up1/bad-media",
+        provider_model: "bad-media",
+        modality: "text",
+        input_types: ["text", "hologram"]
+      }
+    }),
+    /input_types/
+  );
+  await assert.rejects(
+    () => callAdmin(env, "POST", "/admin/api/models", {
+      model: {
+        upstream_id: "up1",
+        alias: "up1/empty-media",
+        provider_model: "empty-media",
+        modality: "text",
+        output_types: []
+      }
+    }),
+    /output_types/
+  );
 });

@@ -1,0 +1,60 @@
+import type { ImageGenerationMode, Modality, ModelMediaType } from "../types";
+
+/** 媒体类型的规范顺序，用于校验、去重与对外输出。 */
+export const MODEL_MEDIA_TYPES: readonly ModelMediaType[] = ["text", "image", "audio", "video", "file"];
+
+export function isModelMediaType(value: unknown): value is ModelMediaType {
+  return typeof value === "string" && (MODEL_MEDIA_TYPES as readonly string[]).includes(value);
+}
+
+/** 合并多组媒体类型，并按固定顺序去重。 */
+export function unionModelMediaTypes(...lists: Array<readonly ModelMediaType[] | undefined>): ModelMediaType[] {
+  const set = new Set<ModelMediaType>();
+  for (const list of lists) {
+    for (const item of list || []) {
+      set.add(item);
+    }
+  }
+  return MODEL_MEDIA_TYPES.filter((item) => set.has(item));
+}
+
+/**
+ * 未显式配置 input_types 时的默认输入类型：
+ * - 文本：text
+ * - 图片：默认 text（文生图）；图生图模式补充 image
+ * - 视频：text
+ * - 音频 / 文件：沿用对应模态
+ */
+export function defaultModelInputTypes(modality: Modality, imageMode?: ImageGenerationMode): ModelMediaType[] {
+  if (modality === "image") {
+    return imageMode === "image-to-image" || imageMode === "both" ? ["text", "image"] : ["text"];
+  }
+  if (modality === "video") {
+    return ["text"];
+  }
+  return [modality];
+}
+
+/** 未显式配置 output_types 时的默认输出类型：与 modality 一致。 */
+export function defaultModelOutputTypes(modality: Modality): ModelMediaType[] {
+  return [modality];
+}
+
+export function resolveModelInputTypes(model: {
+  modality: Modality;
+  image_mode?: ImageGenerationMode;
+  input_types?: ModelMediaType[];
+}): ModelMediaType[] {
+  return model.input_types && model.input_types.length > 0
+    ? unionModelMediaTypes(model.input_types)
+    : defaultModelInputTypes(model.modality, model.image_mode);
+}
+
+export function resolveModelOutputTypes(model: {
+  modality: Modality;
+  output_types?: ModelMediaType[];
+}): ModelMediaType[] {
+  return model.output_types && model.output_types.length > 0
+    ? unionModelMediaTypes(model.output_types)
+    : defaultModelOutputTypes(model.modality);
+}

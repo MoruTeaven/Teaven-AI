@@ -303,7 +303,9 @@ http://localhost:8787/account
 | `task` | `last_event` | 最近一条任务事件 |
 | `task` | `error` | 任务错误信息，无错误时为 `null` |
 | `model` | `id` | 模型别名，调用网关时作为 `model` 传入 |
-| `model` | `modality` | `text`、`image`、`video` 或 `file` |
+| `model` | `modality` | `text`、`image`、`audio`、`video` 或 `file` |
+| `model` | `input_types` | 模型可接受的输入类型数组，可多选：`text`、`image`、`audio`、`video`、`file`；模型组取成员并集 |
+| `model` | `output_types` | 模型可产出的输出类型数组，可多选：`text`、`image`、`audio`、`video`、`file`；模型组取成员并集 |
 | `model` | `supports_stream` | 是否支持流式文本调用 |
 | `model` | `supports_async` | 是否支持异步任务 |
 | `model` | `image_mode` | 图片生成模式标签，仅 `image` 模态有值：`text-to-image`（文生图）、`image-to-image`（图生图）、`both`（都支持） |

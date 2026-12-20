@@ -4,14 +4,22 @@ import type {
   ImageGenerationMode,
   Modality,
   ModelListKind,
+  ModelMediaType,
   ReasoningType
 } from "../types";
 import { resolveModelGroupListKind } from "./model-list";
+import {
+  defaultModelInputTypes,
+  defaultModelOutputTypes,
+  unionModelMediaTypes
+} from "./model-media";
 
 /** 用户中心「我的模型」条目 */
 export interface AccountModelEntry {
   id: string;
   modality: Modality;
+  input_types: ModelMediaType[];
+  output_types: ModelMediaType[];
   kind: ModelListKind;
   reasoning_type: ReasoningType;
   supports_stream: boolean;
@@ -38,6 +46,8 @@ export function buildAccountModels(
         .map((model) => ({
           id: model.alias,
           modality: model.modality,
+          input_types: model.input_types,
+          output_types: model.output_types,
           kind: "model",
           reasoning_type: model.reasoning_type || "standard",
           supports_stream: model.modality === "text" && model.supports_stream !== false,
@@ -52,9 +62,13 @@ export function buildAccountModels(
     .filter((group) => kinds.includes(resolveModelGroupListKind(group)))
     .map((group) => {
       const members = listGroupRawModels(config, group);
+      const inputTypes = unionModelMediaTypes(...members.map((member) => member.input_types));
+      const outputTypes = unionModelMediaTypes(...members.map((member) => member.output_types));
       return {
         id: group.alias,
         modality: group.modality,
+        input_types: inputTypes.length ? inputTypes : defaultModelInputTypes(group.modality),
+        output_types: outputTypes.length ? outputTypes : defaultModelOutputTypes(group.modality),
         kind: group.kind || "model_group",
         reasoning_type: members.some((model) => model.reasoning_type === "reasoning") ? "reasoning" : "standard",
         supports_stream: group.modality === "text" && members.some((model) => model.supports_stream !== false),

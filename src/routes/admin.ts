@@ -58,6 +58,12 @@ import { readJsonObject, requireString } from "../utils/request";
 import { createId } from "../utils/ids";
 import { rawModelName } from "../utils/model-name";
 import { isModelListKind, normalizeModelListKinds, resolveModelListKinds } from "../utils/model-list";
+import {
+  isModelMediaType,
+  MODEL_MEDIA_TYPES,
+  resolveModelInputTypes,
+  resolveModelOutputTypes
+} from "../utils/model-media";
 
 const DEFAULT_TASK_LIMIT = 50;
 const MAX_TASK_LIMIT = 100;
@@ -725,6 +731,8 @@ async function handleUpsertAdminModel(request: Request, env: Env, requestId: str
   const savedModel = listModels(nextConfig).find((model) => model.alias === input.model.alias) || {
     alias: input.model.alias,
     modality: input.model.modality,
+    input_types: resolveModelInputTypes(input.model),
+    output_types: resolveModelOutputTypes(input.model),
     supports_stream: input.model.supports_stream,
     status: input.model.status,
     routes: []
@@ -1374,6 +1382,8 @@ function publicModel(model: ModelConfig, env: Env): Record<string, unknown> {
   return {
     alias: model.alias,
     modality: model.modality,
+    input_types: model.input_types,
+    output_types: model.output_types,
     model_type: model.model_type || "ai",
     reasoning_type: model.reasoning_type || "standard",
     supports_stream: model.supports_stream !== false,
@@ -1449,6 +1459,8 @@ function publicUpstream(upstream: UpstreamConfig, config: GatewayConfig, env: En
       alias: model.alias,
       provider_model: model.provider_model,
       modality: model.modality,
+      input_types: resolveModelInputTypes(model),
+      output_types: resolveModelOutputTypes(model),
       supports_stream: model.supports_stream !== false,
       image_mode: model.image_mode || null,
       supported_image_sizes: model.supported_image_sizes || null,
@@ -1639,6 +1651,8 @@ function normalizeModelInput(value: unknown): AdminModelMutation {
     alias,
     provider_model,
     modality: modality as UpstreamModelConfig["modality"],
+    input_types: normalizeModelMediaTypes(input.input_types, "input_types"),
+    output_types: normalizeModelMediaTypes(input.output_types, "output_types"),
     model_type: model_type as UpstreamModelConfig["model_type"],
     reasoning_type: reasoning_type as UpstreamModelConfig["reasoning_type"],
     supports_stream: input.supports_stream !== false,
@@ -1654,6 +1668,25 @@ function normalizeModelInput(value: unknown): AdminModelMutation {
   };
 
   return { upstream_id, model };
+}
+
+/**
+ * 输入/输出类型多选字段：缺省或 null 表示未配置（按 modality 推断）；
+ * 显式传入时必须是非空数组，且只能包含 text / image / audio / video / file。
+ * 返回值按固定顺序去重。
+ */
+function normalizeModelMediaTypes(value: unknown, field: "input_types" | "output_types"): UpstreamModelConfig["input_types"] {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+  if (!Array.isArray(value) || value.length === 0) {
+    throw invalidRequest(`${field} 必须是非空数组`, field);
+  }
+  if (value.some((item) => !isModelMediaType(item))) {
+    throw invalidRequest(`${field} 只能包含 text、image、audio、video、file`, field);
+  }
+  const set = new Set(value as string[]);
+  return MODEL_MEDIA_TYPES.filter((item) => set.has(item));
 }
 
 /** 校验并规范化图片尺寸预设列表 */
@@ -2723,6 +2756,8 @@ const ADMIN_APP_HTML = `<!doctype html>
     .models-check-item:hover { background: var(--panel); }
     .models-check-item input[type="checkbox"] { flex-shrink: 0; width: 16px; height: 16px; accent-color: var(--accent); }
     .models-check-item code { word-break: break-all; }
+    .media-type-checks { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .media-type-checks .models-check-item { padding: 6px 10px; background: var(--panel-muted); border: 1px solid var(--line); }
     .warning { padding: 11px 12px; border-radius: var(--radius); color: var(--warn); background: var(--warn-soft); border: 1px solid color-mix(in srgb, var(--warn) 26%, transparent); }
     table { width: 100%; border-collapse: collapse; }
     th, td { border-bottom: 1px solid var(--line); padding: 10px 12px; text-align: left; vertical-align: top; font-size: 13px; }
@@ -3099,6 +3134,28 @@ const ADMIN_APP_HTML = `<!doctype html>
           <label>模态<select id="model-modality"><option value="text">文本</option><option value="image">图片</option><option value="video">视频</option><option value="file">文件</option></select></label>
           <label>模型类型<select id="model-type"><option value="ai">AI 模型</option><option value="traditional">传统模型</option></select></label>
           <label>思考链分类<select id="model-reasoning-type"><option value="standard">标准模型</option><option value="reasoning">推理模型（有思考链）</option></select></label>
+          <div style="grid-column: 1 / -1;">
+            <strong style="font-size:13px;">输入类型（多选）</strong>
+            <div id="model-input-types" class="media-type-checks">
+              <label class="models-check-item"><input type="checkbox" value="text"><span>文本</span></label>
+              <label class="models-check-item"><input type="checkbox" value="image"><span>图片</span></label>
+              <label class="models-check-item"><input type="checkbox" value="audio"><span>音频</span></label>
+              <label class="models-check-item"><input type="checkbox" value="video"><span>视频</span></label>
+              <label class="models-check-item"><input type="checkbox" value="file"><span>文件</span></label>
+            </div>
+            <span class="muted" style="font-size:11px;">模型可接受的输入内容类型，可多选；未配置时按模态自动推断。</span>
+          </div>
+          <div style="grid-column: 1 / -1;">
+            <strong style="font-size:13px;">输出类型（多选）</strong>
+            <div id="model-output-types" class="media-type-checks">
+              <label class="models-check-item"><input type="checkbox" value="text"><span>文本</span></label>
+              <label class="models-check-item"><input type="checkbox" value="image"><span>图片</span></label>
+              <label class="models-check-item"><input type="checkbox" value="audio"><span>音频</span></label>
+              <label class="models-check-item"><input type="checkbox" value="video"><span>视频</span></label>
+              <label class="models-check-item"><input type="checkbox" value="file"><span>文件</span></label>
+            </div>
+            <span class="muted" style="font-size:11px;">模型可产出的输出内容类型，可多选；未配置时按模态自动推断。</span>
+          </div>
           <label>图片生成模式<select id="model-image-mode"><option value="text-to-image">文生图</option><option value="image-to-image">图生图</option><option value="both">文生图 + 图生图</option></select></label>
           <label id="model-watermark-field">水印<select id="model-watermark"><option value="">跟随上游默认</option><option value="false">关闭</option><option value="true">开启</option></select></label>
           <label>模型状态<select id="model-status"><option value="active">启用</option><option value="hidden">隐藏</option><option value="disabled">停用</option></select></label>
@@ -3246,7 +3303,7 @@ const ADMIN_APP_HTML = `<!doctype html>
       document.getElementById('open-upstream-modal').addEventListener('click', function () { resetUpstreamForm(); openModal('upstream-modal', 'upstream-modal-title', '添加上游'); });
       document.getElementById('open-user-modal').addEventListener('click', function () { resetUserForm(); openModal('user-modal', 'user-modal-title', '添加用户'); });
       document.getElementById('save-model-form').addEventListener('click', function () { runWrite(this, saveModelFromForm); });
-      document.getElementById('model-modality').addEventListener('change', function () { toggleImageModeField(this.value); toggleImageSizesSection(this.value); toggleStreamField(this.value); });
+      document.getElementById('model-modality').addEventListener('change', function () { toggleImageModeField(this.value); toggleImageSizesSection(this.value); toggleStreamField(this.value); applyDefaultMediaTypeChecks(this.value, value('model-image-mode')); });
       document.getElementById('image-size-add').addEventListener('click', function () { appendImageSizeRow({ name: '', width: 1024, height: 1024, quality: '' }); });
       document.getElementById('image-sizes-list').addEventListener('click', function (event) {
         var remove = event.target.closest('[data-image-size-remove]');
@@ -3458,6 +3515,8 @@ const ADMIN_APP_HTML = `<!doctype html>
           '<div class="entity-row"><span>类型</span><strong>' + esc(modelTypeText(model.model_type)) + '</strong></div>' +
           '<div class="entity-row"><span>思考链</span><strong>' + esc(reasoningTypeText(model.reasoning_type)) + '</strong></div>' +
           '<div class="entity-row"><span>模态</span><strong>' + esc(modalityText(model.modality)) + '</strong></div>' +
+          '<div class="entity-row"><span>输入类型</span><strong>' + esc(mediaTypesText(model.input_types)) + '</strong></div>' +
+          '<div class="entity-row"><span>输出类型</span><strong>' + esc(mediaTypesText(model.output_types)) + '</strong></div>' +
           (model.modality === 'image' ? '<div class="entity-row"><span>图片模式</span><strong>' + esc(imageModeText(model.image_mode)) + '</strong></div>' : '') +
           (model.modality === 'image' ? '<div class="entity-row"><span>水印</span><strong>' + (model.watermark === true ? '开启' : model.watermark === false ? '关闭' : '跟随上游默认') + '</strong></div>' : '') +
           '<div class="entity-row"><span>状态</span><span class="badge ' + statusClass(model.status) + '">' + esc(statusText(model.status)) + '</span></div>' +
@@ -3761,7 +3820,11 @@ const ADMIN_APP_HTML = `<!doctype html>
         catch (error) { setStatus(error.message, 'error'); return; }
         var modality = value('model-modality');
         var watermarkValue = value('model-watermark');
-        var model = { upstream_id: upstream_id, alias: value('model-alias'), provider_model: value('route-provider-model'), modality: modality, model_type: value('model-type'), reasoning_type: value('model-reasoning-type'), supports_stream: modality === 'image' ? false : value('model-stream') === 'true', image_mode: modality === 'image' ? value('model-image-mode') : undefined, watermark: modality === 'image' ? watermarkValue : undefined, status: value('model-status'), priority: Number(value('route-priority') || 1), weight: 100, price: value('model-price'), price_unit: value('model-price-unit'), custom_fields: customFields };
+        var inputTypes = collectModelMediaTypes('model-input-types');
+        var outputTypes = collectModelMediaTypes('model-output-types');
+        if (!inputTypes.length) { setStatus('请至少选择一种输入类型', 'error'); return; }
+        if (!outputTypes.length) { setStatus('请至少选择一种输出类型', 'error'); return; }
+        var model = { upstream_id: upstream_id, alias: value('model-alias'), provider_model: value('route-provider-model'), modality: modality, input_types: inputTypes, output_types: outputTypes, model_type: value('model-type'), reasoning_type: value('model-reasoning-type'), supports_stream: modality === 'image' ? false : value('model-stream') === 'true', image_mode: modality === 'image' ? value('model-image-mode') : undefined, watermark: modality === 'image' ? watermarkValue : undefined, status: value('model-status'), priority: Number(value('route-priority') || 1), weight: 100, price: value('model-price'), price_unit: value('model-price-unit'), custom_fields: customFields };
         if (modality === 'image') {
           var imageSizes = collectImageSizes();
           if (imageSizes.length > 0) {
@@ -4186,11 +4249,43 @@ const ADMIN_APP_HTML = `<!doctype html>
         if (removeCredBtn) { removeCredential(parseInt(removeCredBtn.getAttribute('data-cred-remove'), 10)); return; }
       }
 
+      function setModelMediaTypeChecks(containerId, types) {
+        var container = document.getElementById(containerId);
+        if (!container) return;
+        var selected = Array.isArray(types) ? types : [];
+        Array.prototype.forEach.call(container.querySelectorAll('input[type="checkbox"]'), function (box) {
+          box.checked = selected.indexOf(box.value) !== -1;
+        });
+      }
+
+      function collectModelMediaTypes(containerId) {
+        var container = document.getElementById(containerId);
+        if (!container) return [];
+        var order = ['text', 'image', 'audio', 'video', 'file'];
+        var checked = [];
+        Array.prototype.forEach.call(container.querySelectorAll('input[type="checkbox"]'), function (box) {
+          if (box.checked && order.indexOf(box.value) !== -1) checked.push(box.value);
+        });
+        return order.filter(function (type) { return checked.indexOf(type) !== -1; });
+      }
+
+      function defaultInputTypesForModality(modality, imageMode) {
+        if (modality === 'image') return (imageMode === 'image-to-image' || imageMode === 'both') ? ['text', 'image'] : ['text'];
+        if (modality === 'video') return ['text'];
+        return [modality || 'text'];
+      }
+
+      function applyDefaultMediaTypeChecks(modality, imageMode) {
+        setModelMediaTypeChecks('model-input-types', defaultInputTypesForModality(modality, imageMode));
+        setModelMediaTypeChecks('model-output-types', [modality || 'text']);
+      }
+
       function resetModelForm() {
         state.editingModelAlias = null;
         document.getElementById('model-alias').value = '';
         document.getElementById('route-provider-model').value = '';
         document.getElementById('model-modality').value = 'text';
+        applyDefaultMediaTypeChecks('text', 'text-to-image');
         document.getElementById('model-type').value = 'ai';
         toggleImageModeField('text');
         toggleImageSizesSection('text');
@@ -4412,9 +4507,9 @@ const ADMIN_APP_HTML = `<!doctype html>
         if (cancel && confirm('确定取消任务？')) { runWrite(cancel, async function () { await api('/admin/api/tasks/' + encodeURIComponent(cancel.getAttribute('data-task-cancel')) + '/cancel', { method: 'POST' }); await loadTasks(); }); }
       }
 
-      function fillModelEditor(alias, editing) { var model = state.models.find(function (item) { return item.alias === alias; }); if (!model) return; state.editingModelAlias = editing ? alias : null; var route = model.routes && model.routes[0] ? model.routes[0] : {}; document.getElementById('model-json').value = JSON.stringify(toModelInput(model), null, 2); document.getElementById('model-alias').value = model.alias; document.getElementById('model-modality').value = model.modality; document.getElementById('model-type').value = model.model_type || 'ai'; document.getElementById('model-reasoning-type').value = model.reasoning_type || 'standard'; toggleImageModeField(model.modality); toggleImageSizesSection(model.modality); toggleStreamField(model.modality); document.getElementById('model-image-mode').value = model.image_mode || 'text-to-image'; document.getElementById('model-watermark').value = model.watermark === true ? 'true' : model.watermark === false ? 'false' : ''; document.getElementById('model-status').value = model.status; document.getElementById('model-stream').value = String(model.supports_stream !== false); var select = document.getElementById('model-upstream-select'); if (select.options.length > 1) { select.value = route.upstream_id || ''; } document.getElementById('route-provider-model').value = route.provider_model || ''; document.getElementById('route-priority').value = route.priority || 1; document.getElementById('model-price').value = model.price || ''; document.getElementById('model-price-unit').value = model.price_unit || 'per_1m_tokens'; document.getElementById('model-custom-fields').value = model.custom_fields ? JSON.stringify(model.custom_fields, null, 2) : ''; document.getElementById('image-sizes-list').innerHTML = ''; if (model.modality === 'image' && model.supported_image_sizes) { model.supported_image_sizes.forEach(function (preset) { appendImageSizeRow(preset); }); } }
+      function fillModelEditor(alias, editing) { var model = state.models.find(function (item) { return item.alias === alias; }); if (!model) return; state.editingModelAlias = editing ? alias : null; var route = model.routes && model.routes[0] ? model.routes[0] : {}; document.getElementById('model-json').value = JSON.stringify(toModelInput(model), null, 2); document.getElementById('model-alias').value = model.alias; document.getElementById('model-modality').value = model.modality; document.getElementById('model-type').value = model.model_type || 'ai'; document.getElementById('model-reasoning-type').value = model.reasoning_type || 'standard'; setModelMediaTypeChecks('model-input-types', Array.isArray(model.input_types) && model.input_types.length ? model.input_types : defaultInputTypesForModality(model.modality, model.image_mode)); setModelMediaTypeChecks('model-output-types', Array.isArray(model.output_types) && model.output_types.length ? model.output_types : [model.modality || 'text']); toggleImageModeField(model.modality); toggleImageSizesSection(model.modality); toggleStreamField(model.modality); document.getElementById('model-image-mode').value = model.image_mode || 'text-to-image'; document.getElementById('model-watermark').value = model.watermark === true ? 'true' : model.watermark === false ? 'false' : ''; document.getElementById('model-status').value = model.status; document.getElementById('model-stream').value = String(model.supports_stream !== false); var select = document.getElementById('model-upstream-select'); if (select.options.length > 1) { select.value = route.upstream_id || ''; } document.getElementById('route-provider-model').value = route.provider_model || ''; document.getElementById('route-priority').value = route.priority || 1; document.getElementById('model-price').value = model.price || ''; document.getElementById('model-price-unit').value = model.price_unit || 'per_1m_tokens'; document.getElementById('model-custom-fields').value = model.custom_fields ? JSON.stringify(model.custom_fields, null, 2) : ''; document.getElementById('image-sizes-list').innerHTML = ''; if (model.modality === 'image' && model.supported_image_sizes) { model.supported_image_sizes.forEach(function (preset) { appendImageSizeRow(preset); }); } }
       function viewModel(alias) { state.selectedModelAlias = alias; renderModelDetail(); showSection('config'); setStatus('正在查看模型：' + alias + '（模型详情见「配置工具」）', 'ok'); }
-      function toModelInput(model) { var route = model.routes && model.routes[0] ? model.routes[0] : {}; return { original_alias: model.alias, upstream_id: route.upstream_id, alias: model.alias, provider_model: route.provider_model, modality: model.modality, model_type: model.model_type || 'ai', reasoning_type: model.reasoning_type || 'standard', supports_stream: model.supports_stream, image_mode: model.image_mode || null, supported_image_sizes: model.supported_image_sizes || null, watermark: model.watermark ?? null, status: model.status, priority: route.priority, weight: route.weight, price: model.price || '', price_unit: model.price_unit || '', custom_fields: model.custom_fields || null }; }
+      function toModelInput(model) { var route = model.routes && model.routes[0] ? model.routes[0] : {}; return { original_alias: model.alias, upstream_id: route.upstream_id, alias: model.alias, provider_model: route.provider_model, modality: model.modality, input_types: model.input_types || [], output_types: model.output_types || [], model_type: model.model_type || 'ai', reasoning_type: model.reasoning_type || 'standard', supports_stream: model.supports_stream, image_mode: model.image_mode || null, supported_image_sizes: model.supported_image_sizes || null, watermark: model.watermark ?? null, status: model.status, priority: route.priority, weight: route.weight, price: model.price || '', price_unit: model.price_unit || '', custom_fields: model.custom_fields || null }; }
       function fillUpstreamEditor(id) {
         var upstreams = (state.overview && state.overview.upstreams) || [];
         var upstream = upstreams.find(function (item) { return item.id === id; });
@@ -4651,6 +4746,7 @@ const ADMIN_APP_HTML = `<!doctype html>
       function modelTypeText(value) { if (value === 'ai') return 'AI 模型'; if (value === 'traditional') return '传统模型'; return value || 'AI 模型'; }
       function reasoningTypeText(value) { if (value === 'reasoning') return '推理模型（有思考链）'; return '标准模型'; }
       function modalityText(value) { if (value === 'text') return '文本'; if (value === 'image') return '图片'; if (value === 'video') return '视频'; if (value === 'file') return '文件'; if (value === 'vision') return '视觉'; if (value === 'audio') return '音频'; return value; }
+      function mediaTypesText(values) { return Array.isArray(values) && values.length ? values.map(modalityText).join(' / ') : '未配置'; }
       function imageModeText(value) { if (value === 'text-to-image') return '文生图'; if (value === 'image-to-image') return '图生图'; if (value === 'both') return '文生图 + 图生图'; return value || '未设置'; }
       function toggleImageModeField(modality) { var isImage = modality === 'image'; var row = document.getElementById('model-image-mode'); if (row) { var label = row.closest('label'); if (label) label.style.display = isImage ? '' : 'none'; } var wm = document.getElementById('model-watermark-field'); if (wm) wm.style.display = isImage ? '' : 'none'; }
       function toggleStreamField(modality) { var row = document.getElementById('model-stream'); if (!row) return; var label = row.closest('label'); if (!label) return; label.style.display = modality === 'image' ? 'none' : ''; }

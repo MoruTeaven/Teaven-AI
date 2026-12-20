@@ -64,6 +64,11 @@ export interface GatewayFile {
 export type Modality = "text" | "image" | "video" | "audio" | "file";
 
 /**
+ * 模型可接受/可产出的媒体类型，供管理后台多选配置与模型目录展示。
+ */
+export type ModelMediaType = "text" | "image" | "audio" | "video" | "file";
+
+/**
  * 模型类型。
  * - ai: AI 大模型（如 GPT、Claude 等）
  * - traditional: 传统模型（如规则引擎、统计模型等）
@@ -153,6 +158,10 @@ export interface UpstreamModelConfig {
   alias: string;
   provider_model: string;
   modality: Modality;
+  /** 可接受的输入类型（多选）；未配置时按 modality 推断 */
+  input_types?: ModelMediaType[];
+  /** 可产出的输出类型（多选）；未配置时按 modality 推断 */
+  output_types?: ModelMediaType[];
   model_type?: ModelType;
   reasoning_type?: ReasoningType;
   supports_stream?: boolean;
@@ -216,6 +225,10 @@ export interface ProviderRouteConfig {
   /** 图片模型的水印开关，生图请求注入 watermark 字段 */
   watermark?: boolean;
   modality: Modality;
+  /** 可接受的输入类型（原样透传，未配置时按 modality 推断） */
+  input_types?: ModelMediaType[];
+  /** 可产出的输出类型（原样透传，未配置时按 modality 推断） */
+  output_types?: ModelMediaType[];
   reasoning_type?: ReasoningType;
   supports_stream?: boolean;
   supports_async?: boolean;
@@ -231,6 +244,10 @@ export interface ProviderRouteConfig {
 export interface ModelConfig {
   alias: string;
   modality: Modality;
+  /** 有效输入类型（已合并默认值） */
+  input_types: ModelMediaType[];
+  /** 有效输出类型（已合并默认值） */
+  output_types: ModelMediaType[];
   model_type?: ModelType;
   reasoning_type?: ReasoningType;
   supports_stream?: boolean;
