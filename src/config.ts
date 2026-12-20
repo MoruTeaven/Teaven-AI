@@ -297,18 +297,22 @@ function resolveMemberAliasToRaw(config: GatewayConfig, alias: string): string |
 }
 
 /**
- * 公开模型解析：只有「分组」才是公开模型，裸模型别名不对外可调用。
+ * 公开模型解析：裸模型、模型组、聚合组都可以作为调用入口。
  *
+ * - 裸模型：直接按自身 alias 执行（返回的 model 为具体模型名）。
  * - 模型组：在自己的裸模型成员中按权重挑选。
  * - 聚合组：在成员（裸模型或模型组）中按权重挑选；若选中模型组，再从其成员中挑选裸模型。
  *   聚合组自身的别名只作为调用入口，不出现在响应 model 中。
  *
- * 未命中任何分组返回 undefined。
+ * 未命中任何模型或分组返回 undefined。
  */
 export function resolvePublicModelAlias(config: GatewayConfig, alias: string): ResolvedModel | undefined {
   const group = findModelGroup(config, alias);
   if (!group) {
-    return undefined;
+    // 裸模型可被直接调用：返回自身 alias，不做成员挑选
+    return findModel(config, alias)
+      ? { requestedAlias: alias, resolvedAlias: alias }
+      : undefined;
   }
 
   if (group.kind !== "aggregation") {
@@ -341,11 +345,10 @@ export function resolvePublicModelAlias(config: GatewayConfig, alias: string): R
 /**
  * 对外响应 `model` 字段应返回的名字。
  *
- * - 模型组（请求名是模型组）：返回模型组别名。
- * - 聚合组：不返回聚合组别名；返回它选中的具体模型或模型组名。
- *   - 成员是裸模型 → 具体模型名（上游标识符/上游模型名）
- *   - 成员是模型组 → 模型组别名
- * - 非分组（兜底）→ 具体模型名。
+ * 规则与「实际被命中的实体」一致——模型组与裸模型同等待遇：
+ * - 直接调用模型组 / 聚合组命中模型组 → 模型组别名。
+ * - 直接调用裸模型 / 聚合组命中裸模型 → 具体模型名（上游标识符/上游模型名）。
+ * - 聚合组自己的别名永不返回。
  */
 export function resolveExposedModelName(
   config: GatewayConfig,

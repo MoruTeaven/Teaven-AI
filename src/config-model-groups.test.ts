@@ -85,6 +85,17 @@ test("聚合组：解析结果只能是裸模型 alias", () => {
   }
 });
 
+test("裸模型：可直接调用，model 返回裸模型名", () => {
+  const resolved = resolvePublicModelAlias(config, "up1/gpt-4o");
+  assert.ok(resolved);
+  assert.equal(resolved.resolvedAlias, "up1/gpt-4o");
+  assert.equal(resolveExposedModelName(config, "up1/gpt-4o", "up1/gpt-4o", "up1/gpt-4o"), "up1/gpt-4o");
+});
+
+test("不存在的模型返回 undefined", () => {
+  assert.equal(resolvePublicModelAlias(config, "no-such-model"), undefined);
+});
+
 test("校验拒绝：模型组引用模型组、聚合组引用聚合组", () => {
   const badModelGroup: GatewayConfig = {
     ...config,
