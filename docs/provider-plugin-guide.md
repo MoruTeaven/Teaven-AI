@@ -38,7 +38,7 @@ MVP 优先支持 Built-in Plugin 和 Private Plugin。Remote Plugin 后续用于
 
 ### 配置字段声明（config_schema）
 
-管理后台**只固定显示身份字段**（`id`、`name`、`plugin_id`、`status`）和默认凭证输入框；其余字段由插件 manifest 声明，选中插件时动态渲染：
+管理后台**只固定显示身份字段**（`id`、`name`、`plugin_id`、`status`）；上游凭证统一在下方凭证池录入；其余字段由插件 manifest 声明，选中插件时动态渲染：
 
 | 声明字段 | 含义 |
 | --- | --- |

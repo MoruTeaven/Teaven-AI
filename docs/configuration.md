@@ -334,7 +334,7 @@ PROVIDER_SECRET_ALLOWLIST=OPENAI_COMPATIBLE_API_KEY,CLOUDFLARE_API_TOKEN
 | `name` | upstream | 管理后台展示名。 |
 | `plugin_id` | upstream | Provider Plugin ID。不同的插件处理不同的上游协议（如 OpenAI 兼容、异步轮询、webhook 等）。 |
 | `base_url` | upstream | 上游 API Base URL。 |
-| `credential_id` | upstream | 上游凭证位置或凭证记录 ID（默认凭证，凭证池为空时使用）。 |
+| `credential_id` | upstream | 上游默认凭证（兼容旧配置，凭证池为空时使用）。管理后台编辑表单不再单独提供该输入框，统一在下方凭证池录入；编辑旧配置时默认凭证会自动带入凭证池。 |
 | `credentials` | upstream | 多凭证池数组（可选）。配置后调用时按权重随机挑选可用 key，超额自动跳过。详见下方「多凭证池与配额上限」章节。 |
 | `config` | upstream | 协议相关的非密钥配置，例如 region、api_version、poll_interval_seconds。 |
 | `custom_fields` | upstream | 上游级自定义字段（JSON 对象），转发时注入请求体，作用于该上游下所有模型。详见「自定义字段注入」。 |

@@ -3014,8 +3014,6 @@ const ADMIN_APP_HTML = `<!doctype html>
           <input id="upstream-admin-id" type="hidden">
           <label>上游名称<input id="upstream-admin-name" value="OpenAI Compatible Default"></label>
           <label>类型<select id="upstream-admin-plugin"></select></label>
-          <label id="upstream-admin-credential-field">API Key（默认凭证，凭证池为空时使用）<input id="upstream-admin-credential" value="env:OPENAI_COMPATIBLE_API_KEY" placeholder="env:MY_SECRET 或直接填写 sk-..."></label>
- <span class="muted" style="font-size:11px;" id="upstream-admin-credential-hint"></span>
           <label>状态<select id="upstream-admin-status"><option value="active">启用</option><option value="degraded">降级</option><option value="disabled">停用</option></select></label>
           <div id="upstream-dynamic-fields" style="grid-column: 1 / -1; display: grid; gap: 12px;"></div>
         </div>
@@ -3023,12 +3021,12 @@ const ADMIN_APP_HTML = `<!doctype html>
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 8px;">
             <div>
               <strong>多凭证池（加权随机 + 配额）</strong>
-              <p class="muted" style="margin: 4px 0 0; font-size: 12px;">配置后调用时按权重随机挑选可用 key，超额自动跳过；不配置则使用上方默认凭证。<code>credential_ref</code> 会写入用量与任务事件，便于排错。</p>
+              <p class="muted" style="margin: 4px 0 0; font-size: 12px;">在上方表单之外统一录入 API Key：调用时按权重随机挑选可用 key，超额自动跳过。<code>credential_ref</code> 会写入用量与任务事件，便于排错。</p>
             </div>
             <button id="add-credential-btn" class="compact" type="button">+ 添加凭证</button>
           </div>
           <div id="upstream-credentials-list" class="credentials-list"></div>
-          <div id="upstream-credentials-empty" class="empty muted" style="padding: 12px; text-align: center;">尚未配置多凭证，将使用上方默认 API Key。</div>
+          <div id="upstream-credentials-empty" class="empty muted" style="padding: 12px; text-align: center;">尚未配置凭证，请点击「添加凭证」录入 API Key。</div>
         </div>
         <div class="actions" style="margin-top: 14px;"><button id="save-upstream-form" type="button">保存上游</button><button id="reset-upstream-form" class="secondary" type="button">清空表单</button></div>
       </section>
@@ -3392,7 +3390,7 @@ const ADMIN_APP_HTML = `<!doctype html>
             '<div class="entity-meta">' +
               '<div class="entity-row"><span>类型</span><strong>' + esc(plugin ? plugin.name : upstream.plugin_id) + '</strong></div>' +
               '<div class="entity-row"><span>基础地址</span><code>' + esc(upstream.base_url || '未配置') + '</code></div>' +
-              '<div class="entity-row"><span>API Key</span><div><code>' + esc(upstream.credential_id || '未配置') + '</code><br><span class="badge ' + (upstream.credential_configured ? 'ok' : 'danger') + '">' + (upstream.credential_configured ? '已配置' : '缺少') + '</span></div></div>' +
+              '<div class="entity-row"><span>凭证</span><div>' + credentialSummaryHtml(upstream) + '</div></div>' +
               '<div class="entity-row"><span>模型</span><div><strong>' + esc(upstream.models_active + '/' + upstream.models_total) + '</strong><div>' + modelPills + '</div></div></div>' +
             '</div>' +
             '<div class="actions entity-actions"><button type="button" class="compact" data-upstream-fetch="' + esc(upstream.id) + '">拉取模型</button><button type="button" class="secondary compact" data-upstream-view="' + esc(upstream.id) + '">查看</button><button type="button" class="secondary compact" data-upstream-edit="' + esc(upstream.id) + '">编辑</button><button type="button" class="danger compact" data-upstream-delete="' + esc(upstream.id) + '"' + deleteDisabled + '>删除</button></div>' +
@@ -3472,6 +3470,19 @@ const ADMIN_APP_HTML = `<!doctype html>
         '<div class="status">下方 JSON 为当前模型完整信息。</div>';
       }
 
+      function credentialSummaryHtml(upstream) {
+        var credentials = Array.isArray(upstream.credentials) ? upstream.credentials : [];
+        if (credentials.length) {
+          var configured = credentials.filter(function (cred) { return cred.credential_configured; }).length;
+          var ok = configured === credentials.length;
+          return '<span class="badge ' + (ok ? 'ok' : 'danger') + '">' + configured + '/' + credentials.length + ' 个已配置</span>';
+        }
+        if (upstream.credential_id) {
+          return '<code>' + esc(upstream.credential_id) + '</code> <span class="badge ' + (upstream.credential_configured ? 'ok' : 'danger') + '">' + (upstream.credential_configured ? '已配置' : '缺少') + '</span>';
+        }
+        return '<span class="badge danger">未配置</span>';
+      }
+
       function renderUpstreams(upstreams) {
         var providers = (state.overview && state.overview.providers) || [];
         return upstreams.length ? upstreams.map(function (upstream) {
@@ -3483,7 +3494,7 @@ const ADMIN_APP_HTML = `<!doctype html>
             '<span class="badge ' + statusClass(upstream.status) + '">' + esc(statusText(upstream.status)) + '</span>' +
             '<strong>' + esc(upstream.name || upstream.id) + '</strong>' +
             '<div class="status">' + esc(plugin ? plugin.name : upstream.plugin_id) + ' · 基础地址：<code>' + esc(upstream.base_url || '未配置') + '</code></div>' +
-            '<div class="status">API Key：<code>' + esc(upstream.credential_id || '未配置') + '</code> <span class="badge ' + (upstream.credential_configured ? 'ok' : 'danger') + '">' + (upstream.credential_configured ? '已配置' : '缺少') + '</span></div>' +
+            '<div class="status">凭证：' + credentialSummaryHtml(upstream) + '</div>' +
             '<div class="status">模型 ' + esc(upstream.models_active + '/' + upstream.models_total) + '</div>' +
             '<div>' + models + '</div>' +
           '</div>';
@@ -3987,7 +3998,6 @@ const ADMIN_APP_HTML = `<!doctype html>
           id: existingId || undefined,
           name: value('upstream-admin-name'),
           plugin_id: value('upstream-admin-plugin'),
-          credential_id: value('upstream-admin-credential'),
           status: value('upstream-admin-status'),
           credentials: collectCredentialsFromForm()
         };
@@ -4009,9 +4019,6 @@ const ADMIN_APP_HTML = `<!doctype html>
         document.getElementById('upstream-admin-name').value = 'OpenAI Compatible Default';
         var pluginSelect = document.getElementById('upstream-admin-plugin');
         if (pluginSelect.options.length > 0) pluginSelect.selectedIndex = 0;
-        document.getElementById('upstream-admin-credential').value = '';
-        var credHint = document.getElementById('upstream-admin-credential-hint');
-        if (credHint) credHint.textContent = '';
         document.getElementById('upstream-admin-status').value = 'active';
         renderUpstreamDynamicFields();
         renderCredentialsList([]);
@@ -4415,12 +4422,21 @@ const ADMIN_APP_HTML = `<!doctype html>
         document.getElementById('upstream-admin-id').value = upstream.id || '';
         document.getElementById('upstream-admin-name').value = upstream.name || '';
         document.getElementById('upstream-admin-plugin').value = upstream.plugin_id || '';
-        document.getElementById('upstream-admin-credential').value = upstream.credential_id_plain || upstream.credential_id || '';
-        var credHint = document.getElementById('upstream-admin-credential-hint');
-        if (credHint) credHint.textContent = '';
         document.getElementById('upstream-admin-status').value = upstream.status || 'active';
         renderUpstreamDynamicFields(upstream);
-        renderCredentialsList(upstream.credentials || []);
+        var credentials = Array.isArray(upstream.credentials) ? upstream.credentials.slice() : [];
+        if (credentials.length === 0 && upstream.credential_id_plain) {
+          // 历史单凭证配置自动带入凭证池，保存后统一走凭证池
+          credentials = [{
+            id: 'key1',
+            label: '原默认凭证',
+            credential_id_plain: upstream.credential_id_plain,
+            weight: 1,
+            status: 'active',
+            limits: []
+          }];
+        }
+        renderCredentialsList(credentials);
       }
       function viewUpstream(id) { var upstream = findOverviewUpstream(id); if (!upstream) { setStatus('未找到上游：' + id, 'error'); return; } var raw = findConfigUpstream(id) || upstream; var name = upstream.name || upstream.id; state.viewingUpstreamId = id; document.getElementById('upstream-view-title').textContent = '查看上游：' + name; document.getElementById('upstream-view-content').innerHTML = renderUpstreamDetail(upstream, raw); document.getElementById('upstream-view-json').textContent = JSON.stringify(toUpstreamDetailJson(upstream, raw), null, 2); openModal('upstream-view-modal', 'upstream-view-title', '查看上游：' + name); }
 
@@ -4519,7 +4535,7 @@ const ADMIN_APP_HTML = `<!doctype html>
           '<div class="entity-row"><span>类型</span><strong>' + esc(plugin ? plugin.name : upstream.plugin_id) + '</strong></div>' +
           '<div class="entity-row"><span>插件 ID</span><code>' + esc(upstream.plugin_id) + '</code></div>' +
           '<div class="entity-row"><span>基础地址</span><code>' + esc(upstream.base_url || '未配置') + '</code></div>' +
-          '<div class="entity-row"><span>默认 API Key</span><div><code>' + esc(upstream.credential_id || '未配置') + '</code><br><span class="badge ' + (upstream.credential_configured ? 'ok' : 'danger') + '">' + (upstream.credential_configured ? '已配置' : '缺少') + '</span></div></div>' +
+          '<div class="entity-row"><span>凭证池</span><div>' + credentialSummaryHtml(upstream) + '</div></div>' +
           '<div class="entity-row"><span>多凭证池</span><strong>' + esc(upstream.credentials_count == null ? 0 : upstream.credentials_count) + ' 个</strong></div>' +
           '<div class="entity-row"><span>状态</span><span class="badge ' + statusClass(upstream.status) + '">' + esc(statusText(upstream.status)) + '</span></div>' +
           '<div class="entity-row"><span>自定义字段</span><pre class="json-view" style="margin:0;">' + esc(JSON.stringify(upstream.custom_fields || {}, null, 2)) + '</pre></div>' +
