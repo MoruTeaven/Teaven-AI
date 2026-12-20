@@ -509,6 +509,8 @@ PROVIDER_SECRET_ALLOWLIST=OPENAI_COMPATIBLE_API_KEY,CLOUDFLARE_API_TOKEN
 | `status` | `active` / `disabled`，未设置视为 active。 |
 | `description` | 分组说明（可选）。 |
 | `fallback_member_alias` | 失败回退成员别名，必须存在于 `members` 中（可选）。 |
+| `price` | 组价格（可选，展示标识用）。 |
+| `price_unit` | 组计费单位：`per_1m_tokens`（元 / 1M Token）或 `per_call`（元 / 次），配合 `price` 使用。 |
 | `members` | 成员数组，每个成员含 `alias`（必须已存在）和 `weight`（默认 1，>0 才参与抽取）。 |
 
 默认三组别名 `tier:advanced` / `tier:standard` / `tier:basic` 各只能存在一个；也支持任意自定义组别名。推荐通过管理后台「模型分组」Tab 可视化维护，或调用 `/admin/api/model-groups` 系列接口管理。
@@ -523,6 +525,8 @@ PROVIDER_SECRET_ALLOWLIST=OPENAI_COMPATIBLE_API_KEY,CLOUDFLARE_API_TOKEN
       "level": "advanced",
       "modality": "text",
       "status": "active",
+      "price": "0.5",
+      "price_unit": "per_1m_tokens",
       "fallback_member_alias": "fast-chat",
       "members": [
         { "alias": "fast-chat", "weight": 3 },

@@ -1492,6 +1492,8 @@ function publicModelGroup(group: ModelGroup, models: ModelConfig[], groups: Mode
     modality: group.modality,
     status: group.status || "active",
     fallback_member_alias: group.fallback_member_alias || null,
+    price: group.price || null,
+    price_unit: group.price_unit || null,
     members_count: group.members.length,
     members: group.members.map((member) => {
       const model = modelMap.get(member.alias);
@@ -1797,6 +1799,11 @@ function normalizeModelGroupInput(value: unknown): ModelGroup {
     kind,
     status,
     fallback_member_alias: fallback,
+    price: typeof input.price === "string" && input.price.trim() ? input.price.trim() : undefined,
+    price_unit:
+      input.price_unit === "per_1m_tokens" || input.price_unit === "per_call"
+        ? input.price_unit
+        : undefined,
     members
   };
 }
@@ -3196,6 +3203,8 @@ const ADMIN_APP_HTML = `<!doctype html>
           <input id="group-kind" type="hidden" value="model_group">
           <label>模态<select id="group-modality"><option value="text">文本</option><option value="image">图片</option><option value="video">视频</option><option value="file">文件</option></select></label>
           <label>状态<select id="group-status"><option value="active">启用</option><option value="disabled">停用</option></select></label>
+          <label>价格<input id="group-price" placeholder="例如: 0.5"></label>
+          <label>计费单位<select id="group-price-unit"><option value="per_1m_tokens">元 / 1M Token</option><option value="per_call">元 / 次</option></select></label>
           <label>回退成员<select id="group-fallback"><option value="">不指定</option></select></label>
         </div>
         <div style="margin-top: 14px;">
@@ -3873,6 +3882,7 @@ const ADMIN_APP_HTML = `<!doctype html>
             '<div class="meta-row">' +
               '<span class="badge">' + esc(group.modality) + '</span>' +
               '<span class="badge ' + (group.status === 'active' ? 'ok' : 'muted') + '">' + (group.status === 'active' ? '启用' : '停用') + '</span>' +
+              '<span class="muted-label">价格 ' + priceText(group.price, group.price_unit) + '</span>' +
               '<span class="muted-label">成员 ' + group.members_count + ' · ' + fallbackText + '</span>' +
             '</div>' +
             '<div class="meta-row">' + (memberBadges || '<span class="muted-label">无成员</span>') + '</div>' +
@@ -3888,6 +3898,8 @@ const ADMIN_APP_HTML = `<!doctype html>
         document.getElementById('group-kind').value = defaultKind || 'model_group';
         document.getElementById('group-modality').value = 'text';
         document.getElementById('group-status').value = 'active';
+        document.getElementById('group-price').value = '';
+        document.getElementById('group-price-unit').value = 'per_1m_tokens';
         document.getElementById('group-description').value = '';
         document.getElementById('group-members').innerHTML = '';
         refreshGroupMemberOptions();
@@ -3902,6 +3914,8 @@ const ADMIN_APP_HTML = `<!doctype html>
         document.getElementById('group-kind').value = group.kind || 'model_group';
         document.getElementById('group-modality').value = group.modality;
         document.getElementById('group-status').value = group.status || 'active';
+        document.getElementById('group-price').value = group.price || '';
+        document.getElementById('group-price-unit').value = group.price_unit || 'per_1m_tokens';
         document.getElementById('group-description').value = group.description || '';
         var container = document.getElementById('group-members');
         container.innerHTML = '';
@@ -4001,6 +4015,8 @@ const ADMIN_APP_HTML = `<!doctype html>
           kind: document.getElementById('group-kind').value,
           modality: document.getElementById('group-modality').value,
           status: document.getElementById('group-status').value,
+          price: document.getElementById('group-price').value.trim() || undefined,
+          price_unit: document.getElementById('group-price-unit').value,
           description: document.getElementById('group-description').value.trim() || undefined,
           fallback_member_alias: document.getElementById('group-fallback').value || undefined,
           members: collectGroupMembers()

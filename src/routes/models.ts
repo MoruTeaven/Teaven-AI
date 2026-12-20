@@ -84,8 +84,8 @@ export async function handleListModels(
         members_count: group.members.length,
         fallback_member: group.fallback_member_alias || null,
         image_mode: group.modality === "image" ? "both" : null,
-        price: null,
-        price_unit: null
+        price: group.price || null,
+        price_unit: group.price_unit || null
       };
     });
 

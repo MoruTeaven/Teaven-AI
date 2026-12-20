@@ -215,6 +215,7 @@ GET /v1/models
 - `id` 为模型或分组别名；不暴露上游凭证。裸模型条目 `kind` 为 `model`、`is_group` 为 `false`，其余条目 `kind` 为 `model_group` 或 `aggregation`、`is_group` 为 `true`。
 - 每个条目返回 `input_types`（可接受的输入类型）与 `output_types`（可产出的输出类型），取值均为 `text`、`image`、`audio`、`video`、`file` 的子集，可多选。管理后台模型表单可逐项勾选配置；未配置时按 `modality` 推断。模型组 / 聚合组取其可达成员模型的并集。
 - 同时返回 `architecture` 字段，兼容 OpenRouter 等聚合网关的事实标准：`modality` 形如 `text+image->text`，`input_modalities` / `output_modalities` 与上表中的 `input_types` / `output_types` 一致。保留扁平字段是为了兼容已有调用方。
+- 模型组 / 聚合组可在管理后台配置可选的 `price`（价格）与 `price_unit`（`per_1m_tokens` 或 `per_call`），未配置时均返回 `null`。
 - 裸模型真实名为 `上游唯一标识符/上游模型名`（`upstream_id/provider_model`），可被直接调用。
 - 聚合组是透明路由入口（可聚合模型组或裸模型），响应也不返回聚合组自己的别名。
 - 用户中心「我的模型」列表遵循同一展示设置。
@@ -232,6 +233,8 @@ GET /v1/models
       "is_group": true,
       "kind": "model_group",
       "modality": "text",
+      "price": "0.5",
+      "price_unit": "per_1m_tokens",
       "input_types": ["text", "image"],
       "output_types": ["text"],
       "architecture": {

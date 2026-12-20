@@ -329,6 +329,10 @@ export interface ModelGroup {
   kind?: ModelGroupKind;
   /** 失败回退成员别名，必须存在于 members 中 */
   fallback_member_alias?: string;
+  /** 组价格（展示标识用，可选） */
+  price?: string;
+  /** 组计费单位，配合 price 使用 */
+  price_unit?: PriceUnit;
   members: ModelGroupMember[];
 }
 

@@ -751,6 +751,14 @@ function validateModelGroups(
       throw new Error(`model group ${group.alias} 的 kind 无效：${String(group.kind)}`);
     }
 
+    if (group.price !== undefined && typeof group.price !== "string") {
+      throw new Error(`model group ${group.alias} 的 price 必须是字符串`);
+    }
+
+    if (group.price_unit !== undefined && !["per_1m_tokens", "per_call"].includes(group.price_unit)) {
+      throw new Error(`model group ${group.alias} 的 price_unit 无效：${String(group.price_unit)}`);
+    }
+
     if (!Array.isArray(group.members) || group.members.length === 0) {
       throw new Error(`model group ${group.alias} 必须至少有一个成员`);
     }

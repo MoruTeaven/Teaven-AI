@@ -86,6 +86,8 @@ const CONFIG = {
       name: "标准模型组",
       modality: "text",
       status: "active",
+      price: "0.5",
+      price_unit: "per_1m_tokens",
       members: [{ alias: "up1/gpt-a" }, { alias: "up1/gpt-b" }]
     },
     {
@@ -265,6 +267,8 @@ test("/v1/models：返回输入/输出类型，未配置时按模态推断，模
   assert.deepEqual(modelGroup.input_types, ["text", "image"]);
   assert.deepEqual(modelGroup.output_types, ["text"]);
   assert.equal(modelGroup.architecture.modality, "text+image->text");
+  assert.equal(modelGroup.price, "0.5");
+  assert.equal(modelGroup.price_unit, "per_1m_tokens");
   const aggregation = models.find((item) => item.id === "agg:text");
   assert.deepEqual(aggregation.input_types, ["text", "image"]);
   assert.deepEqual(aggregation.output_types, ["text"]);
@@ -318,4 +322,31 @@ test("管理后台：模型输入/输出类型多选可保存、去重排序并�
     }),
     /output_types/
   );
+});
+
+test("管理后台：模型组可配置价格与计费单位并在模型目录返回", async () => {
+  const { db } = createFakeDb(CONFIG);
+  const env = { ADMIN_TOKEN, DB: db } as unknown as Env;
+
+  const saved = await callAdmin(env, "PUT", "/admin/api/model-groups/" + encodeURIComponent("tier:std"), {
+    group: {
+      alias: "tier:std",
+      name: "标准模型组",
+      modality: "text",
+      kind: "model_group",
+      status: "active",
+      price: "0.25",
+      price_unit: "per_1m_tokens",
+      members: [{ alias: "up1/gpt-a" }, { alias: "up1/gpt-b" }]
+    }
+  });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.data.group.price, "0.25");
+  assert.equal(saved.data.group.price_unit, "per_1m_tokens");
+
+  await callAdmin(env, "PUT", "/admin/api/settings", { model_list_kinds: ["model_group"] });
+  const models = await listModelIds(env);
+  const group = models.find((item) => item.id === "tier:std");
+  assert.equal(group.price, "0.25");
+  assert.equal(group.price_unit, "per_1m_tokens");
 });
