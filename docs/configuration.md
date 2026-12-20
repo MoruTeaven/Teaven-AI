@@ -504,7 +504,7 @@ PROVIDER_SECRET_ALLOWLIST=OPENAI_COMPATIBLE_API_KEY,CLOUDFLARE_API_TOKEN
 | --- | --- |
 | `alias` | 用户调用时填写的组别名，不可与已有模型别名冲突。 |
 | `name` | 显示名（可选）。 |
-| `level` | 分组级别：`advanced` / `standard` / `basic` / `custom`。 |
+| `kind` | 分组种类：`model_group`（模型组，默认）或 `aggregation`（聚合组）。 |
 | `modality` | 组模态，所有成员必须同模态。 |
 | `status` | `active` / `disabled`，未设置视为 active。 |
 | `description` | 分组说明（可选）。 |
@@ -522,7 +522,7 @@ PROVIDER_SECRET_ALLOWLIST=OPENAI_COMPATIBLE_API_KEY,CLOUDFLARE_API_TOKEN
     {
       "alias": "tier:advanced",
       "name": "高级模型组",
-      "level": "advanced",
+      "kind": "model_group",
       "modality": "text",
       "status": "active",
       "price": "0.5",
