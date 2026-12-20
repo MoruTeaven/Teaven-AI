@@ -2812,8 +2812,8 @@ const ADMIN_APP_HTML = `<!doctype html>
       <nav class="nav" id="nav">
         <a href="#dashboard" data-section="dashboard"><i class="ri-dashboard-3-line"></i><span>仪表盘</span></a>
         <a href="#upstreams" data-section="upstreams"><i class="ri-plug-line"></i><span>上游管理</span></a>
-        <a href="#models" data-section="models"><i class="ri-route-line"></i><span>模型管理</span></a>
-        <a href="#model-groups" data-section="model-groups"><i class="ri-stack-line"></i><span>模型分组</span></a>
+        <a href="#model-groups" data-section="model-groups"><i class="ri-stack-line"></i><span>模型组</span></a>
+        <a href="#aggregation-groups" data-section="aggregation-groups"><i class="ri-git-merge-line"></i><span>聚合组</span></a>
         <a href="#users" data-section="users"><i class="ri-user-settings-line"></i><span>用户管理</span></a>
         <a href="#usage" data-section="usage"><i class="ri-bar-chart-box-line"></i><span>模型用量</span></a>
         <a href="#tasks" data-section="tasks"><i class="ri-time-line"></i><span>任务管理</span></a>
@@ -2861,7 +2861,7 @@ const ADMIN_APP_HTML = `<!doctype html>
             <div class="card-head">
               <div>
                 <h3>上游列表</h3>
-                <p class="subtitle">先配置上游的类型和凭证，再到模型管理里把模型添加到上游（也可在上游卡片「拉取模型」一键添加）。</p>
+                <p class="subtitle">先配置上游的类型和凭证，再在上游卡片「查看」详情页里添加/编辑模型（也可「拉取模型」一键添加）。</p>
               </div>
               <button id="open-upstream-modal" type="button">添加上游</button>
             </div>
@@ -2870,49 +2870,37 @@ const ADMIN_APP_HTML = `<!doctype html>
         </div>
       </section>
 
-      <section id="models" class="section">
-        <div class="grid">
-          <div class="card span-12">
-            <div class="card-head">
-              <div>
-                <h3>模型列表</h3>
-                <p class="subtitle">模型挂载到已有上游下，继承上游的插件、域名和 API Key。</p>
-              </div>
-              <button id="open-model-modal" type="button">添加模型</button>
-            </div>
-            <div id="models-list" class="entity-grid"></div>
-          </div>
-          <div class="card span-12">
-            <div class="card-head"><h3>管理员启用的模型</h3><p class="subtitle">以标签形式展示所有状态为「启用」的模型；用户中心仅能选择这些模型。</p></div>
-            <div id="admin-enabled-models" class="badge-list"></div>
-          </div>
-          <div class="card span-12">
-            <h3>模型 JSON 编辑器</h3>
-            <textarea id="model-json" spellcheck="false"></textarea>
-            <div class="actions" style="margin-top: 12px;"><button id="save-model-json" type="button">保存 JSON 模型</button><button id="reset-models" class="danger" type="button">重置模型配置</button></div>
-          </div>
-          <div class="card span-12">
-            <h3>模型详情</h3>
-            <div id="model-detail-content" class="stack"><div class="empty">点击模型列表中的“查看”显示模型信息。</div></div>
-            <pre id="model-detail-json" class="json-view" style="margin-top: 14px; display: none;"></pre>
-          </div>
-        </div>
-      </section>
+
 
       <section id="model-groups" class="section">
         <div class="grid">
           <div class="card span-12">
             <div class="card-head">
               <div>
-                <h3>模型分组</h3>
-                <p class="subtitle">把多个模型组合成一个别名，调用时按权重随机挑选；失败自动回退到指定成员。用户使用组别名调用，响应里也返回组别名，但用量记录会保留实际模型，便于通过 request_id 排查。</p>
+                <h3>模型组</h3>
+                <p class="subtitle">把多个不同模型组合成一个对外别名（如 tier:advanced），调用时按权重随机挑选成员，失败自动回退。成员只能是裸模型；响应 model 返回组别名，actual_model 返回实际命中的裸模型名。</p>
               </div>
               <div class="actions" style="gap: 8px;">
                 <button id="init-default-groups" class="secondary" type="button">初始化默认三组</button>
-                <button id="open-group-modal" type="button">添加分组</button>
+                <button id="open-group-modal" type="button">添加模型组</button>
               </div>
             </div>
             <div id="model-groups-list" class="entity-grid"></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="aggregation-groups" class="section">
+        <div class="grid">
+          <div class="card span-12">
+            <div class="card-head">
+              <div>
+                <h3>聚合组</h3>
+                <p class="subtitle">透明路由入口，可聚合模型组或裸模型，用于同一模型多上游/多模型组路由。按权重挑选成员；对外不返回聚合组自身别名，返回实际命中的模型组别名或裸模型名。</p>
+              </div>
+              <button id="open-aggregation-modal" type="button">添加聚合组</button>
+            </div>
+            <div id="aggregation-groups-list" class="entity-grid"></div>
           </div>
         </div>
       </section>
@@ -2962,6 +2950,9 @@ const ADMIN_APP_HTML = `<!doctype html>
           <div class="card span-6"><h3>当前网关配置</h3><pre id="current-config" class="json-view">正在加载...</pre></div>
           <div class="card span-6"><h3>接口调用示例</h3><pre id="example-request" class="json-view">正在加载...</pre></div>
           <div class="card span-12"><h3>模型配置 JSON 校验器</h3><textarea id="config-json" spellcheck="false"></textarea><div class="actions" style="margin-top: 12px;"><button id="fill-current-config" class="secondary" type="button">填入当前配置</button><button id="validate-config" type="button">校验</button></div><pre id="config-output" class="json-view" style="margin-top: 12px;">尚未执行校验。</pre></div>
+          <div class="card span-12"><h3>模型配置 JSON 编辑器</h3><p class="subtitle">直接编辑模型配置；模型与分组均在各自上游详情页、模型组/聚合组页面中维护，此处用于高级编辑与恢复。</p><textarea id="model-json" spellcheck="false"></textarea><div class="actions" style="margin-top: 12px;"><button id="save-model-json" type="button">保存 JSON 模型</button><button id="reset-models" class="danger" type="button">重置模型配置</button></div></div>
+          <div class="card span-12"><h3>管理员启用的模型</h3><p class="subtitle">以标签形式展示所有状态为「启用」的模型；用户中心仅能选择这些模型。</p><div id="admin-enabled-models" class="badge-list"></div></div>
+          <div class="card span-12"><h3>模型详情</h3><div id="model-detail-content" class="stack"><div class="empty">点击上游详情页模型行的“查看”显示模型信息。</div></div><pre id="model-detail-json" class="json-view" style="margin-top: 14px; display: none;"></pre></div>
         </div>
       </section>
       <section id="settings" class="section">
@@ -3021,7 +3012,10 @@ const ADMIN_APP_HTML = `<!doctype html>
             <div class="eyebrow">上游详情</div>
             <h3 id="upstream-view-title">查看上游</h3>
           </div>
-          <button class="secondary compact" type="button" data-modal-close>关闭</button>
+          <div class="actions" style="gap: 8px;">
+            <button id="add-model-in-upstream" class="secondary compact" type="button">添加模型</button>
+            <button class="secondary compact" type="button" data-modal-close>关闭</button>
+          </div>
         </div>
         <div id="upstream-view-content" class="stack"></div>
         <pre id="upstream-view-json" class="json-view" style="margin-top: 14px;"></pre>
@@ -3175,7 +3169,7 @@ const ADMIN_APP_HTML = `<!doctype html>
   <script>
     (function () {
       var state = { overview: null, config: null, models: [], selectedModelAlias: null, editingModelAlias: null, modelGroups: [], editingGroupAlias: null, upstreamModelsModalId: null, users: [], apiKeys: [], usage: null, tasks: [] };
-      var titles = { dashboard: '仪表盘', upstreams: '上游管理', models: '模型管理', 'model-groups': '模型分组', users: '用户管理', usage: '模型用量', tasks: '任务管理', config: '配置工具', settings: '站点设置' };
+      var titles = { dashboard: '仪表盘', upstreams: '上游管理', 'model-groups': '模型组', 'aggregation-groups': '聚合组', users: '用户管理', usage: '模型用量', tasks: '任务管理', config: '配置工具', settings: '站点设置' };
       var statusEl = document.getElementById('status');
       var lastAutoRefreshAt = Date.now();
       var writeInFlight = false;
@@ -3224,7 +3218,6 @@ const ADMIN_APP_HTML = `<!doctype html>
         });
       }
       document.getElementById('open-upstream-modal').addEventListener('click', function () { resetUpstreamForm(); openModal('upstream-modal', 'upstream-modal-title', '添加上游'); });
-      document.getElementById('open-model-modal').addEventListener('click', function () { resetModelForm(); openModal('model-modal', 'model-modal-title', '添加模型'); });
       document.getElementById('open-user-modal').addEventListener('click', function () { resetUserForm(); openModal('user-modal', 'user-modal-title', '添加用户'); });
       document.getElementById('save-model-form').addEventListener('click', function () { runWrite(this, saveModelFromForm); });
       document.getElementById('model-modality').addEventListener('change', function () { toggleImageModeField(this.value); toggleImageSizesSection(this.value); toggleStreamField(this.value); });
@@ -3237,19 +3230,29 @@ const ADMIN_APP_HTML = `<!doctype html>
       });
       document.getElementById('save-model-json').addEventListener('click', function () { runWrite(this, saveModelFromJson); });
       document.getElementById('reset-models').addEventListener('click', function () { runWrite(this, resetModels); });
-      document.getElementById('open-group-modal').addEventListener('click', function () { resetGroupForm(); openModal('model-group-modal', 'model-group-modal-title', '添加分组'); });
+      document.getElementById('open-group-modal').addEventListener('click', function () { resetGroupForm('model_group'); openModal('model-group-modal', 'model-group-modal-title', '添加模型组'); });
+      document.getElementById('open-aggregation-modal').addEventListener('click', function () { resetGroupForm('aggregation'); openModal('model-group-modal', 'model-group-modal-title', '添加聚合组'); });
       document.getElementById('init-default-groups').addEventListener('click', function () { runWrite(this, initDefaultGroups); });
       document.getElementById('save-group-form').addEventListener('click', function () { runWrite(this, saveGroupFromForm); });
       document.getElementById('group-add-member').addEventListener('click', function () { appendGroupMemberRow({ alias: '', weight: 1 }); refreshGroupFallbackOptions(); });
       document.getElementById('group-modality').addEventListener('change', function () { refreshGroupMemberOptions(); refreshGroupFallbackOptions(); });
       document.getElementById('group-kind').addEventListener('change', function () { refreshGroupMemberOptions(); refreshGroupFallbackOptions(); });
       document.getElementById('model-groups-list').addEventListener('click', handleGroupAction);
+      document.getElementById('aggregation-groups-list').addEventListener('click', handleGroupAction);
+      document.getElementById('upstream-view-content').addEventListener('click', handleModelAction);
       document.getElementById('group-members').addEventListener('click', function (event) {
         var remove = event.target.closest('[data-group-member-remove]');
         if (!remove) return;
         var row = remove.closest('[data-group-member-row]');
         if (row) row.remove();
         refreshGroupFallbackOptions();
+      });
+      document.getElementById('add-model-in-upstream').addEventListener('click', function () {
+        closeModal('upstream-view-modal');
+        resetModelForm();
+        var select = document.getElementById('model-upstream-select');
+        if (state.viewingUpstreamId && select) select.value = state.viewingUpstreamId;
+        openModal('model-modal', 'model-modal-title', '添加模型');
       });
       document.getElementById('save-upstream-form').addEventListener('click', function () { runWrite(this, saveUpstreamFromForm); });
       document.getElementById('reset-upstream-form').addEventListener('click', resetUpstreamForm);
@@ -3266,7 +3269,6 @@ const ADMIN_APP_HTML = `<!doctype html>
       document.getElementById('validate-config').addEventListener('click', validateConfig);
       document.getElementById('save-settings').addEventListener('click', function () { runWrite(this, saveSettings); });
       document.getElementById('clear-settings').addEventListener('click', function () { runWrite(this, clearSettings); });
-      document.getElementById('models-list').addEventListener('click', handleModelAction);
       document.getElementById('upstreams-list').addEventListener('click', handleUpstreamAction);
       document.getElementById('users-list').addEventListener('click', handleUserAction);
       document.getElementById('keys-list').addEventListener('click', handleKeyAction);
@@ -3385,35 +3387,14 @@ const ADMIN_APP_HTML = `<!doctype html>
       }
 
       function renderModels() {
-        var list = document.getElementById('models-list');
+        // 模型卡片已移入各上游详情页；这里只维护仍需要的公共控件
         var enabledStrip = document.getElementById('admin-enabled-models');
         var activeModels = (state.models || []).filter(function (m) { return (m.status || 'active') === 'active'; });
         if (enabledStrip) enabledStrip.innerHTML = activeModels.length ? activeModels.map(function (m) { return '<span class="badge ok">' + esc(m.alias) + ' · ' + esc(modalityText(m.modality)) + '</span>'; }).join('') : '<span class="status">暂无启用的模型。</span>';
-        var providers = (state.overview && state.overview.providers) || [];
-        var modelUpstreams = document.getElementById('model-upstreams');
-        if (modelUpstreams) modelUpstreams.innerHTML = renderUpstreams((state.overview && state.overview.upstreams) || []);
         populateUpstreamSelect();
         populatePluginSelect();
-        list.innerHTML = state.models.length ? state.models.map(function (model) {
-          var routes = (model.routes || []).map(function (route) {
-            var plugin = findProvider(providers, route.plugin_id);
-            return '<div><span class="badge">' + esc((route.upstream_name || route.upstream_id || '未配置') + ' / ' + route.provider_model) + '</span><span class="badge">' + esc(plugin ? plugin.name : route.plugin_id) + '</span><span class="badge ' + (route.credential_configured ? 'ok' : 'danger') + '">' + (route.credential_configured ? 'Key 已配置' : '缺少 Key') + '</span><span class="badge ' + statusClass(route.status) + '">' + esc(statusText(route.status)) + '</span></div>';
-          }).join('') || '<span class="status">暂无路由</span>';
-          return '<article class="entity-card">' +
-            '<header><div class="entity-title"><code>' + esc(model.alias) + '</code><div class="status">上游路由 ' + esc((model.routes || []).length) + ' 条</div></div><span class="badge ' + statusClass(model.status) + '">' + esc(statusText(model.status)) + '</span></header>' +
-            '<div class="entity-meta">' +
-              '<div class="entity-row"><span>类型</span><strong>' + esc(modelTypeText(model.model_type)) + '</strong></div>' +
-              '<div class="entity-row"><span>思考链</span><strong>' + esc(reasoningTypeText(model.reasoning_type)) + '</strong></div>' +
-              '<div class="entity-row"><span>模态</span><strong>' + esc(modalityText(model.modality)) + '</strong></div>' +
-              (model.modality === 'image' ? '<div class="entity-row"><span>图片模式</span><strong>' + esc(imageModeText(model.image_mode)) + '</strong></div>' : '') +
-              '<div class="entity-row"><span>流式</span><strong>' + (model.supports_stream !== false ? '支持' : '不支持') + '</strong></div>' +
-              '<div class="entity-row"><span>价格</span><strong>' + priceText(model.price, model.price_unit) + '</strong></div>' +
-              '<div class="entity-row"><span>路由</span><div>' + routes + '</div></div>' +
-            '</div>' +
-            '<div class="actions entity-actions"><button type="button" class="secondary compact" data-model-view="' + esc(model.alias) + '">查看</button><button type="button" class="secondary compact" data-model-edit="' + esc(model.alias) + '">编辑</button><button type="button" class="danger compact" data-model-delete="' + esc(model.alias) + '">删除</button></div>' +
-          '</article>';
-        }).join('') : '<div class="empty">暂无模型。</div>';
-        if (state.models[0] && !document.getElementById('model-json').value.trim()) fillModelEditor(state.models[0].alias, false);
+        var modelJson = document.getElementById('model-json');
+        if (modelJson && state.models[0] && !modelJson.value.trim()) fillModelEditor(state.models[0].alias, false);
         renderModelDetail();
       }
 
@@ -3763,17 +3744,26 @@ const ADMIN_APP_HTML = `<!doctype html>
         return level === 'advanced' ? 'ok' : level === 'standard' ? 'warn' : level === 'basic' ? 'muted' : '';
       }
       function renderModelGroups() {
-        var list = document.getElementById('model-groups-list');
         var groups = state.modelGroups || [];
+        var modelGroups = groups.filter(function (g) { return (g.kind || 'model_group') === 'model_group'; });
+        var aggregations = groups.filter(function (g) { return g.kind === 'aggregation'; });
+        renderGroupList('model-groups-list', modelGroups, '尚未配置模型组。点击「添加模型组」创建；「初始化默认三组」可一键创建高级/标准/基础骨架。');
+        renderGroupList('aggregation-groups-list', aggregations, '尚未配置聚合组。点击「添加聚合组」创建透明路由，可聚合模型组或裸模型。');
+      }
+
+      function renderGroupList(listId, groups, emptyText) {
+        var list = document.getElementById(listId);
+        if (!list) return;
         if (!groups.length) {
-          list.innerHTML = '<div class="empty">尚未配置模型分组。点击「初始化默认三组」可一键创建高级/标准/基础三组骨架。</div>';
+          list.innerHTML = '<div class="empty">' + esc(emptyText) + '</div>';
           return;
         }
         list.innerHTML = groups.map(function (group) {
           var memberBadges = group.members.map(function (m) {
             var weightText = m.weight !== undefined && m.weight !== 1 ? ' ×' + esc(String(m.weight)) : '';
-            var unavailable = m.available === false ? ' style="opacity:0.5; text-decoration: line-through;" title="模型不存在或已禁用"' : '';
-            return '<span class="badge"' + unavailable + '>' + esc(m.alias) + weightText + '</span>';
+            var unavailable = m.available === false ? ' style="opacity:0.5; text-decoration: line-through;" title="模型或模型组不存在/已禁用"' : '';
+            var kindText = m.is_group ? '（模型组）' : '';
+            return '<span class="badge"' + unavailable + '>' + esc(m.alias) + kindText + weightText + '</span>';
           }).join('');
           var fallbackText = group.fallback_member_alias ? '回退 ' + esc(group.fallback_member_alias) : '无回退';
           return '<article class="entity-card">' +
@@ -3793,13 +3783,13 @@ const ADMIN_APP_HTML = `<!doctype html>
         }).join('');
       }
 
-      function resetGroupForm() {
+      function resetGroupForm(defaultKind) {
         state.editingGroupAlias = null;
         document.getElementById('group-alias').value = '';
         document.getElementById('group-alias').disabled = false;
         document.getElementById('group-name').value = '';
         document.getElementById('group-level').value = 'advanced';
-        document.getElementById('group-kind').value = 'model_group';
+        document.getElementById('group-kind').value = defaultKind || 'model_group';
         document.getElementById('group-modality').value = 'text';
         document.getElementById('group-status').value = 'active';
         document.getElementById('group-description').value = '';
@@ -4323,9 +4313,9 @@ const ADMIN_APP_HTML = `<!doctype html>
 
       async function handleModelAction(event) {
         var view = event.target.closest('[data-model-view]'); var edit = event.target.closest('[data-model-edit]'); var del = event.target.closest('[data-model-delete]');
-        if (view) { viewModel(view.getAttribute('data-model-view')); return; }
-        if (edit) { fillModelEditor(edit.getAttribute('data-model-edit'), true); openModal('model-modal', 'model-modal-title', '编辑模型'); }
-        if (del && confirm('确定删除模型 ' + del.getAttribute('data-model-delete') + '？')) { runWrite(del, async function () { await api('/admin/api/models/' + encodeURIComponent(del.getAttribute('data-model-delete')), { method: 'DELETE' }); await loadAll(); }); }
+        if (view) { closeModal('upstream-view-modal'); viewModel(view.getAttribute('data-model-view')); return; }
+        if (edit) { closeModal('upstream-view-modal'); fillModelEditor(edit.getAttribute('data-model-edit'), true); openModal('model-modal', 'model-modal-title', '编辑模型'); }
+        if (del && confirm('确定删除模型 ' + del.getAttribute('data-model-delete') + '？')) { runWrite(del, async function () { await api('/admin/api/models/' + encodeURIComponent(del.getAttribute('data-model-delete')), { method: 'DELETE' }); await loadAll(); if (state.viewingUpstreamId) viewUpstream(state.viewingUpstreamId); }); }
       }
 
       async function handleUpstreamAction(event) {
@@ -4358,7 +4348,7 @@ const ADMIN_APP_HTML = `<!doctype html>
       }
 
       function fillModelEditor(alias, editing) { var model = state.models.find(function (item) { return item.alias === alias; }); if (!model) return; state.editingModelAlias = editing ? alias : null; var route = model.routes && model.routes[0] ? model.routes[0] : {}; document.getElementById('model-json').value = JSON.stringify(toModelInput(model), null, 2); document.getElementById('model-alias').value = model.alias; document.getElementById('model-modality').value = model.modality; document.getElementById('model-type').value = model.model_type || 'ai'; document.getElementById('model-reasoning-type').value = model.reasoning_type || 'standard'; toggleImageModeField(model.modality); toggleImageSizesSection(model.modality); toggleStreamField(model.modality); document.getElementById('model-image-mode').value = model.image_mode || 'text-to-image'; document.getElementById('model-watermark').value = model.watermark === true ? 'true' : model.watermark === false ? 'false' : ''; document.getElementById('model-status').value = model.status; document.getElementById('model-stream').value = String(model.supports_stream !== false); var select = document.getElementById('model-upstream-select'); if (select.options.length > 1) { select.value = route.upstream_id || ''; } document.getElementById('route-provider-model').value = route.provider_model || ''; document.getElementById('route-priority').value = route.priority || 1; document.getElementById('model-price').value = model.price || ''; document.getElementById('model-price-unit').value = model.price_unit || 'per_1m_tokens'; document.getElementById('model-custom-fields').value = model.custom_fields ? JSON.stringify(model.custom_fields, null, 2) : ''; document.getElementById('image-sizes-list').innerHTML = ''; if (model.modality === 'image' && model.supported_image_sizes) { model.supported_image_sizes.forEach(function (preset) { appendImageSizeRow(preset); }); } }
-      function viewModel(alias) { state.selectedModelAlias = alias; renderModelDetail(); setStatus('正在查看模型：' + alias, 'ok'); }
+      function viewModel(alias) { state.selectedModelAlias = alias; renderModelDetail(); showSection('config'); setStatus('正在查看模型：' + alias + '（模型详情见「配置工具」）', 'ok'); }
       function toModelInput(model) { var route = model.routes && model.routes[0] ? model.routes[0] : {}; return { original_alias: model.alias, upstream_id: route.upstream_id, alias: model.alias, provider_model: route.provider_model, modality: model.modality, model_type: model.model_type || 'ai', reasoning_type: model.reasoning_type || 'standard', supports_stream: model.supports_stream, image_mode: model.image_mode || null, supported_image_sizes: model.supported_image_sizes || null, watermark: model.watermark ?? null, status: model.status, priority: route.priority, weight: route.weight, price: model.price || '', price_unit: model.price_unit || '', custom_fields: model.custom_fields || null }; }
       function fillUpstreamEditor(id) {
         var upstreams = (state.overview && state.overview.upstreams) || [];
@@ -4374,7 +4364,7 @@ const ADMIN_APP_HTML = `<!doctype html>
         renderUpstreamDynamicFields(upstream);
         renderCredentialsList(upstream.credentials || []);
       }
-      function viewUpstream(id) { var upstream = findOverviewUpstream(id); if (!upstream) { setStatus('未找到上游：' + id, 'error'); return; } var raw = findConfigUpstream(id) || upstream; var name = upstream.name || upstream.id; document.getElementById('upstream-view-title').textContent = '查看上游：' + name; document.getElementById('upstream-view-content').innerHTML = renderUpstreamDetail(upstream, raw); document.getElementById('upstream-view-json').textContent = JSON.stringify(toUpstreamDetailJson(upstream, raw), null, 2); openModal('upstream-view-modal', 'upstream-view-title', '查看上游：' + name); }
+      function viewUpstream(id) { var upstream = findOverviewUpstream(id); if (!upstream) { setStatus('未找到上游：' + id, 'error'); return; } var raw = findConfigUpstream(id) || upstream; var name = upstream.name || upstream.id; state.viewingUpstreamId = id; document.getElementById('upstream-view-title').textContent = '查看上游：' + name; document.getElementById('upstream-view-content').innerHTML = renderUpstreamDetail(upstream, raw); document.getElementById('upstream-view-json').textContent = JSON.stringify(toUpstreamDetailJson(upstream, raw), null, 2); openModal('upstream-view-modal', 'upstream-view-title', '查看上游：' + name); }
 
       // ── 一键拉取模型 ──
       function openUpstreamModelsModal(id) {
@@ -4465,7 +4455,7 @@ const ADMIN_APP_HTML = `<!doctype html>
           setStatus('添加失败：' + (error.message || String(error)), 'error');
         }
       }
-      function renderUpstreamDetail(upstream, raw) { var providers = (state.overview && state.overview.providers) || []; var plugin = findProvider(providers, upstream.plugin_id); var models = (raw && raw.models) || upstream.models || []; var modelRows = models.length ? models.map(function (model) { return '<tr><td><code>' + esc(model.alias) + '</code></td><td><code>' + esc(model.provider_model) + '</code></td><td>' + esc(modalityText(model.modality)) + '</td><td>' + (model.modality === 'image' ? esc(imageModeText(model.image_mode)) : '-') + '</td><td><span class="badge ' + statusClass(model.status || 'active') + '">' + esc(statusText(model.status || 'active')) + '</span></td><td>' + (model.supports_stream !== false ? '支持' : '不支持') + '</td><td>' + esc(model.priority == null ? '未设置' : model.priority) + '</td><td>' + esc(model.weight == null ? '未设置' : model.weight) + '</td><td>' + priceText(model.price, model.price_unit) + '</td></tr>'; }).join('') : '<tr><td colspan="9" class="empty">暂无模型。</td></tr>'; var credentials = upstream.credentials || []; var credRows = credentials.length ? credentials.map(function (cred) { var limits = Array.isArray(cred.limits) ? cred.limits : []; var limitText = limits.length ? limits.map(function (l) { return windowText(l.window) + '：' + (l.max_requests == null ? '∞ req' : (l.max_requests + ' req')) + ' / ' + (l.max_tokens == null ? '∞ tok' : (l.max_tokens + ' tok')); }).join('；') : '无限制'; return '<tr><td><code>' + esc(cred.id) + '</code>' + (cred.label ? '<br><span class="muted">' + esc(cred.label) + '</span>' : '') + '</td><td><code>' + esc(cred.credential_id || '未配置') + '</code><br><span class="badge ' + (cred.credential_configured ? 'ok' : 'danger') + '">' + (cred.credential_configured ? '已配置' : '缺少') + '</span></td><td>' + esc(cred.weight == null ? 1 : cred.weight) + '</td><td><span class="badge ' + statusClass(cred.status || 'active') + '">' + esc(statusText(cred.status || 'active')) + '</span></td><td style="font-size:12px;">' + esc(limitText) + '</td></tr>'; }).join('') : '<tr><td colspan="5" class="empty">未配置多凭证池，使用上方默认 API Key。</td></tr>'; return '<div class="entity-meta">' +
+      function renderUpstreamDetail(upstream, raw) { var providers = (state.overview && state.overview.providers) || []; var plugin = findProvider(providers, upstream.plugin_id); var models = (raw && raw.models) || upstream.models || []; var modelRows = models.length ? models.map(function (model) { return '<tr><td><code>' + esc(model.alias) + '</code></td><td><code>' + esc(model.provider_model) + '</code></td><td>' + esc(modalityText(model.modality)) + '</td><td>' + (model.modality === 'image' ? esc(imageModeText(model.image_mode)) : '-') + '</td><td><span class="badge ' + statusClass(model.status || 'active') + '">' + esc(statusText(model.status || 'active')) + '</span></td><td>' + (model.supports_stream !== false ? '支持' : '不支持') + '</td><td>' + esc(model.priority == null ? '未设置' : model.priority) + '</td><td>' + esc(model.weight == null ? '未设置' : model.weight) + '</td><td>' + priceText(model.price, model.price_unit) + '</td><td><div class="actions" style="gap:4px;"><button type="button" class="secondary compact" data-model-view="' + esc(model.alias) + '">查看</button><button type="button" class="secondary compact" data-model-edit="' + esc(model.alias) + '">编辑</button><button type="button" class="danger compact" data-model-delete="' + esc(model.alias) + '">删除</button></div></td></tr>'; }).join('') : '<tr><td colspan="10" class="empty">暂无模型。</td></tr>'; var credentials = upstream.credentials || []; var credRows = credentials.length ? credentials.map(function (cred) { var limits = Array.isArray(cred.limits) ? cred.limits : []; var limitText = limits.length ? limits.map(function (l) { return windowText(l.window) + '：' + (l.max_requests == null ? '∞ req' : (l.max_requests + ' req')) + ' / ' + (l.max_tokens == null ? '∞ tok' : (l.max_tokens + ' tok')); }).join('；') : '无限制'; return '<tr><td><code>' + esc(cred.id) + '</code>' + (cred.label ? '<br><span class="muted">' + esc(cred.label) + '</span>' : '') + '</td><td><code>' + esc(cred.credential_id || '未配置') + '</code><br><span class="badge ' + (cred.credential_configured ? 'ok' : 'danger') + '">' + (cred.credential_configured ? '已配置' : '缺少') + '</span></td><td>' + esc(cred.weight == null ? 1 : cred.weight) + '</td><td><span class="badge ' + statusClass(cred.status || 'active') + '">' + esc(statusText(cred.status || 'active')) + '</span></td><td style="font-size:12px;">' + esc(limitText) + '</td></tr>'; }).join('') : '<tr><td colspan="5" class="empty">未配置多凭证池，使用上方默认 API Key。</td></tr>'; return '<div class="entity-meta">' +
           '<div class="entity-row"><span>ID</span><code>' + esc(upstream.id) + '</code></div>' +
           '<div class="entity-row"><span>名称</span><strong>' + esc(upstream.name || upstream.id) + '</strong></div>' +
           '<div class="entity-row"><span>类型</span><strong>' + esc(plugin ? plugin.name : upstream.plugin_id) + '</strong></div>' +
@@ -4479,7 +4469,7 @@ const ADMIN_APP_HTML = `<!doctype html>
           '<div class="entity-row"><span>活跃路由</span><strong>' + esc(upstream.routes_active == null ? 0 : upstream.routes_active) + '</strong></div>' +
         '</div>' +
         '<div><h3>多凭证池</h3><div class="table-wrap"><table><thead><tr><th>跟踪 ID</th><th>API Key</th><th>权重</th><th>状态</th><th>配额上限</th></tr></thead><tbody>' + credRows + '</tbody></table></div></div>' +
-        '<div><h3>模型明细</h3><div class="table-wrap"><table><thead><tr><th>别名</th><th>上游模型</th><th>模态</th><th>图片模式</th><th>状态</th><th>流式</th><th>优先级</th><th>权重</th><th>价格</th></tr></thead><tbody>' + modelRows + '</tbody></table></div></div>' +
+        '<div><h3>模型明细</h3><div class="table-wrap"><table><thead><tr><th>别名</th><th>上游模型</th><th>模态</th><th>图片模式</th><th>状态</th><th>流式</th><th>优先级</th><th>权重</th><th>价格</th><th>操作</th></tr></thead><tbody>' + modelRows + '</tbody></table></div></div>' +
         '<div class="status">下方 JSON 为当前上游完整配置。<code>credential_ref</code> 字段（<code>' + esc(upstream.id) + ':&lt;credential_id&gt;</code>）会出现在用量记录和异步任务事件中，便于排错。</div>'; }
       function toUpstreamDetailJson(upstream, raw) { return Object.assign({}, raw || {}, { credential_configured: upstream.credential_configured, credentials: upstream.credentials || [], credentials_count: upstream.credentials_count == null ? 0 : upstream.credentials_count, models_total: upstream.models_total, models_active: upstream.models_active, routes_active: upstream.routes_active == null ? 0 : upstream.routes_active }); }
       function findOverviewUpstream(id) { var upstreams = (state.overview && state.overview.upstreams) || []; return upstreams.find(function (item) { return item.id === id; }) || null; }
