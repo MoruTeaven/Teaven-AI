@@ -183,7 +183,15 @@ export interface UpstreamModelConfig {
   priority?: number;
   weight?: number;
   status?: UpstreamModelStatus;
+  /** @deprecated 旧版单一价格；读取时视为输入与输出同价，请改用三档价格 */
   price?: string;
+  /** 输入价格（按 price_unit 计费） */
+  input_price?: string;
+  /** 输出价格（按 price_unit 计费） */
+  output_price?: string;
+  /** 缓存命中价格（按 price_unit 计费） */
+  cache_price?: string;
+  /** 三档价格共用的计费单位 */
   price_unit?: PriceUnit;
   /**
    * 模型级自定义字段：转发到上游时注入请求体。
@@ -267,7 +275,15 @@ export interface ModelConfig {
   /** 支持的图片尺寸列表，仅 modality 为 image 时有效 */
   supported_image_sizes?: ImageSizePreset[];
   status?: ModelStatus;
+  /** @deprecated 旧版单一价格；读取时视为输入与输出同价 */
   price?: string;
+  /** 输入价格（已合并旧版 price） */
+  input_price?: string;
+  /** 输出价格（已合并旧版 price） */
+  output_price?: string;
+  /** 缓存命中价格 */
+  cache_price?: string;
+  /** 三档价格共用的计费单位 */
   price_unit?: PriceUnit;
   /** 模型级自定义字段（与首个路由保持一致，便于后台展示） */
   custom_fields?: Record<string, unknown>;
@@ -329,9 +345,15 @@ export interface ModelGroup {
   kind?: ModelGroupKind;
   /** 失败回退成员别名，必须存在于 members 中 */
   fallback_member_alias?: string;
-  /** 组价格（展示标识用，可选） */
+  /** @deprecated 旧版组单一价格；读取时视为输入与输出同价 */
   price?: string;
-  /** 组计费单位，配合 price 使用 */
+  /** 组输入价格（可选） */
+  input_price?: string;
+  /** 组输出价格（可选） */
+  output_price?: string;
+  /** 组缓存命中价格（可选） */
+  cache_price?: string;
+  /** 组三档价格共用的计费单位 */
   price_unit?: PriceUnit;
   members: ModelGroupMember[];
 }

@@ -9,6 +9,7 @@ import {
   unionModelMediaTypes
 } from "./utils/model-media";
 import { taskRawModelName } from "./utils/model-name";
+import { isValidPriceText, normalizePriceText, resolveModelPrices } from "./utils/model-price";
 import type {
   AsyncTaskRecord,
   CredentialLimit,
@@ -422,12 +423,18 @@ export function listModels(config: GatewayConfig): ModelConfig[] {
       const route = toProviderRoute(upstream, upstreamModel);
       const inputTypes = resolveModelInputTypes(upstreamModel);
       const outputTypes = resolveModelOutputTypes(upstreamModel);
+      const prices = resolveModelPrices(upstreamModel);
       if (existing) {
         existing.routes.push(route);
         existing.supports_stream = existing.supports_stream !== false || upstreamModel.supports_stream !== false;
         existing.supports_async = existing.supports_async !== false || upstreamModel.supports_async !== false;
         existing.input_types = unionModelMediaTypes(existing.input_types, inputTypes);
         existing.output_types = unionModelMediaTypes(existing.output_types, outputTypes);
+        // 同别名多上游时取首个已配置的价格，避免后出现的路由覆盖已展示的价格
+        existing.input_price = existing.input_price ?? prices.input_price ?? undefined;
+        existing.output_price = existing.output_price ?? prices.output_price ?? undefined;
+        existing.cache_price = existing.cache_price ?? prices.cache_price ?? undefined;
+        existing.price_unit = existing.price_unit ?? prices.price_unit ?? undefined;
         if (existing.status === "hidden" && upstreamModel.status !== "hidden") {
           existing.status = upstreamModel.status || "active";
         }
@@ -444,8 +451,10 @@ export function listModels(config: GatewayConfig): ModelConfig[] {
           image_mode: upstreamModel.image_mode,
           supported_image_sizes: upstreamModel.supported_image_sizes,
           status: upstreamModel.status || "active",
-          price: upstreamModel.price,
-          price_unit: upstreamModel.price_unit,
+          input_price: prices.input_price ?? undefined,
+          output_price: prices.output_price ?? undefined,
+          cache_price: prices.cache_price ?? undefined,
+          price_unit: prices.price_unit ?? undefined,
           custom_fields: upstreamModel.custom_fields,
           watermark: upstreamModel.watermark,
           routes: [route]
@@ -592,6 +601,7 @@ export function validateGatewayConfig(config: GatewayConfig): void {
       if (model.reasoning_type !== undefined && !["standard", "reasoning"].includes(model.reasoning_type)) {
         throw new Error(`model ${model.alias} 的 reasoning_type 无效`);
       }
+      validateModelPriceFields(`model ${model.alias}`, model);
       validateCustomFields(`model ${model.alias}`, model.custom_fields);
       if (model.watermark !== undefined && typeof model.watermark !== "boolean") {
         throw new Error(`model ${model.alias} 的 watermark 必须是布尔值`);
@@ -621,6 +631,42 @@ function validateCustomFields(owner: string, value: unknown): void {
   }
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error(`${owner} 的 custom_fields 必须是对象`);
+  }
+}
+
+/**
+ * 三档价格（输入 / 输出 / 缓存）与计费单位校验。
+ * 价格必须是非负十进制数字字符串；未配置允许缺省。
+ */
+function validateModelPriceFields(
+  owner: string,
+  value: {
+    price?: unknown;
+    input_price?: unknown;
+    output_price?: unknown;
+    cache_price?: unknown;
+    price_unit?: unknown;
+  }
+): void {
+  for (const field of ["price", "input_price", "output_price", "cache_price"] as const) {
+    const raw = value[field];
+    if (raw === undefined) {
+      continue;
+    }
+    if (typeof raw !== "string") {
+      throw new Error(`${owner} 的 ${field} 必须是字符串`);
+    }
+    const text = normalizePriceText(raw);
+    if (text === undefined) {
+      throw new Error(`${owner} 的 ${field} 不能为空`);
+    }
+    if (!isValidPriceText(text)) {
+      throw new Error(`${owner} 的 ${field} 必须是非负数字`);
+    }
+  }
+
+  if (value.price_unit !== undefined && !["per_1m_tokens", "per_call"].includes(value.price_unit as string)) {
+    throw new Error(`${owner} 的 price_unit 无效：${String(value.price_unit)}`);
   }
 }
 
@@ -751,13 +797,7 @@ function validateModelGroups(
       throw new Error(`model group ${group.alias} 的 kind 无效：${String(group.kind)}`);
     }
 
-    if (group.price !== undefined && typeof group.price !== "string") {
-      throw new Error(`model group ${group.alias} 的 price 必须是字符串`);
-    }
-
-    if (group.price_unit !== undefined && !["per_1m_tokens", "per_call"].includes(group.price_unit)) {
-      throw new Error(`model group ${group.alias} 的 price_unit 无效：${String(group.price_unit)}`);
-    }
+    validateModelPriceFields(`model group ${group.alias}`, group);
 
     if (!Array.isArray(group.members) || group.members.length === 0) {
       throw new Error(`model group ${group.alias} 必须至少有一个成员`);

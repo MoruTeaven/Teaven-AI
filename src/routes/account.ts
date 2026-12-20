@@ -1774,7 +1774,7 @@ Content-Type: application/json</code></pre></div>
 
           <div class="card span-12 doc-block">
             <div class="card-head"><h3>模型列表</h3></div>
-            <p>获取当前 API Key 可访问的模型列表。返回每条模型的 <code>id</code>、<code>modality</code>（分类）、<code>input_types</code>（可接受的输入类型）、<code>output_types</code>（可产出的输出类型）、<code>architecture</code>（兼容 OpenRouter 的能力结构）、<code>price</code>（价格）、<code>price_unit</code>（计费单位）。支持按分类筛选：<code>text</code>（文本）、<code>image</code>（图片）、<code>audio</code>（音频）、<code>video</code>（视频）、<code>file</code>（文件）。不传 <code>modality</code> 则返回全部模型。价格为 <code>null</code> 表示模型或分组未设定价格。</p>
+            <p>获取当前 API Key 可访问的模型列表。返回每条模型的 <code>id</code>、<code>modality</code>（分类）、<code>input_types</code>（可接受的输入类型）、<code>output_types</code>（可产出的输出类型）、<code>architecture</code>（兼容 OpenRouter 的能力结构）、<code>input_price</code> / <code>output_price</code> / <code>cache_price</code>（输入、输出、缓存三档价格）、<code>price_unit</code>（计费单位）。支持按分类筛选：<code>text</code>（文本）、<code>image</code>（图片）、<code>audio</code>（音频）、<code>video</code>（视频）、<code>file</code>（文件）。不传 <code>modality</code> 则返回全部模型。价格为 <code>null</code> 表示模型或分组未设定该项价格。</p>
             <div class="code-card"><pre><code id="listModelsExample"></code></pre></div>
             <table>
               <thead><tr><th>参数</th><th>类型</th><th>必填</th><th>说明</th></tr></thead>
@@ -1793,8 +1793,10 @@ Content-Type: application/json</code></pre></div>
                 <tr><td><code>input_types</code></td><td>string[]</td><td>模型可接受的输入类型，可多选：<code>text</code>、<code>image</code>、<code>audio</code>、<code>video</code>、<code>file</code>。模型组取其成员并集。</td></tr>
                 <tr><td><code>output_types</code></td><td>string[]</td><td>模型可产出的输出类型，可多选：<code>text</code>、<code>image</code>、<code>audio</code>、<code>video</code>、<code>file</code>。模型组取其成员并集。</td></tr>
                 <tr><td><code>architecture</code></td><td>object</td><td>兼容 OpenRouter 的能力结构：<code>modality</code>（如 <code>text+image-&gt;text</code>）、<code>input_modalities</code>、<code>output_modalities</code>。</td></tr>
-                <tr><td><code>price</code></td><td>string | null</td><td>价格数值，未设定时为 <code>null</code>。</td></tr>
-                <tr><td><code>price_unit</code></td><td>string | null</td><td>计费单位：<code>per_1m_tokens</code>（每百万 Token）或 <code>per_call</code>（每次调用），未设定时为 <code>null</code>。</td></tr>
+                <tr><td><code>input_price</code></td><td>string | null</td><td>输入价格（提示词 / 输入 Token），未设定时为 <code>null</code>。</td></tr>
+                <tr><td><code>output_price</code></td><td>string | null</td><td>输出价格（生成内容 / 输出 Token），未设定时为 <code>null</code>。</td></tr>
+                <tr><td><code>cache_price</code></td><td>string | null</td><td>缓存命中价格（缓存输入 Token），未设定时为 <code>null</code>。</td></tr>
+                <tr><td><code>price_unit</code></td><td>string | null</td><td>三档价格共用的计费单位：<code>per_1m_tokens</code>（每百万 Token）或 <code>per_call</code>（每次调用），未设定时为 <code>null</code>。</td></tr>
               </tbody>
             </table>
           </div>
@@ -2054,7 +2056,8 @@ Content-Type: application/json</code></pre></div>
         var imageModeBadge = (model.modality === 'image' && model.image_mode) ? '<span class="badge">' + escapeHtml(imageModeText(model.image_mode)) + '</span>' : '';
         var inputMeta = '<span class="badge">输入：' + escapeHtml(mediaTypesText(model.input_types)) + '</span>';
         var outputMeta = '<span class="badge">输出：' + escapeHtml(mediaTypesText(model.output_types)) + '</span>';
-        $('#testModelMeta').innerHTML = '<span class="badge ok">' + escapeHtml(modalityText(model.modality)) + '</span>' + inputMeta + outputMeta + imageModeBadge + '<span class="badge ' + (isText && model.supports_stream ? 'ok' : '') + '">流式：' + (isText && model.supports_stream ? '支持' : '不适用') + '</span><span class="badge ' + (!isText && model.supports_async ? 'ok' : '') + '">异步：' + (!isText && model.supports_async ? '支持' : (isText ? '不适用' : '未声明')) + '</span>';
+        var priceMeta = '<span class="badge">价格：' + escapeHtml(pricesText(model.prices)) + '</span>';
+        $('#testModelMeta').innerHTML = '<span class="badge ok">' + escapeHtml(modalityText(model.modality)) + '</span>' + inputMeta + outputMeta + priceMeta + imageModeBadge + '<span class="badge ' + (isText && model.supports_stream ? 'ok' : '') + '">流式：' + (isText && model.supports_stream ? '支持' : '不适用') + '</span><span class="badge ' + (!isText && model.supports_async ? 'ok' : '') + '">异步：' + (!isText && model.supports_async ? '支持' : (isText ? '不适用' : '未声明')) + '</span>';
         $('#testModeLabel').style.display = isText ? 'block' : 'none';
         $('#testInputJsonLabel').style.display = isText ? 'none' : 'block';
         $('#testTaskOptions').style.display = isText ? 'none' : 'grid';
@@ -2090,6 +2093,16 @@ Content-Type: application/json</code></pre></div>
 
       function mediaTypesText(values) {
         return Array.isArray(values) && values.length ? values.map(modalityText).join(' / ') : '未配置';
+      }
+
+      function pricesText(prices) {
+        if (!prices) return '未配置';
+        var unit = prices.price_unit === 'per_call' ? ' 元 / 次' : ' 元 / 1M Token';
+        var parts = [];
+        if (prices.input_price) parts.push('输入 ' + prices.input_price);
+        if (prices.output_price) parts.push('输出 ' + prices.output_price);
+        if (prices.cache_price) parts.push('缓存 ' + prices.cache_price);
+        return parts.length ? parts.join(' / ') + unit : '未配置';
       }
 
       function imageModeText(value) {
@@ -2501,12 +2514,12 @@ Content-Type: application/json</code></pre></div>
         '# 只返回图片模型',
         'GET ' + origin + '/v1/models?modality=image',
         '',
-        '# 响应示例（含 modality、price）：',
+        '# 响应示例（含 modality、三档价格）：',
         JSON.stringify({
           object: 'list',
           data: [
-            { id: 'gpt-4o-mini', object: 'model', owned_by: 'teaven', modality: 'text', price: '0.15', price_unit: 'per_1m_tokens' },
-            { id: 'image-basic', object: 'model', owned_by: 'teaven', modality: 'image', price: '0.02', price_unit: 'per_call' }
+            { id: 'gpt-4o-mini', object: 'model', owned_by: 'teaven', modality: 'text', input_price: '0.15', output_price: '0.6', cache_price: '0.075', price_unit: 'per_1m_tokens' },
+            { id: 'image-basic', object: 'model', owned_by: 'teaven', modality: 'image', input_price: '0.02', output_price: '0.02', cache_price: null, price_unit: 'per_call' }
           ]
         }, null, 2)
       ].join('\n');

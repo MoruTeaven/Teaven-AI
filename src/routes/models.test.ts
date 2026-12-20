@@ -73,6 +73,10 @@ const CONFIG = {
           modality: "text",
           input_types: ["text", "image"],
           output_types: ["text"],
+          input_price: "2",
+          output_price: "8",
+          cache_price: "0.5",
+          price_unit: "per_1m_tokens",
           supports_stream: true,
           status: "active"
         },
@@ -86,7 +90,9 @@ const CONFIG = {
       name: "标准模型组",
       modality: "text",
       status: "active",
-      price: "0.5",
+      input_price: "0.5",
+      output_price: "1.5",
+      cache_price: "0.1",
       price_unit: "per_1m_tokens",
       members: [{ alias: "up1/gpt-a" }, { alias: "up1/gpt-b" }]
     },
@@ -261,18 +267,34 @@ test("/v1/models：返回输入/输出类型，未配置时按模态推断，模
     input_modalities: ["text", "image"],
     output_modalities: ["text"]
   });
+  // 三档价格原样返回
+  assert.equal(vision.input_price, "2");
+  assert.equal(vision.output_price, "8");
+  assert.equal(vision.cache_price, "0.5");
+  assert.equal(vision.price_unit, "per_1m_tokens");
+  // 未配置价格的模型三档均为 null
+  assert.equal(legacy.input_price, null);
+  assert.equal(legacy.output_price, null);
+  assert.equal(legacy.cache_price, null);
+  assert.equal(legacy.price_unit, null);
 
   // 模型组与聚合组的输入类型取可达成员的并集
   const modelGroup = models.find((item) => item.id === "tier:std");
   assert.deepEqual(modelGroup.input_types, ["text", "image"]);
   assert.deepEqual(modelGroup.output_types, ["text"]);
   assert.equal(modelGroup.architecture.modality, "text+image->text");
-  assert.equal(modelGroup.price, "0.5");
+  assert.equal(modelGroup.input_price, "0.5");
+  assert.equal(modelGroup.output_price, "1.5");
+  assert.equal(modelGroup.cache_price, "0.1");
   assert.equal(modelGroup.price_unit, "per_1m_tokens");
   const aggregation = models.find((item) => item.id === "agg:text");
   assert.deepEqual(aggregation.input_types, ["text", "image"]);
   assert.deepEqual(aggregation.output_types, ["text"]);
   assert.equal(aggregation.architecture.modality, "text+image->text");
+  // 聚合组自身未配置价格 → 三档均为 null
+  assert.equal(aggregation.input_price, null);
+  assert.equal(aggregation.output_price, null);
+  assert.equal(aggregation.cache_price, null);
 });
 
 test("管理后台：模型输入/输出类型多选可保存、去重排序并拒绝非法值", async () => {
@@ -324,7 +346,7 @@ test("管理后台：模型输入/输出类型多选可保存、去重排序并�
   );
 });
 
-test("管理后台：模型组可配置价格与计费单位并在模型目录返回", async () => {
+test("管理后台：模型与模型组均可配置输入/输出/缓存三档价格并在模型目录返回", async () => {
   const { db } = createFakeDb(CONFIG);
   const env = { ADMIN_TOKEN, DB: db } as unknown as Env;
 
@@ -335,18 +357,97 @@ test("管理后台：模型组可配置价格与计费单位并在模型目录�
       modality: "text",
       kind: "model_group",
       status: "active",
-      price: "0.25",
+      input_price: "0.25",
+      output_price: "1.25",
+      cache_price: "0.05",
       price_unit: "per_1m_tokens",
       members: [{ alias: "up1/gpt-a" }, { alias: "up1/gpt-b" }]
     }
   });
   assert.equal(saved.status, 200);
-  assert.equal(saved.data.group.price, "0.25");
+  assert.equal(saved.data.group.input_price, "0.25");
+  assert.equal(saved.data.group.output_price, "1.25");
+  assert.equal(saved.data.group.cache_price, "0.05");
   assert.equal(saved.data.group.price_unit, "per_1m_tokens");
 
-  await callAdmin(env, "PUT", "/admin/api/settings", { model_list_kinds: ["model_group"] });
+  const savedModel = await callAdmin(env, "PUT", "/admin/api/models/" + encodeURIComponent("up1/gpt-a"), {
+    model: {
+      upstream_id: "up1",
+      alias: "up1/gpt-a",
+      provider_model: "gpt-a",
+      modality: "text",
+      input_price: "3",
+      output_price: "12",
+      cache_price: "0.3",
+      price_unit: "per_1m_tokens"
+    }
+  });
+  assert.equal(savedModel.status, 200);
+  assert.equal(savedModel.data.model.input_price, "3");
+  assert.equal(savedModel.data.model.output_price, "12");
+  assert.equal(savedModel.data.model.cache_price, "0.3");
+
+  await callAdmin(env, "PUT", "/admin/api/settings", { model_list_kinds: ["model", "model_group"] });
   const models = await listModelIds(env);
   const group = models.find((item) => item.id === "tier:std");
-  assert.equal(group.price, "0.25");
+  assert.equal(group.input_price, "0.25");
+  assert.equal(group.output_price, "1.25");
+  assert.equal(group.cache_price, "0.05");
   assert.equal(group.price_unit, "per_1m_tokens");
+  const bare = models.find((item) => item.id === "up1/gpt-a");
+  assert.equal(bare.input_price, "3");
+  assert.equal(bare.output_price, "12");
+  assert.equal(bare.cache_price, "0.3");
+});
+
+test("价格：旧版单一 price 兼容为输入/输出同价，非法价格被拒绝", async () => {
+  const { db } = createFakeDb(CONFIG);
+  const env = { ADMIN_TOKEN, DB: db } as unknown as Env;
+
+  // 旧版 price 只补空位：未显式设置输入/输出时两者都取旧值
+  const legacySaved = await callAdmin(env, "PUT", "/admin/api/models/" + encodeURIComponent("up1/gpt-a"), {
+    model: {
+      upstream_id: "up1",
+      alias: "up1/gpt-a",
+      provider_model: "gpt-a",
+      modality: "text",
+      price: "0.7",
+      price_unit: "per_1m_tokens"
+    }
+  });
+  assert.equal(legacySaved.status, 200);
+  assert.equal(legacySaved.data.model.input_price, "0.7");
+  assert.equal(legacySaved.data.model.output_price, "0.7");
+  assert.equal(legacySaved.data.model.cache_price, null);
+
+  // 显式设置优先于旧值
+  const explicit = await callAdmin(env, "PUT", "/admin/api/models/" + encodeURIComponent("up1/gpt-a"), {
+    model: {
+      upstream_id: "up1",
+      alias: "up1/gpt-a",
+      provider_model: "gpt-a",
+      modality: "text",
+      price: "0.7",
+      input_price: "1.1",
+      price_unit: "per_1m_tokens"
+    }
+  });
+  assert.equal(explicit.data.model.input_price, "1.1");
+  assert.equal(explicit.data.model.output_price, "0.7");
+
+  for (const bad of ["abc", "-1", "1.2.3"]) {
+    await assert.rejects(
+      () =>
+        callAdmin(env, "POST", "/admin/api/models", {
+          model: {
+            upstream_id: "up1",
+            alias: "up1/bad-price-" + bad,
+            provider_model: "bad-price",
+            modality: "text",
+            input_price: bad
+          }
+        }),
+      /input_price/
+    );
+  }
 });

@@ -10,6 +10,7 @@ import {
   unionModelMediaTypes
 } from "../utils/model-media";
 import { toModelArchitecture } from "../utils/model-media";
+import { resolveModelPrices } from "../utils/model-price";
 
 const VALID_MODALITIES: Modality[] = ["text", "image", "video", "audio", "file"];
 
@@ -52,8 +53,7 @@ export async function handleListModels(
           is_group: false,
           image_mode: model.image_mode || null,
           supported_image_sizes: model.supported_image_sizes || null,
-          price: model.price || null,
-          price_unit: model.price_unit || null
+          ...resolveModelPrices(model)
         }))
     : [];
 
@@ -69,6 +69,7 @@ export async function handleListModels(
       const outputTypes = unionModelMediaTypes(...members.map((member) => member.output_types));
       const effectiveInputTypes = inputTypes.length ? inputTypes : defaultModelInputTypes(group.modality);
       const effectiveOutputTypes = outputTypes.length ? outputTypes : defaultModelOutputTypes(group.modality);
+      const prices = resolveModelPrices(group);
       return {
         id: group.alias,
         object: "model",
@@ -84,8 +85,7 @@ export async function handleListModels(
         members_count: group.members.length,
         fallback_member: group.fallback_member_alias || null,
         image_mode: group.modality === "image" ? "both" : null,
-        price: group.price || null,
-        price_unit: group.price_unit || null
+        ...prices
       };
     });
 

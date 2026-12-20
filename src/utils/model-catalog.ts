@@ -15,6 +15,7 @@ import {
   toModelArchitecture,
   unionModelMediaTypes
 } from "./model-media";
+import { resolveModelPrices, type ResolvedModelPrices } from "./model-price";
 
 /** 用户中心「我的模型」条目 */
 export interface AccountModelEntry {
@@ -28,6 +29,8 @@ export interface AccountModelEntry {
   supports_stream: boolean;
   supports_async: boolean;
   image_mode: ImageGenerationMode | null;
+  /** 三档价格（输入 / 输出 / 缓存），未配置为 null */
+  prices: ResolvedModelPrices;
   status: string;
   enabled: boolean;
 }
@@ -57,6 +60,7 @@ export function buildAccountModels(
           supports_stream: model.modality === "text" && model.supports_stream !== false,
           supports_async: model.modality !== "text" && model.supports_async !== false,
           image_mode: model.modality === "image" ? model.image_mode || "both" : null,
+          prices: resolveModelPrices(model),
           status: model.status || "active",
           enabled: isEnabled(model.alias)
         }))
@@ -81,6 +85,7 @@ export function buildAccountModels(
         supports_stream: group.modality === "text" && members.some((model) => model.supports_stream !== false),
         supports_async: group.modality !== "text",
         image_mode: group.modality === "image" ? "both" : null,
+        prices: resolveModelPrices(group),
         status: group.status || "active",
         enabled: isEnabled(group.alias)
       };

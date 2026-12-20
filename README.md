@@ -187,7 +187,7 @@ http://localhost:8787/admin
 - 功能状态矩阵、接口清单、告警和部署缺口提示。
 - 模型管理：创建、更新、删除、重置模型配置，并立即作为网关实际路由配置生效。
 - 模型分组分两种：**模型组**（如 `tier:advanced`，多个裸模型的公开别名，调用时按权重随机挑选成员，失败自动回退；`model` 返回组别名，`actual_model` 返回实际命中的 `上游标识符/模型名`）与**聚合组**（透明路由，可聚合模型组或裸模型；不返回聚合组自身别名——命中模型组时 `model` 返回该模型组别名，命中裸模型时返回具体模型名，`actual_model` 始终是真实裸模型名）。裸模型也可直接调用，此时 `model` 返回它在 `上游标识符/模型名` 格式下的具体模型名。公开模型目录默认只列出模型组，可在「站点设置 → 模型列表展示」中多选展示裸模型、模型组、聚合组。支持一键初始化默认三组骨架。
-- 模型组与聚合组均可在管理后台配置价格与计费单位（`price` / `price_unit`），在分组卡片与 `/v1/models` 中展示；未配置时价格为空。
+- 模型与模型组、聚合组均可在管理后台配置三档价格——**输入价格**（`input_price`）、**输出价格**（`output_price`）、**缓存价格**（`cache_price`），三档共用计费单位 `price_unit`（元 / 1M Token 或 元 / 次），在模型详情、分组卡片与 `/v1/models` 中展示；未配置的档位为空。
 - 用户管理：创建用户、启用/禁用用户、查看/启用/禁用 API Key、配置 Key 可访问模型。API Key 创建应由用户中心提供。
 - 模型用量：记录聊天补全和任务创建用量，按模型聚合请求数、token 和媒体单位。
 - 上游配置、上游模型、运行时路由、Provider 插件和上游凭证状态查看。
@@ -308,6 +308,10 @@ http://localhost:8787/account
 | `model` | `input_types` | 模型可接受的输入类型数组，可多选：`text`、`image`、`audio`、`video`、`file`；模型组取成员并集 |
 | `model` | `output_types` | 模型可产出的输出类型数组，可多选：`text`、`image`、`audio`、`video`、`file`；模型组取成员并集 |
 | `model` | `architecture` | 兼容 OpenRouter 等聚合网关的能力结构：`modality`（如 `text+image->text`）、`input_modalities`、`output_modalities`；与 `input_types` / `output_types` 同时返回 |
+| `model` | `input_price` | 输入价格（提示词 / 输入 Token），未配置为 `null` |
+| `model` | `output_price` | 输出价格（生成内容 / 输出 Token），未配置为 `null` |
+| `model` | `cache_price` | 缓存命中价格（缓存输入 Token），未配置为 `null` |
+| `model` | `price_unit` | 三档价格共用的计费单位：`per_1m_tokens`（每百万 Token）或 `per_call`（每次调用），未配置为 `null` |
 | `model` | `supports_stream` | 是否支持流式文本调用 |
 | `model` | `supports_async` | 是否支持异步任务 |
 | `model` | `image_mode` | 图片生成模式标签，仅 `image` 模态有值：`text-to-image`（文生图）、`image-to-image`（图生图）、`both`（都支持） |

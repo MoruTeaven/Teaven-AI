@@ -13,10 +13,28 @@ const CONFIG: GatewayConfig = {
       credential_id: "env:TEST_KEY",
       status: "active",
       models: [
-        { alias: "m-a", provider_model: "m-a", modality: "text", supports_stream: true, status: "active" },
+        {
+          alias: "m-a",
+          provider_model: "m-a",
+          modality: "text",
+          supports_stream: true,
+          input_price: "2",
+          output_price: "8",
+          cache_price: "0.5",
+          price_unit: "per_1m_tokens",
+          status: "active"
+        },
         { alias: "m-r", provider_model: "m-r", modality: "text", supports_stream: true, reasoning_type: "reasoning", status: "active" },
         { alias: "m-hidden", provider_model: "m-hidden", modality: "text", status: "hidden" },
-        { alias: "m-img", provider_model: "m-img", modality: "image", supports_async: true, status: "active" }
+        {
+          alias: "m-img",
+          provider_model: "m-img",
+          modality: "image",
+          supports_async: true,
+          price: "0.02",
+          price_unit: "per_call",
+          status: "active"
+        }
       ]
     }
   ],
@@ -25,6 +43,8 @@ const CONFIG: GatewayConfig = {
       alias: "tier:std",
       modality: "text",
       status: "active",
+      input_price: "1.5",
+      output_price: "6",
       members: [{ alias: "m-a" }, { alias: "m-r" }]
     },
     {
@@ -63,6 +83,28 @@ test("用户中心模型列表：只展示勾选的种类并跳过隐藏/停用�
     modality: "text->image",
     input_modalities: ["text"],
     output_modalities: ["image"]
+  });
+  // 旧版单一 price 兼容为输入/输出同价
+  assert.deepEqual(bareImage?.prices, {
+    input_price: "0.02",
+    output_price: "0.02",
+    cache_price: null,
+    price_unit: "per_call"
+  });
+  // 未配置价格的模型三档均为 null
+  assert.deepEqual(bareReasoning?.prices, {
+    input_price: null,
+    output_price: null,
+    cache_price: null,
+    price_unit: null
+  });
+
+  const modelGroup = all.find((item) => item.id === "tier:std");
+  assert.deepEqual(modelGroup?.prices, {
+    input_price: "1.5",
+    output_price: "6",
+    cache_price: null,
+    price_unit: null
   });
 
   // 聚合组通过成员模型组递归得到推理链能力

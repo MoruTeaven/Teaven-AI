@@ -350,6 +350,11 @@ PROVIDER_SECRET_ALLOWLIST=OPENAI_COMPATIBLE_API_KEY,CLOUDFLARE_API_TOKEN
 | `priority` | upstream model | 同一别名跨多个上游时的优先级。 |
 | `weight` | upstream model | 同一优先级下的权重。 |
 | `status` | upstream/upstream model | `disabled` 会禁用上游或模型条目。未设置视为 active。 |
+| `input_price` | upstream model | 输入价格（提示词 / 输入 Token），非负数字字符串，可选。 |
+| `output_price` | upstream model | 输出价格（生成内容 / 输出 Token），非负数字字符串，可选。 |
+| `cache_price` | upstream model | 缓存命中价格（缓存输入 Token），非负数字字符串，可选。 |
+| `price_unit` | upstream model | 三档价格共用的计费单位：`per_1m_tokens`（元 / 1M Token，默认）或 `per_call`（元 / 次）。 |
+| `price` | upstream model | 旧版单一价格（已弃用）。读取时视为输入与输出同价，保存时自动展开为 `input_price` / `output_price`。 |
 | `custom_fields` | upstream model | 模型级自定义字段（JSON 对象），转发时注入请求体，优先于上游级。详见「自定义字段注入」。 |
 | `watermark` | upstream model | 图片模型的水印开关：`true` 开启、`false` 关闭、不设置则默认关闭。生图请求注入 `watermark` 字段，用户显式传入的同名字段优先级更高。 |
 
@@ -509,8 +514,11 @@ PROVIDER_SECRET_ALLOWLIST=OPENAI_COMPATIBLE_API_KEY,CLOUDFLARE_API_TOKEN
 | `status` | `active` / `disabled`，未设置视为 active。 |
 | `description` | 分组说明（可选）。 |
 | `fallback_member_alias` | 失败回退成员别名，必须存在于 `members` 中（可选）。 |
-| `price` | 组价格（可选，展示标识用）。 |
-| `price_unit` | 组计费单位：`per_1m_tokens`（元 / 1M Token）或 `per_call`（元 / 次），配合 `price` 使用。 |
+| `input_price` | 组输入价格（可选）。 |
+| `output_price` | 组输出价格（可选）。 |
+| `cache_price` | 组缓存命中价格（可选）。 |
+| `price_unit` | 组三档价格共用的计费单位：`per_1m_tokens`（元 / 1M Token）或 `per_call`（元 / 次）。 |
+| `price` | 旧版组单一价格（已弃用），读取时视为输入与输出同价。 |
 | `members` | 成员数组，每个成员含 `alias`（必须已存在）和 `weight`（默认 1，>0 才参与抽取）。 |
 
 默认三组别名 `tier:advanced` / `tier:standard` / `tier:basic` 各只能存在一个；也支持任意自定义组别名。推荐通过管理后台「模型分组」Tab 可视化维护，或调用 `/admin/api/model-groups` 系列接口管理。
@@ -525,7 +533,9 @@ PROVIDER_SECRET_ALLOWLIST=OPENAI_COMPATIBLE_API_KEY,CLOUDFLARE_API_TOKEN
       "kind": "model_group",
       "modality": "text",
       "status": "active",
-      "price": "0.5",
+      "input_price": "0.5",
+      "output_price": "2",
+      "cache_price": "0.25",
       "price_unit": "per_1m_tokens",
       "fallback_member_alias": "fast-chat",
       "members": [

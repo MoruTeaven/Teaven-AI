@@ -65,6 +65,7 @@ import {
   resolveModelOutputTypes,
   toModelArchitecture
 } from "../utils/model-media";
+import { isValidPriceText, normalizePriceText, resolveModelPrices } from "../utils/model-price";
 
 const DEFAULT_TASK_LIMIT = 50;
 const MAX_TASK_LIMIT = 100;
@@ -1393,8 +1394,7 @@ function publicModel(model: ModelConfig, env: Env): Record<string, unknown> {
     supported_image_sizes: model.supported_image_sizes || null,
     watermark: model.watermark ?? null,
     status: model.status || "active",
-    price: model.price || null,
-    price_unit: model.price_unit || null,
+    ...resolveModelPrices(model),
     custom_fields: model.custom_fields || null,
     routes: model.routes.map((route) => ({
       upstream_id: route.upstream_id,
@@ -1492,8 +1492,7 @@ function publicModelGroup(group: ModelGroup, models: ModelConfig[], groups: Mode
     modality: group.modality,
     status: group.status || "active",
     fallback_member_alias: group.fallback_member_alias || null,
-    price: group.price || null,
-    price_unit: group.price_unit || null,
+    ...resolveModelPrices(group),
     members_count: group.members.length,
     members: group.members.map((member) => {
       const model = modelMap.get(member.alias);
@@ -1665,8 +1664,7 @@ function normalizeModelInput(value: unknown): AdminModelMutation {
     priority: optionalNumber(input.priority, "priority"),
     weight: optionalNumber(input.weight, "weight"),
     status: normalizeModelStatus(input.status),
-    price: typeof input.price === "string" ? input.price : undefined,
-    price_unit: input.price_unit === "per_1m_tokens" || input.price_unit === "per_call" ? input.price_unit : undefined,
+    ...normalizePriceInputs(input),
     custom_fields: optionalObject(input.custom_fields, "custom_fields"),
     watermark: normalizeWatermark(input.watermark)
   };
@@ -1691,6 +1689,42 @@ function normalizeModelMediaTypes(value: unknown, field: "input_types" | "output
   }
   const set = new Set(value as string[]);
   return MODEL_MEDIA_TYPES.filter((item) => set.has(item));
+}
+
+/**
+ * 三档价格（输入 / 输出 / 缓存）入参解析。
+ * - 空串 / null 视为未配置，不写入；
+ * - 兼容旧版 `price`：未显式提供 input_price / output_price 时，两者都取旧值。
+ */
+function normalizePriceInputs(
+  input: Record<string, unknown>
+): Pick<UpstreamModelConfig, "input_price" | "output_price" | "cache_price" | "price_unit"> {
+  const read = (field: "price" | "input_price" | "output_price" | "cache_price"): string | undefined => {
+    const raw = input[field];
+    if (raw === undefined || raw === null || raw === "") {
+      return undefined;
+    }
+    if (typeof raw !== "string") {
+      throw invalidRequest(`${field} 必须是字符串`, field);
+    }
+    const text = normalizePriceText(raw);
+    if (text === undefined) {
+      return undefined;
+    }
+    if (!isValidPriceText(text)) {
+      throw invalidRequest(`${field} 必须是非负数字`, field);
+    }
+    return text;
+  };
+
+  const legacy = read("price");
+  return {
+    input_price: read("input_price") ?? legacy,
+    output_price: read("output_price") ?? legacy,
+    cache_price: read("cache_price"),
+    price_unit:
+      input.price_unit === "per_1m_tokens" || input.price_unit === "per_call" ? input.price_unit : undefined
+  };
 }
 
 /** 校验并规范化图片尺寸预设列表 */
@@ -1799,11 +1833,7 @@ function normalizeModelGroupInput(value: unknown): ModelGroup {
     kind,
     status,
     fallback_member_alias: fallback,
-    price: typeof input.price === "string" && input.price.trim() ? input.price.trim() : undefined,
-    price_unit:
-      input.price_unit === "per_1m_tokens" || input.price_unit === "per_call"
-        ? input.price_unit
-        : undefined,
+    ...normalizePriceInputs(input),
     members
   };
 }
@@ -3170,7 +3200,9 @@ const ADMIN_APP_HTML = `<!doctype html>
           <label>模型状态<select id="model-status"><option value="active">启用</option><option value="hidden">隐藏</option><option value="disabled">停用</option></select></label>
           <label>流式<select id="model-stream"><option value="true">支持</option><option value="false">不支持</option></select></label>
           <label>优先级<input id="route-priority" type="number" value="1"></label>
-          <label>价格<input id="model-price" placeholder="例如: 0.5"></label>
+          <label>输入价格<input id="model-input-price" placeholder="例如: 2"></label>
+          <label>输出价格<input id="model-output-price" placeholder="例如: 8"></label>
+          <label>缓存价格<input id="model-cache-price" placeholder="例如: 0.5"></label>
           <label>计费单位<select id="model-price-unit"><option value="per_1m_tokens">元 / 1M Token</option><option value="per_call">元 / 次</option></select></label>
           <label>所属上游<select id="model-upstream-select"></select></label>
           <label style="grid-column: 1 / -1;">自定义字段（JSON 对象，仅作用于该模型）<textarea id="model-custom-fields" rows="4" placeholder='{"enable_thinking":true}' style="width:100%;font-family:monospace;resize:vertical;"></textarea><span class="muted" style="font-size:11px;">注入到上游请求体；优先于上游级自定义字段，用户请求同名字段优先级最高。model / messages / stream 不可覆盖。</span></label>
@@ -3203,7 +3235,9 @@ const ADMIN_APP_HTML = `<!doctype html>
           <input id="group-kind" type="hidden" value="model_group">
           <label>模态<select id="group-modality"><option value="text">文本</option><option value="image">图片</option><option value="video">视频</option><option value="file">文件</option></select></label>
           <label>状态<select id="group-status"><option value="active">启用</option><option value="disabled">停用</option></select></label>
-          <label>价格<input id="group-price" placeholder="例如: 0.5"></label>
+          <label>输入价格<input id="group-input-price" placeholder="例如: 2"></label>
+          <label>输出价格<input id="group-output-price" placeholder="例如: 8"></label>
+          <label>缓存价格<input id="group-cache-price" placeholder="例如: 0.5"></label>
           <label>计费单位<select id="group-price-unit"><option value="per_1m_tokens">元 / 1M Token</option><option value="per_call">元 / 次</option></select></label>
           <label>回退成员<select id="group-fallback"><option value="">不指定</option></select></label>
         </div>
@@ -3532,7 +3566,9 @@ const ADMIN_APP_HTML = `<!doctype html>
           (model.modality === 'image' ? '<div class="entity-row"><span>水印</span><strong>' + (model.watermark === true ? '开启' : model.watermark === false ? '关闭' : '跟随上游默认') + '</strong></div>' : '') +
           '<div class="entity-row"><span>状态</span><span class="badge ' + statusClass(model.status) + '">' + esc(statusText(model.status)) + '</span></div>' +
           '<div class="entity-row"><span>流式</span><strong>' + (model.supports_stream !== false ? '支持' : '不支持') + '</strong></div>' +
-          '<div class="entity-row"><span>价格</span><strong>' + priceText(model.price, model.price_unit) + '</strong></div>' +
+          '<div class="entity-row"><span>输入价格</span><strong>' + priceText(model.input_price, model.price_unit) + '</strong></div>' +
+          '<div class="entity-row"><span>输出价格</span><strong>' + priceText(model.output_price, model.price_unit) + '</strong></div>' +
+          '<div class="entity-row"><span>缓存价格</span><strong>' + priceText(model.cache_price, model.price_unit) + '</strong></div>' +
           '<div class="entity-row"><span>自定义字段</span><pre class="json-view" style="margin:0;">' + esc(JSON.stringify(model.custom_fields || {}, null, 2)) + '</pre></div>' +
           '<div class="entity-row"><span>路由数</span><strong>' + esc((model.routes || []).length) + '</strong></div>' +
         '</div>' +
@@ -3835,7 +3871,7 @@ const ADMIN_APP_HTML = `<!doctype html>
         var outputTypes = collectModelMediaTypes('model-output-types');
         if (!inputTypes.length) { setStatus('请至少选择一种输入类型', 'error'); return; }
         if (!outputTypes.length) { setStatus('请至少选择一种输出类型', 'error'); return; }
-        var model = { upstream_id: upstream_id, alias: value('model-alias'), provider_model: value('route-provider-model'), modality: modality, input_types: inputTypes, output_types: outputTypes, model_type: value('model-type'), reasoning_type: value('model-reasoning-type'), supports_stream: modality === 'image' ? false : value('model-stream') === 'true', image_mode: modality === 'image' ? value('model-image-mode') : undefined, watermark: modality === 'image' ? watermarkValue : undefined, status: value('model-status'), priority: Number(value('route-priority') || 1), weight: 100, price: value('model-price'), price_unit: value('model-price-unit'), custom_fields: customFields };
+        var model = { upstream_id: upstream_id, alias: value('model-alias'), provider_model: value('route-provider-model'), modality: modality, input_types: inputTypes, output_types: outputTypes, model_type: value('model-type'), reasoning_type: value('model-reasoning-type'), supports_stream: modality === 'image' ? false : value('model-stream') === 'true', image_mode: modality === 'image' ? value('model-image-mode') : undefined, watermark: modality === 'image' ? watermarkValue : undefined, status: value('model-status'), priority: Number(value('route-priority') || 1), weight: 100, price: undefined, input_price: value('model-input-price'), output_price: value('model-output-price'), cache_price: value('model-cache-price'), price_unit: value('model-price-unit'), custom_fields: customFields };
         if (modality === 'image') {
           var imageSizes = collectImageSizes();
           if (imageSizes.length > 0) {
@@ -3882,7 +3918,7 @@ const ADMIN_APP_HTML = `<!doctype html>
             '<div class="meta-row">' +
               '<span class="badge">' + esc(group.modality) + '</span>' +
               '<span class="badge ' + (group.status === 'active' ? 'ok' : 'muted') + '">' + (group.status === 'active' ? '启用' : '停用') + '</span>' +
-              '<span class="muted-label">价格 ' + priceText(group.price, group.price_unit) + '</span>' +
+              '<span class="muted-label">价格 ' + priceTripletText(group.input_price, group.output_price, group.cache_price, group.price_unit) + '</span>' +
               '<span class="muted-label">成员 ' + group.members_count + ' · ' + fallbackText + '</span>' +
             '</div>' +
             '<div class="meta-row">' + (memberBadges || '<span class="muted-label">无成员</span>') + '</div>' +
@@ -3898,7 +3934,9 @@ const ADMIN_APP_HTML = `<!doctype html>
         document.getElementById('group-kind').value = defaultKind || 'model_group';
         document.getElementById('group-modality').value = 'text';
         document.getElementById('group-status').value = 'active';
-        document.getElementById('group-price').value = '';
+        document.getElementById('group-input-price').value = '';
+        document.getElementById('group-output-price').value = '';
+        document.getElementById('group-cache-price').value = '';
         document.getElementById('group-price-unit').value = 'per_1m_tokens';
         document.getElementById('group-description').value = '';
         document.getElementById('group-members').innerHTML = '';
@@ -3914,7 +3952,9 @@ const ADMIN_APP_HTML = `<!doctype html>
         document.getElementById('group-kind').value = group.kind || 'model_group';
         document.getElementById('group-modality').value = group.modality;
         document.getElementById('group-status').value = group.status || 'active';
-        document.getElementById('group-price').value = group.price || '';
+        document.getElementById('group-input-price').value = group.input_price || '';
+        document.getElementById('group-output-price').value = group.output_price || '';
+        document.getElementById('group-cache-price').value = group.cache_price || '';
         document.getElementById('group-price-unit').value = group.price_unit || 'per_1m_tokens';
         document.getElementById('group-description').value = group.description || '';
         var container = document.getElementById('group-members');
@@ -4015,7 +4055,9 @@ const ADMIN_APP_HTML = `<!doctype html>
           kind: document.getElementById('group-kind').value,
           modality: document.getElementById('group-modality').value,
           status: document.getElementById('group-status').value,
-          price: document.getElementById('group-price').value.trim() || undefined,
+          input_price: document.getElementById('group-input-price').value.trim() || undefined,
+          output_price: document.getElementById('group-output-price').value.trim() || undefined,
+          cache_price: document.getElementById('group-cache-price').value.trim() || undefined,
           price_unit: document.getElementById('group-price-unit').value,
           description: document.getElementById('group-description').value.trim() || undefined,
           fallback_member_alias: document.getElementById('group-fallback').value || undefined,
@@ -4313,7 +4355,9 @@ const ADMIN_APP_HTML = `<!doctype html>
         document.getElementById('model-status').value = 'active';
         document.getElementById('model-stream').value = 'true';
         document.getElementById('route-priority').value = '1';
-        document.getElementById('model-price').value = '';
+        document.getElementById('model-input-price').value = '';
+        document.getElementById('model-output-price').value = '';
+        document.getElementById('model-cache-price').value = '';
         document.getElementById('model-price-unit').value = 'per_1m_tokens';
         document.getElementById('model-custom-fields').value = '';
         populateUpstreamSelect();
@@ -4525,9 +4569,9 @@ const ADMIN_APP_HTML = `<!doctype html>
         if (cancel && confirm('确定取消任务？')) { runWrite(cancel, async function () { await api('/admin/api/tasks/' + encodeURIComponent(cancel.getAttribute('data-task-cancel')) + '/cancel', { method: 'POST' }); await loadTasks(); }); }
       }
 
-      function fillModelEditor(alias, editing) { var model = state.models.find(function (item) { return item.alias === alias; }); if (!model) return; state.editingModelAlias = editing ? alias : null; var route = model.routes && model.routes[0] ? model.routes[0] : {}; document.getElementById('model-json').value = JSON.stringify(toModelInput(model), null, 2); document.getElementById('model-alias').value = model.alias; document.getElementById('model-modality').value = model.modality; document.getElementById('model-type').value = model.model_type || 'ai'; document.getElementById('model-reasoning-type').value = model.reasoning_type || 'standard'; setModelMediaTypeChecks('model-input-types', Array.isArray(model.input_types) && model.input_types.length ? model.input_types : defaultInputTypesForModality(model.modality, model.image_mode)); setModelMediaTypeChecks('model-output-types', Array.isArray(model.output_types) && model.output_types.length ? model.output_types : [model.modality || 'text']); toggleImageModeField(model.modality); toggleImageSizesSection(model.modality); toggleStreamField(model.modality); document.getElementById('model-image-mode').value = model.image_mode || 'text-to-image'; document.getElementById('model-watermark').value = model.watermark === true ? 'true' : model.watermark === false ? 'false' : ''; document.getElementById('model-status').value = model.status; document.getElementById('model-stream').value = String(model.supports_stream !== false); var select = document.getElementById('model-upstream-select'); if (select.options.length > 1) { select.value = route.upstream_id || ''; } document.getElementById('route-provider-model').value = route.provider_model || ''; document.getElementById('route-priority').value = route.priority || 1; document.getElementById('model-price').value = model.price || ''; document.getElementById('model-price-unit').value = model.price_unit || 'per_1m_tokens'; document.getElementById('model-custom-fields').value = model.custom_fields ? JSON.stringify(model.custom_fields, null, 2) : ''; document.getElementById('image-sizes-list').innerHTML = ''; if (model.modality === 'image' && model.supported_image_sizes) { model.supported_image_sizes.forEach(function (preset) { appendImageSizeRow(preset); }); } }
+      function fillModelEditor(alias, editing) { var model = state.models.find(function (item) { return item.alias === alias; }); if (!model) return; state.editingModelAlias = editing ? alias : null; var route = model.routes && model.routes[0] ? model.routes[0] : {}; document.getElementById('model-json').value = JSON.stringify(toModelInput(model), null, 2); document.getElementById('model-alias').value = model.alias; document.getElementById('model-modality').value = model.modality; document.getElementById('model-type').value = model.model_type || 'ai'; document.getElementById('model-reasoning-type').value = model.reasoning_type || 'standard'; setModelMediaTypeChecks('model-input-types', Array.isArray(model.input_types) && model.input_types.length ? model.input_types : defaultInputTypesForModality(model.modality, model.image_mode)); setModelMediaTypeChecks('model-output-types', Array.isArray(model.output_types) && model.output_types.length ? model.output_types : [model.modality || 'text']); toggleImageModeField(model.modality); toggleImageSizesSection(model.modality); toggleStreamField(model.modality); document.getElementById('model-image-mode').value = model.image_mode || 'text-to-image'; document.getElementById('model-watermark').value = model.watermark === true ? 'true' : model.watermark === false ? 'false' : ''; document.getElementById('model-status').value = model.status; document.getElementById('model-stream').value = String(model.supports_stream !== false); var select = document.getElementById('model-upstream-select'); if (select.options.length > 1) { select.value = route.upstream_id || ''; } document.getElementById('route-provider-model').value = route.provider_model || ''; document.getElementById('route-priority').value = route.priority || 1; document.getElementById('model-input-price').value = model.input_price || ''; document.getElementById('model-output-price').value = model.output_price || ''; document.getElementById('model-cache-price').value = model.cache_price || ''; document.getElementById('model-price-unit').value = model.price_unit || 'per_1m_tokens'; document.getElementById('model-custom-fields').value = model.custom_fields ? JSON.stringify(model.custom_fields, null, 2) : ''; document.getElementById('image-sizes-list').innerHTML = ''; if (model.modality === 'image' && model.supported_image_sizes) { model.supported_image_sizes.forEach(function (preset) { appendImageSizeRow(preset); }); } }
       function viewModel(alias) { state.selectedModelAlias = alias; renderModelDetail(); showSection('config'); setStatus('正在查看模型：' + alias + '（模型详情见「配置工具」）', 'ok'); }
-      function toModelInput(model) { var route = model.routes && model.routes[0] ? model.routes[0] : {}; return { original_alias: model.alias, upstream_id: route.upstream_id, alias: model.alias, provider_model: route.provider_model, modality: model.modality, input_types: model.input_types || [], output_types: model.output_types || [], model_type: model.model_type || 'ai', reasoning_type: model.reasoning_type || 'standard', supports_stream: model.supports_stream, image_mode: model.image_mode || null, supported_image_sizes: model.supported_image_sizes || null, watermark: model.watermark ?? null, status: model.status, priority: route.priority, weight: route.weight, price: model.price || '', price_unit: model.price_unit || '', custom_fields: model.custom_fields || null }; }
+      function toModelInput(model) { var route = model.routes && model.routes[0] ? model.routes[0] : {}; return { original_alias: model.alias, upstream_id: route.upstream_id, alias: model.alias, provider_model: route.provider_model, modality: model.modality, input_types: model.input_types || [], output_types: model.output_types || [], model_type: model.model_type || 'ai', reasoning_type: model.reasoning_type || 'standard', supports_stream: model.supports_stream, image_mode: model.image_mode || null, supported_image_sizes: model.supported_image_sizes || null, watermark: model.watermark ?? null, status: model.status, priority: route.priority, weight: route.weight, input_price: model.input_price || '', output_price: model.output_price || '', cache_price: model.cache_price || '', price_unit: model.price_unit || '', custom_fields: model.custom_fields || null }; }
       function fillUpstreamEditor(id) {
         var upstreams = (state.overview && state.overview.upstreams) || [];
         var upstream = upstreams.find(function (item) { return item.id === id; });
@@ -4642,7 +4686,7 @@ const ADMIN_APP_HTML = `<!doctype html>
           setStatus('添加失败：' + (error.message || String(error)), 'error');
         }
       }
-      function renderUpstreamDetail(upstream, raw) { var providers = (state.overview && state.overview.providers) || []; var plugin = findProvider(providers, upstream.plugin_id); var models = (raw && raw.models) || upstream.models || []; var modelRows = models.length ? models.map(function (model) { return '<tr><td><code>' + esc(model.alias) + '</code></td><td><code>' + esc(model.provider_model) + '</code></td><td>' + esc(modalityText(model.modality)) + '</td><td>' + (model.modality === 'image' ? esc(imageModeText(model.image_mode)) : '-') + '</td><td><span class="badge ' + statusClass(model.status || 'active') + '">' + esc(statusText(model.status || 'active')) + '</span></td><td>' + (model.supports_stream !== false ? '支持' : '不支持') + '</td><td>' + esc(model.priority == null ? '未设置' : model.priority) + '</td><td>' + esc(model.weight == null ? '未设置' : model.weight) + '</td><td>' + priceText(model.price, model.price_unit) + '</td><td><div class="actions" style="gap:4px;"><button type="button" class="secondary compact" data-model-view="' + esc(model.alias) + '">查看</button><button type="button" class="secondary compact" data-model-edit="' + esc(model.alias) + '">编辑</button><button type="button" class="danger compact" data-model-delete="' + esc(model.alias) + '">删除</button></div></td></tr>'; }).join('') : '<tr><td colspan="10" class="empty">暂无模型。</td></tr>'; var credentials = upstream.credentials || []; var credRows = credentials.length ? credentials.map(function (cred) { var limits = Array.isArray(cred.limits) ? cred.limits : []; var limitText = limits.length ? limits.map(function (l) { return windowText(l.window) + '：' + (l.max_requests == null ? '∞ req' : (l.max_requests + ' req')) + ' / ' + (l.max_tokens == null ? '∞ tok' : (l.max_tokens + ' tok')); }).join('；') : '无限制'; return '<tr><td><code>' + esc(cred.id) + '</code>' + (cred.label ? '<br><span class="muted">' + esc(cred.label) + '</span>' : '') + '</td><td><code>' + esc(cred.credential_id || '未配置') + '</code><br><span class="badge ' + (cred.credential_configured ? 'ok' : 'danger') + '">' + (cred.credential_configured ? '已配置' : '缺少') + '</span></td><td>' + esc(cred.weight == null ? 1 : cred.weight) + '</td><td><span class="badge ' + statusClass(cred.status || 'active') + '">' + esc(statusText(cred.status || 'active')) + '</span></td><td style="font-size:12px;">' + esc(limitText) + '</td></tr>'; }).join('') : '<tr><td colspan="5" class="empty">未配置多凭证池，使用上方默认 API Key。</td></tr>'; return '<div class="entity-meta">' +
+      function renderUpstreamDetail(upstream, raw) { var providers = (state.overview && state.overview.providers) || []; var plugin = findProvider(providers, upstream.plugin_id); var models = (raw && raw.models) || upstream.models || []; var modelRows = models.length ? models.map(function (model) { return '<tr><td><code>' + esc(model.alias) + '</code></td><td><code>' + esc(model.provider_model) + '</code></td><td>' + esc(modalityText(model.modality)) + '</td><td>' + (model.modality === 'image' ? esc(imageModeText(model.image_mode)) : '-') + '</td><td><span class="badge ' + statusClass(model.status || 'active') + '">' + esc(statusText(model.status || 'active')) + '</span></td><td>' + (model.supports_stream !== false ? '支持' : '不支持') + '</td><td>' + esc(model.priority == null ? '未设置' : model.priority) + '</td><td>' + esc(model.weight == null ? '未设置' : model.weight) + '</td><td>' + priceTripletText(model.input_price, model.output_price, model.cache_price, model.price_unit) + '</td><td><div class="actions" style="gap:4px;"><button type="button" class="secondary compact" data-model-view="' + esc(model.alias) + '">查看</button><button type="button" class="secondary compact" data-model-edit="' + esc(model.alias) + '">编辑</button><button type="button" class="danger compact" data-model-delete="' + esc(model.alias) + '">删除</button></div></td></tr>'; }).join('') : '<tr><td colspan="10" class="empty">暂无模型。</td></tr>'; var credentials = upstream.credentials || []; var credRows = credentials.length ? credentials.map(function (cred) { var limits = Array.isArray(cred.limits) ? cred.limits : []; var limitText = limits.length ? limits.map(function (l) { return windowText(l.window) + '：' + (l.max_requests == null ? '∞ req' : (l.max_requests + ' req')) + ' / ' + (l.max_tokens == null ? '∞ tok' : (l.max_tokens + ' tok')); }).join('；') : '无限制'; return '<tr><td><code>' + esc(cred.id) + '</code>' + (cred.label ? '<br><span class="muted">' + esc(cred.label) + '</span>' : '') + '</td><td><code>' + esc(cred.credential_id || '未配置') + '</code><br><span class="badge ' + (cred.credential_configured ? 'ok' : 'danger') + '">' + (cred.credential_configured ? '已配置' : '缺少') + '</span></td><td>' + esc(cred.weight == null ? 1 : cred.weight) + '</td><td><span class="badge ' + statusClass(cred.status || 'active') + '">' + esc(statusText(cred.status || 'active')) + '</span></td><td style="font-size:12px;">' + esc(limitText) + '</td></tr>'; }).join('') : '<tr><td colspan="5" class="empty">未配置多凭证池，使用上方默认 API Key。</td></tr>'; return '<div class="entity-meta">' +
           '<div class="entity-row"><span>ID</span><code>' + esc(upstream.id) + '</code></div>' +
           '<div class="entity-row"><span>名称</span><strong>' + esc(upstream.name || upstream.id) + '</strong></div>' +
           '<div class="entity-row"><span>类型</span><strong>' + esc(plugin ? plugin.name : upstream.plugin_id) + '</strong></div>' +
@@ -4761,6 +4805,15 @@ const ADMIN_APP_HTML = `<!doctype html>
       function yesNo(value) { return value ? '已绑定' : '未绑定'; }
       function taskStoreText(value) { return value === 'kv' ? 'KV' : value === 'memory' ? '内存' : value; }
       function priceText(price, unit) { if (!price) return '未设置'; var p = esc(price); if (unit === 'per_call') return p + ' 元 / 次'; return p + ' 元 / 1M Token'; }
+      function priceUnitSuffix(unit) { return unit === 'per_call' ? ' 元 / 次' : ' 元 / 1M Token'; }
+      function priceTripletText(inputPrice, outputPrice, cachePrice, unit) {
+        var parts = [];
+        if (inputPrice) parts.push('输入 ' + esc(inputPrice));
+        if (outputPrice) parts.push('输出 ' + esc(outputPrice));
+        if (cachePrice) parts.push('缓存 ' + esc(cachePrice));
+        if (!parts.length) return '未设置';
+        return parts.join(' / ') + priceUnitSuffix(unit);
+      }
       function modelTypeText(value) { if (value === 'ai') return 'AI 模型'; if (value === 'traditional') return '传统模型'; return value || 'AI 模型'; }
       function reasoningTypeText(value) { if (value === 'reasoning') return '推理模型（有思考链）'; return '标准模型'; }
       function modalityText(value) { if (value === 'text') return '文本'; if (value === 'image') return '图片'; if (value === 'video') return '视频'; if (value === 'file') return '文件'; if (value === 'vision') return '视觉'; if (value === 'audio') return '音频'; return value; }
