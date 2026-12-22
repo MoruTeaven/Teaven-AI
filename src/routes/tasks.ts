@@ -1,4 +1,6 @@
 import { findModel, findUpstream, loadGatewayConfig, pickAvailableCredential, resolvePublicModelAlias, resolveTaskModelNames, selectRoute } from "../config";
+import { loadSiteSettings } from "../admin/store";
+import { resolveModelVersionFallbackMode } from "../utils/model-version";
 import { conflict, invalidRequest, notFound, permissionDenied, providerUnavailable } from "../http/errors";
 import { jsonResponse } from "../http/response";
 import { recordTaskUsage } from "../admin/store";
@@ -51,8 +53,10 @@ export async function handleCreateTask(request: Request, env: Env, auth: AuthCon
     }
   }
 
-  const config = await loadGatewayConfig(env);
-  const resolved = resolvePublicModelAlias(config, requestedModelName);
+  const [config, settings] = await Promise.all([loadGatewayConfig(env), loadSiteSettings(env)]);
+  const resolved = resolvePublicModelAlias(config, requestedModelName, {
+    versionFallbackMode: resolveModelVersionFallbackMode(settings)
+  });
   if (!resolved) {
     throw invalidRequest(`Unknown model: ${requestedModelName}`, "model", "model_not_found");
   }

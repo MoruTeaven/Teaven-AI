@@ -319,6 +319,15 @@ export type ModelGroupKind = "aggregation" | "model_group";
  */
 export type ModelListKind = "model" | "model_group";
 
+/**
+ * 请求的模型不存在时，如何在同一套模型（仅版本号不同）里挑选替代版本。
+ * - off：不回退，直接报 model_not_found（默认，保持原有行为）
+ * - latest：挑版本号最大的一个
+ * - oldest：挑版本号最小的一个
+ * - random：在同族版本中等概率随机
+ */
+export type ModelVersionFallbackMode = "off" | "latest" | "oldest" | "random";
+
 export interface ModelGroupMember {
   /** 引用现有模型别名，必须已在 upstreams 中定义 */
   alias: string;

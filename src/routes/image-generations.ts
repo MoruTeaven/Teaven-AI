@@ -1,7 +1,7 @@
 import { findModel, findUpstream, loadGatewayConfig, pickAvailableCredential, resolveExposedModelName, resolvePublicModelAlias, selectRoute } from "../config";
 import { invalidRequest, permissionDenied, providerUnavailable } from "../http/errors";
 import { createProviderRegistry, resolveProviderCredential } from "../providers/registry";
-import { recordChatUsage } from "../admin/store";
+import { loadSiteSettings, recordChatUsage } from "../admin/store";
 import { recordCredentialUsage } from "../admin/credentials-store";
 import type { AuthContext, CredentialLimit, Env, GatewayConfig, ImageGenerationRequest, ProviderRouteConfig } from "../types";
 import { readJsonObject, requireString, resolveImageInputs, resolveImageInput } from "../utils/request";
@@ -10,6 +10,7 @@ import { routeRawModelName } from "../utils/model-name";
 import { resolveImageSize } from "../utils/image-size";
 import { applyWatermarkConfig } from "../utils/image-watermark";
 import { userEnabledModelAllows } from "../utils/model-access";
+import { resolveModelVersionFallbackMode } from "../utils/model-version";
 
 export async function handleImageGenerations(
   request: Request,
@@ -55,8 +56,10 @@ export async function handleImageGenerations(
     throw permissionDenied(`Model is disabled for this account: ${requestedModelName}`);
   }
 
-  const config = await loadGatewayConfig(env);
-  const resolved = resolvePublicModelAlias(config, requestedModelName);
+  const [config, settings] = await Promise.all([loadGatewayConfig(env), loadSiteSettings(env)]);
+  const resolved = resolvePublicModelAlias(config, requestedModelName, {
+    versionFallbackMode: resolveModelVersionFallbackMode(settings)
+  });
   if (!resolved) {
     throw invalidRequest(`Unknown model: ${requestedModelName}`, "model", "model_not_found");
   }

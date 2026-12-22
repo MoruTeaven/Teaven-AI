@@ -9,6 +9,7 @@ import {
   unionModelMediaTypes
 } from "./utils/model-media";
 import { taskRawModelName } from "./utils/model-name";
+import { selectVersionFallback } from "./utils/model-version";
 import { isValidPriceText, normalizePriceText, resolveModelPrices } from "./utils/model-price";
 import type {
   AsyncTaskRecord,
@@ -20,6 +21,7 @@ import type {
   ModelGroup,
   ModelGroupMember,
   ModelType,
+  ModelVersionFallbackMode,
   ProviderRouteConfig,
   UpstreamConfig,
   UpstreamCredential,
@@ -249,6 +251,19 @@ export interface ResolvedModel {
   resolvedAlias: string;
   group?: ModelGroup;
   fallbackAlias?: string;
+  /**
+   * 请求的别名不存在、按版本回退规则命中了同族其它版本时，记录实际命中的别名。
+   * 未发生版本回退时为 undefined。
+   */
+  versionFallbackAlias?: string;
+}
+
+export interface ResolvePublicModelOptions {
+  /**
+   * 请求的模型不存在时如何在同一套模型的其它版本中回退。
+   * 缺省（或 off）时保持原有行为：直接返回 undefined。
+   */
+  versionFallbackMode?: ModelVersionFallbackMode;
 }
 
 /**
@@ -313,13 +328,32 @@ function resolveMemberAliasToRaw(config: GatewayConfig, alias: string): string |
  *
  * 未命中任何模型或分组返回 undefined。
  */
-export function resolvePublicModelAlias(config: GatewayConfig, alias: string): ResolvedModel | undefined {
+export function resolvePublicModelAlias(
+  config: GatewayConfig,
+  alias: string,
+  options?: ResolvePublicModelOptions
+): ResolvedModel | undefined {
   const group = findModelGroup(config, alias);
   if (!group) {
     // 裸模型可被直接调用：返回自身 alias，不做成员挑选
-    return findModel(config, alias)
-      ? { requestedAlias: alias, resolvedAlias: alias }
-      : undefined;
+    if (findModel(config, alias)) {
+      return { requestedAlias: alias, resolvedAlias: alias };
+    }
+
+    // 请求的模型不存在：按版本回退规则在「同一套模型的其它版本」中挑一个
+    const fallbackAlias = selectVersionFallback(
+      options?.versionFallbackMode,
+      alias,
+      listModels(config).map((model) => model.alias)
+    );
+    if (!fallbackAlias) {
+      return undefined;
+    }
+    return {
+      requestedAlias: alias,
+      resolvedAlias: fallbackAlias,
+      versionFallbackAlias: fallbackAlias
+    };
   }
 
   if (group.kind !== "aggregation") {

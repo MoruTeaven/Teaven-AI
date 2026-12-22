@@ -284,7 +284,7 @@ GET /v1/aggregation-groups
 - 上述端点均为**同步透传**：请求校验在路由边界完成，响应原样回传（音频二进制除外，保留上游 Content-Type/Content-Length）。
 - 所有 OpenAI 兼容响应额外携带 `actual_model` 字段，标识本次实际执行的真实裸模型名（`上游标识符/上游模型名`）。
 - 响应 `model` 与实际命中的实体一致（模型组与裸模型同等待遇）：直接调用模型组或聚合组命中模型组时返回模型组别名；直接调用裸模型或聚合组命中裸模型时返回具体模型名（`上游标识符/上游模型名`）；聚合组自身别名永不返回。
-- 公开调用接受裸模型、模型组或聚合组别名；都不存在时返回 `model_not_found`。
+- 公开调用接受裸模型、模型组或聚合组别名；都不存在时返回 `model_not_found`。若管理后台开启了「模型版本回退路由」，则先在同一套模型（别名除版本号外完全一致）的其它版本中按设置挑选一个再执行，规则见 §14.2。
 - 聚合组可聚合裸模型或模型组（不能嵌套聚合组）；模型组的成员必须是裸模型。
 - 模型按 modality 匹配：`embeddings` 接受 text 模型；`audio/*` 接受 audio 模型；`images/edits`、`images/variations` 接受 image 模型。
 - 上游协议差异（multipart 字段名、参数别名）收敛在 Provider Adapter，与 chat completions 同一原则。
@@ -1176,6 +1176,23 @@ Remote Plugin 必须遵循同一输入输出协议，并由平台做超时、重
 7. 配置上游实例，绑定 `plugin_id`（即协议类型）、endpoint、协议参数和凭证。
 8. 在上游实例下添加模型条目，填写 `alias + provider_model` 和模型能力。
 9. 执行健康检查和测试调用。
+
+### 14.2 模型版本回退路由（model_version_fallback）
+
+站点设置项，管理后台「站点设置 → 模型版本回退路由」，取值 `off` / `latest` / `oldest` / `random`，默认 `off`。
+
+- `off`：保持原有行为，请求的模型不存在直接返回 `model_not_found`。
+- `latest` / `oldest` / `random`：在「同一套模型的其它版本」中取版本最大 / 最小 / 随机的一个。
+
+同族判定自动完成，无需人工登记版本关系：
+
+1. 别名按 `-` `_` `:` `/` `@` 空格拆段，点号保留在段内（版本号本身用点连接）；
+2. 纯数字段（含小数，如 `6.1`）或 `v` 前缀数字段（如 `v2`）识别为版本段；
+3. 去掉版本段后其余段小写归一化拼成族键，族键相同即同一套模型。
+
+例如 `gpt-6.1-astra` 与 `gpt-6.3-astra` 同族，请求前者不存在时可回退到后者；`gpt-6.3-astra` 与 `gpt-6.3-nova` 族键不同，不会互相回退。版本比较逐级按数字进行，`6.10` 大于 `6.9`。
+
+生效范围：`/v1/chat/completions`、`/v1/images/generations`、`/v1/async/images/generations`、`/v1/tasks`、OpenAI 兼容透传端点（embeddings / audio / images edits / variations），以及用户中心「测试体验」。已存在的模型别名与模型组别名保持原有解析优先级，不会被版本回退改写。响应里的 `model` 字段返回实际命中的版本别名。
 
 ## 15. 兼容性策略
 

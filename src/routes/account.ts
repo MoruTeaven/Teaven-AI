@@ -36,6 +36,7 @@ import { createId } from "../utils/ids";
 import { taskRawModelName, routeRawModelName } from "../utils/model-name";
 import { buildAccountModels } from "../utils/model-catalog";
 import { resolveModelListKinds } from "../utils/model-list";
+import { resolveModelVersionFallbackMode } from "../utils/model-version";
 import { readJsonObject, requireString } from "../utils/request";
 
 const DEFAULT_TASK_LIMIT = 50;
@@ -506,8 +507,10 @@ async function handleAccountTest(user: AdminUser, request: Request, env: Env, re
   const body = await readJsonObject(request);
   const modelName = requireString(body.model, "model");
 
-  const config = await loadGatewayConfig(env);
-  const resolved = resolvePublicModelAlias(config, modelName);
+  const [config, settings] = await Promise.all([loadGatewayConfig(env), loadSiteSettings(env)]);
+  const resolved = resolvePublicModelAlias(config, modelName, {
+    versionFallbackMode: resolveModelVersionFallbackMode(settings)
+  });
   if (!resolved) {
     throw invalidRequest(`Unknown model: ${modelName}`, "model", "model_not_found");
   }

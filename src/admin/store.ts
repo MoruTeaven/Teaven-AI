@@ -1,4 +1,11 @@
-import type { AsyncTaskRecord, Env, GatewayConfig, ModelListKind, ProviderRouteConfig } from "../types";
+import type {
+  AsyncTaskRecord,
+  Env,
+  GatewayConfig,
+  ModelListKind,
+  ModelVersionFallbackMode,
+  ProviderRouteConfig
+} from "../types";
 import { createId } from "../utils/ids";
 
 const GATEWAY_CONFIG_KEY = "admin:gateway_config";
@@ -28,6 +35,11 @@ export interface SiteSettings {
    * 未设置时保持原有行为：只展示模型组。
    */
   model_list_kinds?: ModelListKind[];
+  /**
+   * 请求的模型不存在时，如何在「同一套模型的其它版本」中回退。
+   * 未设置时为 off（直接报 model_not_found，保持原有行为）。
+   */
+  model_version_fallback?: ModelVersionFallbackMode;
   updated_at?: string;
 }
 

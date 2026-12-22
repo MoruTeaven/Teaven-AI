@@ -1,7 +1,7 @@
 import { findModel, findUpstream, loadGatewayConfig, pickAvailableCredential, resolveExposedModelName, resolvePublicModelAlias, selectRoute } from "../config";
 import { invalidRequest, permissionDenied, providerUnavailable } from "../http/errors";
 import { createProviderRegistry, resolveProviderCredential } from "../providers/registry";
-import { recordChatUsage } from "../admin/store";
+import { loadSiteSettings, recordChatUsage } from "../admin/store";
 import { recordCredentialUsage } from "../admin/credentials-store";
 import { getModelSpeedSnapshot, recordModelSpeedSample } from "../admin/model-speed-store";
 import type { AuthContext, ChatCompletionRequest, CredentialLimit, Env, GatewayConfig, ProviderRouteConfig } from "../types";
@@ -9,6 +9,7 @@ import { readJsonObject, requireString } from "../utils/request";
 import { patchJsonResponse, patchStreamResponse } from "../utils/model-rewrite";
 import { routeRawModelName } from "../utils/model-name";
 import { userEnabledModelAllows } from "../utils/model-access";
+import { resolveModelVersionFallbackMode } from "../utils/model-version";
 
 export async function handleChatCompletions(
   request: Request,
@@ -36,8 +37,10 @@ export async function handleChatCompletions(
     throw permissionDenied(`Model is disabled for this account: ${requestedModelName}`);
   }
 
-  const config = await loadGatewayConfig(env);
-  const resolved = resolvePublicModelAlias(config, requestedModelName);
+  const [config, settings] = await Promise.all([loadGatewayConfig(env), loadSiteSettings(env)]);
+  const resolved = resolvePublicModelAlias(config, requestedModelName, {
+    versionFallbackMode: resolveModelVersionFallbackMode(settings)
+  });
   if (!resolved) {
     throw invalidRequest(`Unknown model: ${requestedModelName}`, "model", "model_not_found");
   }

@@ -59,6 +59,10 @@ import { createId } from "../utils/ids";
 import { rawModelName } from "../utils/model-name";
 import { isModelListKind, normalizeModelListKinds, resolveModelListKinds } from "../utils/model-list";
 import {
+  isModelVersionFallbackMode,
+  resolveModelVersionFallbackMode
+} from "../utils/model-version";
+import {
   isModelMediaType,
   MODEL_MEDIA_TYPES,
   resolveModelInputTypes,
@@ -1273,7 +1277,8 @@ function serializeSiteSettings(env: Env, settings: SiteSettings): Record<string,
   return {
     files_public_base_url: settings.files_public_base_url || null,
     env_files_public_base_url: env.FILES_PUBLIC_BASE_URL || null,
-    model_list_kinds: resolveModelListKinds(settings)
+    model_list_kinds: resolveModelListKinds(settings),
+    model_version_fallback: resolveModelVersionFallbackMode(settings)
   };
 }
 
@@ -1321,6 +1326,22 @@ async function handleUpdateSettings(request: Request, env: Env, requestId: strin
         throw invalidRequest("model_list_kinds 至少需要选择一种模型类型", "model_list_kinds");
       }
       settings.model_list_kinds = normalized;
+    }
+  }
+
+  if (body.model_version_fallback !== undefined) {
+    if (body.model_version_fallback === null) {
+      // 传 null 恢复默认（不回退，保持原有 model_not_found 行为）
+      settings.model_version_fallback = undefined;
+    } else {
+      const raw = body.model_version_fallback;
+      if (!isModelVersionFallbackMode(raw)) {
+        throw invalidRequest(
+          "model_version_fallback 仅支持 off（不回退）、latest（最新版本）、oldest（最旧版本）、random（随机版本）",
+          "model_version_fallback"
+        );
+      }
+      settings.model_version_fallback = raw;
     }
   }
 
@@ -3070,6 +3091,22 @@ const ADMIN_APP_HTML = `<!doctype html>
               <div id="model-list-settings-message" class="settings-message" role="status" aria-live="polite"></div>
             </div>
           </div>
+          <div class="card span-12">
+            <h3>模型版本回退路由</h3>
+            <p style="color: var(--muted); margin: 8px 0 16px;">调用一个不存在的模型时，若目录中存在「同一套模型的其它版本」，按此设置挑一个替代版本执行。同族判定自动完成：只要别名除版本号（如 <code>6.1</code>、<code>v2</code>）外完全一致，就视为同一套模型，例如请求 <code>gpt-6.1-astra</code> 时可回退到 <code>gpt-6.3-astra</code>。</p>
+            <div style="display: grid; gap: 12px;">
+              <label>回退路由
+                <select id="settings-version-fallback">
+                  <option value="off">关闭：模型不存在时直接报错（默认）</option>
+                  <option value="latest">最新版本：路由到版本号最大的一个</option>
+                  <option value="oldest">最旧版本：路由到版本号最小的一个</option>
+                  <option value="random">随机：在同族版本中等概率随机</option>
+                </select>
+              </label>
+              <div class="actions" style="margin-top: 4px;"><button id="save-version-fallback-settings" type="button">保存回退设置</button></div>
+              <div id="version-fallback-settings-message" class="settings-message" role="status" aria-live="polite"></div>
+            </div>
+          </div>
         </div>
       </section>
     </main>
@@ -3396,6 +3433,7 @@ const ADMIN_APP_HTML = `<!doctype html>
       document.getElementById('save-settings').addEventListener('click', function () { runWrite(this, saveSettings); });
       document.getElementById('clear-settings').addEventListener('click', function () { runWrite(this, clearSettings); });
       document.getElementById('save-model-list-settings').addEventListener('click', function () { runWrite(this, saveModelListSettings); });
+      document.getElementById('save-version-fallback-settings').addEventListener('click', function () { runWrite(this, saveVersionFallbackSettings); });
       document.getElementById('upstreams-list').addEventListener('click', handleUpstreamAction);
       document.getElementById('users-list').addEventListener('click', handleUserAction);
       document.getElementById('keys-list').addEventListener('click', handleKeyAction);
@@ -4442,9 +4480,11 @@ const ADMIN_APP_HTML = `<!doctype html>
           document.getElementById('settings-env-base-url').value = data.settings.env_files_public_base_url || '';
           document.getElementById('settings-files-base-url').value = data.settings.files_public_base_url || '';
           applyModelListKinds(data.settings.model_list_kinds);
+          applyVersionFallback(data.settings.model_version_fallback);
           document.getElementById('settings-output').textContent = JSON.stringify(data.settings, null, 2);
           setSettingsMessage('', '');
           setModelListSettingsMessage('', '');
+          setVersionFallbackMessage('', '');
         } catch (error) {
           document.getElementById('settings-output').textContent = '加载失败：' + (error.message || String(error));
           setSettingsMessage('加载设置失败：' + (error.message || String(error)), 'error');
@@ -4462,6 +4502,35 @@ const ADMIN_APP_HTML = `<!doctype html>
         if (!el) return;
         el.textContent = message || '';
         el.className = message ? 'settings-message ' + type : 'settings-message';
+      }
+
+      function applyVersionFallback(mode) {
+        var allowed = ['off', 'latest', 'oldest', 'random'];
+        document.getElementById('settings-version-fallback').value = allowed.indexOf(mode) !== -1 ? mode : 'off';
+      }
+
+      function setVersionFallbackMessage(message, type) {
+        var el = document.getElementById('version-fallback-settings-message');
+        if (!el) return;
+        el.textContent = message || '';
+        el.className = message ? 'settings-message ' + type : 'settings-message';
+      }
+
+      async function saveVersionFallbackSettings() {
+        var mode = document.getElementById('settings-version-fallback').value;
+        try {
+          var data = await api('/admin/api/settings', {
+            method: 'PUT',
+            body: JSON.stringify({ model_version_fallback: mode })
+          });
+          applyVersionFallback(data.settings.model_version_fallback);
+          document.getElementById('settings-output').textContent = JSON.stringify(data.settings, null, 2);
+          setVersionFallbackMessage('保存成功，新的版本回退路由已生效。', 'ok');
+          setStatus('模型版本回退路由已保存。', 'ok');
+        } catch (error) {
+          setVersionFallbackMessage('保存失败：' + (error.message || String(error)), 'error');
+          setStatus('保存版本回退路由失败：' + (error.message || String(error)), 'error');
+        }
       }
 
       async function saveModelListSettings() {
