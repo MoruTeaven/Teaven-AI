@@ -58,19 +58,22 @@ npm run release
 tar -czf /tmp/backups/teavenai-pre-<feature>-$(date +%Y%m%d-%H%M%S).tar.gz -C /opt/apps/teaven-ai repo
 
 # 2. 同步代码：本地 tar 打包 src/ → scp → 服务器解压替换
+#    注意：生产机 SSH 在 50019 端口（不是 22），漏了会卡在认证
 tar -czf src.tar.gz -C <本地仓库> src
-scp src.tar.gz root@mky.aini2.cn:/tmp/src.tar.gz
-ssh root@mky.aini2.cn "cd /opt/apps/teaven-ai/repo && rm -rf src && tar -xzf /tmp/src.tar.gz"
+scp -P 50019 src.tar.gz root@mky.aini2.cn:/tmp/src.tar.gz
+ssh -p 50019 root@mky.aini2.cn "cd /opt/apps/teaven-ai/repo && rm -rf src && tar -xzf /tmp/src.tar.gz"
 
 # 3. 部署（凭证从 /etc/celld.env 加载，绝不写进 wrangler.prod.json 或命令行回显）
-ssh root@mky.aini2.cn "cd /opt/apps/teaven-ai/repo && set -a && . /etc/celld.env && set +a && \
+ssh -p 50019 root@mky.aini2.cn "cd /opt/apps/teaven-ai/repo && set -a && . /etc/celld.env && set +a && \
   /usr/local/bin/celld deploy --config wrangler.prod.json \
     --bucket s3://celld-fleet/teaven-ai-fleet --endpoint http://127.0.0.1:8333"
 
-# 4. 验证健康（celld 下次指针轮询 adopt，≤25 秒）
-curl -fsS http://127.0.0.1:20010/health
-curl -fsS -H 'Host: model.chenyande.com' http://127.0.0.1/health
+# 4. 验证健康（celld 下次指针轮询 adopt，≤25 秒；curl 必须在服务器上跑，本地探测不可信）
+ssh -p 50019 root@mky.aini2.cn "curl -fsS http://127.0.0.1:20010/health"
+ssh -p 50019 root@mky.aini2.cn "curl -fsS -H 'Host: model.chenyande.com' http://127.0.0.1/health"
 ```
+
+需要验证管理后台接口（`/admin/api/*`）时，`ADMIN_TOKEN` 在服务器 repo 的 `wrangler.prod.json` 的 `vars` 里（不在 `/etc/celld.env`，后者只有 celld 用的 S3 凭证）。取值时在服务器上用 `sed` 提取到变量再发请求，不要把值回显到终端或写进命令历史。
 
 ## 回滚
 
