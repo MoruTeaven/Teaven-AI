@@ -13,18 +13,7 @@ import {
 import { enforceSameOriginForUnsafeRequest } from "../auth/csrf";
 import { listModelGroups, listModels, listProviderRoutes, loadGatewayConfig, loadGatewayConfigWithSource, pickAvailableCredential, resetGatewayConfig, saveGatewayConfig, validateGatewayConfig } from "../config";
 import { conflict, invalidRequest, notFound } from "../http/errors";
-import { htmlResponse, jsonResponse, redirectResponse } from "../http/response";
-import {
-  DEFAULT_TASK_LIMIT,
-  MAX_TASK_LIMIT,
-  isCancelableTask,
-  normalizeTaskLimit,
-  normalizeAdminApiKeyStatus,
-  normalizeAllowedModels,
-  optionalBodyString,
-  publicApiKey
-} from "./shared";
-import { escapeHtml } from "../utils/html";
+import { jsonResponse } from "../http/response";
 // eslint-disable-next-line import/no-cycle -- admin.ts and account.ts share serialization helper
 import { serializeAccountSessionCookie } from "./account";
 import {
@@ -82,6 +71,8 @@ import {
 } from "../utils/model-media";
 import { isValidPriceText, normalizePriceText, resolveModelPrices } from "../utils/model-price";
 
+const DEFAULT_TASK_LIMIT = 50;
+const MAX_TASK_LIMIT = 100;
 
 interface AdminModelMutation {
   upstream_id: string;
@@ -341,6 +332,18 @@ function renderLoginError(message: string, requestId: string, status: number, ad
     headers: {
       "X-Request-Id": requestId
     }
+  });
+}
+
+function redirectResponse(location: string, requestId: string, init: ResponseInit = {}): Response {
+  const headers = new Headers(init.headers);
+  headers.set("Location", location);
+  headers.set("X-Request-Id", requestId);
+
+  return new Response(null, {
+    ...init,
+    status: init.status || 302,
+    headers
   });
 }
 
@@ -664,6 +667,7 @@ async function handleBatchAddUpstreamModels(
       alias,
       provider_model: providerModel,
       modality: modality as UpstreamModelConfig["modality"],
+      model_type: "ai",
       reasoning_type: "standard",
       supports_stream: input.supports_stream !== false,
       priority: 1,
@@ -1085,7 +1089,7 @@ async function handleUpdateAdminApiKey(apiKeyId: string, request: Request, env: 
     apiKey.name = requireString(body.name, "name");
   }
   if (body.status !== undefined) {
-    apiKey.status = normalizeAdminApiKeyStatus(body.status);
+    apiKey.status = normalizeApiKeyStatus(body.status);
   }
   if (body.allowed_models !== undefined) {
     apiKey.allowed_models = normalizeAllowedModels(body.allowed_models);
@@ -1404,6 +1408,7 @@ function publicModel(model: ModelConfig, env: Env): Record<string, unknown> {
     input_types: model.input_types,
     output_types: model.output_types,
     architecture: toModelArchitecture(model.input_types, model.output_types),
+    model_type: model.model_type || "ai",
     reasoning_type: model.reasoning_type || "standard",
     supports_stream: model.supports_stream !== false,
     image_mode: model.image_mode || null,
@@ -1566,6 +1571,22 @@ function publicTaskSummary(task: AsyncTaskRecord): Record<string, unknown> {
   };
 }
 
+function publicApiKey(apiKey: AdminApiKey): Record<string, unknown> {
+  return {
+    id: apiKey.id,
+    organization_id: apiKey.organization_id,
+    user_id: apiKey.user_id,
+    name: apiKey.name,
+    key_prefix: apiKey.key_prefix,
+    allowed_models: apiKey.allowed_models || [],
+    status: apiKey.status,
+    expires_at: apiKey.expires_at || null,
+    created_at: apiKey.created_at,
+    updated_at: apiKey.updated_at,
+    last_used_at: apiKey.last_used_at || null
+  };
+}
+
 function redactGatewayConfig(config: GatewayConfig): GatewayConfig {
   return {
     ...config,
@@ -1647,6 +1668,7 @@ function normalizeModelInput(value: unknown): AdminModelMutation {
     throw invalidRequest("模态必须是 text、image、video、audio 或 file", "modality");
   }
 
+  const model_type = input.model_type === "traditional" || input.model_type === "ai" ? input.model_type : "ai";
   const reasoning_type = input.reasoning_type === "reasoning" || input.reasoning_type === "standard" ? input.reasoning_type : "standard";
 
   const model: UpstreamModelConfig = {
@@ -1655,6 +1677,7 @@ function normalizeModelInput(value: unknown): AdminModelMutation {
     modality: modality as UpstreamModelConfig["modality"],
     input_types: normalizeModelMediaTypes(input.input_types, "input_types"),
     output_types: normalizeModelMediaTypes(input.output_types, "output_types"),
+    model_type: model_type as UpstreamModelConfig["model_type"],
     reasoning_type: reasoning_type as UpstreamModelConfig["reasoning_type"],
     supports_stream: input.supports_stream !== false,
     image_mode: normalizeImageMode(input.image_mode, modality),
@@ -2069,6 +2092,40 @@ function normalizeUserStatus(value: unknown): "active" | "disabled" {
   throw invalidRequest("用户状态无效", "status");
 }
 
+function normalizeApiKeyStatus(value: unknown): "active" | "disabled" | "expired" {
+  if (value === "active" || value === "disabled" || value === "expired") {
+    return value;
+  }
+  throw invalidRequest("接口密钥状态无效", "status");
+}
+
+function normalizeAllowedModels(value: unknown): string[] | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+  if (!Array.isArray(value)) {
+    throw invalidRequest("allowed_models 必须是字符串数组", "allowed_models");
+  }
+
+  const models = value.map((item) => {
+    if (typeof item !== "string" || item.trim() === "") {
+      throw invalidRequest("allowed_models 必须是字符串数组", "allowed_models");
+    }
+    return item.trim();
+  });
+  return models.length > 0 ? models : undefined;
+}
+
+function optionalBodyString(value: unknown, name: string): string | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+  if (typeof value !== "string") {
+    throw invalidRequest(`${name} 必须是字符串`, name);
+  }
+  return value.trim();
+}
+
 function optionalNumber(value: unknown, name: string): number | undefined {
   if (value === undefined || value === null || value === "") {
     return undefined;
@@ -2313,6 +2370,19 @@ function filterTasks(tasks: AsyncTaskRecord[], searchParams: URLSearchParams): A
   });
 }
 
+function normalizeTaskLimit(value: string | null): number {
+  if (!value) {
+    return DEFAULT_TASK_LIMIT;
+  }
+
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) {
+    return DEFAULT_TASK_LIMIT;
+  }
+
+  return Math.min(Math.max(Math.trunc(parsed), 1), MAX_TASK_LIMIT);
+}
+
 function firstConfiguredRoute(config: GatewayConfig, env: Env, pluginId: string): ProviderRouteConfig | undefined {
   for (const route of listProviderRoutes(config)) {
     if (route.plugin_id === pluginId && route.status !== "disabled" && isRouteCredentialConfigured(env, route)) {
@@ -2347,6 +2417,21 @@ function isCredentialIdConfigured(env: Env | undefined, credentialId: string | u
   }
 
   return env?.ALLOW_INLINE_PROVIDER_CREDENTIALS === "true" && credentialId.length > 0;
+}
+
+function isCancelableTask(task: AsyncTaskRecord): boolean {
+  return task.status === "queued" || task.status === "running";
+}
+
+function htmlResponse(html: string, init: ResponseInit = {}): Response {
+  const headers = new Headers(init.headers);
+  headers.set("Content-Type", "text/html; charset=utf-8");
+  headers.set("Cache-Control", "no-store");
+
+  return new Response(html, {
+    ...init,
+    headers
+  });
 }
 
 function renderAdminLoginHtml(errorMessage = "", adminTokenConfigured = true): string {
@@ -2445,6 +2530,15 @@ function renderAdminLoginHtml(errorMessage = "", adminTokenConfigured = true): s
   </script>
 </body>
 </html>`;
+}
+
+function escapeHtml(value: unknown): string {
+  return String(value === undefined || value === null ? "" : value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
 }
 
 const ADMIN_APP_HTML = `<!doctype html>
@@ -3113,6 +3207,7 @@ const ADMIN_APP_HTML = `<!doctype html>
           <label>模型别名<input id="model-alias" placeholder="留空自动生成：上游标识符/模型名"></label>
           <label>上游模型名<input id="route-provider-model" placeholder="gpt-4o-mini"></label>
           <label>模态<select id="model-modality"><option value="text">文本</option><option value="image">图片</option><option value="video">视频</option><option value="file">文件</option></select></label>
+          <label>模型类型<select id="model-type"><option value="ai">AI 模型</option><option value="traditional">传统模型</option></select></label>
           <label>思考链分类<select id="model-reasoning-type"><option value="standard">标准模型</option><option value="reasoning">推理模型（有思考链）</option></select></label>
           <div style="grid-column: 1 / -1;">
             <strong style="font-size:13px;">输入类型（多选）</strong>
@@ -3499,6 +3594,7 @@ const ADMIN_APP_HTML = `<!doctype html>
         }).join('') : '<tr><td colspan="7" class="empty">暂无路由。</td></tr>';
         return '<div class="entity-meta">' +
           '<div class="entity-row"><span>别名</span><code>' + esc(model.alias) + '</code></div>' +
+          '<div class="entity-row"><span>类型</span><strong>' + esc(modelTypeText(model.model_type)) + '</strong></div>' +
           '<div class="entity-row"><span>思考链</span><strong>' + esc(reasoningTypeText(model.reasoning_type)) + '</strong></div>' +
           '<div class="entity-row"><span>模态</span><strong>' + esc(modalityText(model.modality)) + '</strong></div>' +
           '<div class="entity-row"><span>输入类型</span><strong>' + esc(mediaTypesText(model.input_types)) + '</strong></div>' +
@@ -3812,7 +3908,7 @@ const ADMIN_APP_HTML = `<!doctype html>
         var outputTypes = collectModelMediaTypes('model-output-types');
         if (!inputTypes.length) { setStatus('请至少选择一种输入类型', 'error'); return; }
         if (!outputTypes.length) { setStatus('请至少选择一种输出类型', 'error'); return; }
-        var model = { upstream_id: upstream_id, alias: value('model-alias'), provider_model: value('route-provider-model'), modality: modality, input_types: inputTypes, output_types: outputTypes, reasoning_type: value('model-reasoning-type'), supports_stream: modality === 'image' ? false : value('model-stream') === 'true', image_mode: modality === 'image' ? value('model-image-mode') : undefined, watermark: modality === 'image' ? watermarkValue : undefined, status: value('model-status'), priority: Number(value('route-priority') || 1), weight: 100, price: undefined, input_price: value('model-input-price'), output_price: value('model-output-price'), cache_price: value('model-cache-price'), price_unit: value('model-price-unit'), custom_fields: customFields };
+        var model = { upstream_id: upstream_id, alias: value('model-alias'), provider_model: value('route-provider-model'), modality: modality, input_types: inputTypes, output_types: outputTypes, model_type: value('model-type'), reasoning_type: value('model-reasoning-type'), supports_stream: modality === 'image' ? false : value('model-stream') === 'true', image_mode: modality === 'image' ? value('model-image-mode') : undefined, watermark: modality === 'image' ? watermarkValue : undefined, status: value('model-status'), priority: Number(value('route-priority') || 1), weight: 100, price: undefined, input_price: value('model-input-price'), output_price: value('model-output-price'), cache_price: value('model-cache-price'), price_unit: value('model-price-unit'), custom_fields: customFields };
         if (modality === 'image') {
           var imageSizes = collectImageSizes();
           if (imageSizes.length > 0) {
@@ -4287,6 +4383,7 @@ const ADMIN_APP_HTML = `<!doctype html>
         document.getElementById('route-provider-model').value = '';
         document.getElementById('model-modality').value = 'text';
         applyDefaultMediaTypeChecks('text', 'text-to-image');
+        document.getElementById('model-type').value = 'ai';
         toggleImageModeField('text');
         toggleImageSizesSection('text');
         toggleStreamField('text');
@@ -4538,9 +4635,9 @@ const ADMIN_APP_HTML = `<!doctype html>
         if (cancel && confirm('确定取消任务？')) { runWrite(cancel, async function () { await api('/admin/api/tasks/' + encodeURIComponent(cancel.getAttribute('data-task-cancel')) + '/cancel', { method: 'POST' }); await loadTasks(); }); }
       }
 
-      function fillModelEditor(alias, editing) { var model = state.models.find(function (item) { return item.alias === alias; }); if (!model) return; state.editingModelAlias = editing ? alias : null; var route = model.routes && model.routes[0] ? model.routes[0] : {}; document.getElementById('model-json').value = JSON.stringify(toModelInput(model), null, 2); document.getElementById('model-alias').value = model.alias; document.getElementById('model-modality').value = model.modality; document.getElementById('model-reasoning-type').value = model.reasoning_type || 'standard'; setModelMediaTypeChecks('model-input-types', Array.isArray(model.input_types) && model.input_types.length ? model.input_types : defaultInputTypesForModality(model.modality, model.image_mode)); setModelMediaTypeChecks('model-output-types', Array.isArray(model.output_types) && model.output_types.length ? model.output_types : [model.modality || 'text']); toggleImageModeField(model.modality); toggleImageSizesSection(model.modality); toggleStreamField(model.modality); document.getElementById('model-image-mode').value = model.image_mode || 'text-to-image'; document.getElementById('model-watermark').value = model.watermark === true ? 'true' : model.watermark === false ? 'false' : ''; document.getElementById('model-status').value = model.status; document.getElementById('model-stream').value = String(model.supports_stream !== false); var select = document.getElementById('model-upstream-select'); if (select.options.length > 1) { select.value = route.upstream_id || ''; } document.getElementById('route-provider-model').value = route.provider_model || ''; document.getElementById('route-priority').value = route.priority || 1; document.getElementById('model-input-price').value = model.input_price || ''; document.getElementById('model-output-price').value = model.output_price || ''; document.getElementById('model-cache-price').value = model.cache_price || ''; document.getElementById('model-price-unit').value = model.price_unit || 'per_1m_tokens'; document.getElementById('model-custom-fields').value = model.custom_fields ? JSON.stringify(model.custom_fields, null, 2) : ''; document.getElementById('image-sizes-list').innerHTML = ''; if (model.modality === 'image' && model.supported_image_sizes) { model.supported_image_sizes.forEach(function (preset) { appendImageSizeRow(preset); }); } }
+      function fillModelEditor(alias, editing) { var model = state.models.find(function (item) { return item.alias === alias; }); if (!model) return; state.editingModelAlias = editing ? alias : null; var route = model.routes && model.routes[0] ? model.routes[0] : {}; document.getElementById('model-json').value = JSON.stringify(toModelInput(model), null, 2); document.getElementById('model-alias').value = model.alias; document.getElementById('model-modality').value = model.modality; document.getElementById('model-type').value = model.model_type || 'ai'; document.getElementById('model-reasoning-type').value = model.reasoning_type || 'standard'; setModelMediaTypeChecks('model-input-types', Array.isArray(model.input_types) && model.input_types.length ? model.input_types : defaultInputTypesForModality(model.modality, model.image_mode)); setModelMediaTypeChecks('model-output-types', Array.isArray(model.output_types) && model.output_types.length ? model.output_types : [model.modality || 'text']); toggleImageModeField(model.modality); toggleImageSizesSection(model.modality); toggleStreamField(model.modality); document.getElementById('model-image-mode').value = model.image_mode || 'text-to-image'; document.getElementById('model-watermark').value = model.watermark === true ? 'true' : model.watermark === false ? 'false' : ''; document.getElementById('model-status').value = model.status; document.getElementById('model-stream').value = String(model.supports_stream !== false); var select = document.getElementById('model-upstream-select'); if (select.options.length > 1) { select.value = route.upstream_id || ''; } document.getElementById('route-provider-model').value = route.provider_model || ''; document.getElementById('route-priority').value = route.priority || 1; document.getElementById('model-input-price').value = model.input_price || ''; document.getElementById('model-output-price').value = model.output_price || ''; document.getElementById('model-cache-price').value = model.cache_price || ''; document.getElementById('model-price-unit').value = model.price_unit || 'per_1m_tokens'; document.getElementById('model-custom-fields').value = model.custom_fields ? JSON.stringify(model.custom_fields, null, 2) : ''; document.getElementById('image-sizes-list').innerHTML = ''; if (model.modality === 'image' && model.supported_image_sizes) { model.supported_image_sizes.forEach(function (preset) { appendImageSizeRow(preset); }); } }
       function viewModel(alias) { state.selectedModelAlias = alias; renderModelDetail(); showSection('config'); setStatus('正在查看模型：' + alias + '（模型详情见「配置工具」）', 'ok'); }
-      function toModelInput(model) { var route = model.routes && model.routes[0] ? model.routes[0] : {}; return { original_alias: model.alias, upstream_id: route.upstream_id, alias: model.alias, provider_model: route.provider_model, modality: model.modality, input_types: model.input_types || [], output_types: model.output_types || [], reasoning_type: model.reasoning_type || 'standard', supports_stream: model.supports_stream, image_mode: model.image_mode || null, supported_image_sizes: model.supported_image_sizes || null, watermark: model.watermark ?? null, status: model.status, priority: route.priority, weight: route.weight, input_price: model.input_price || '', output_price: model.output_price || '', cache_price: model.cache_price || '', price_unit: model.price_unit || '', custom_fields: model.custom_fields || null }; }
+      function toModelInput(model) { var route = model.routes && model.routes[0] ? model.routes[0] : {}; return { original_alias: model.alias, upstream_id: route.upstream_id, alias: model.alias, provider_model: route.provider_model, modality: model.modality, input_types: model.input_types || [], output_types: model.output_types || [], model_type: model.model_type || 'ai', reasoning_type: model.reasoning_type || 'standard', supports_stream: model.supports_stream, image_mode: model.image_mode || null, supported_image_sizes: model.supported_image_sizes || null, watermark: model.watermark ?? null, status: model.status, priority: route.priority, weight: route.weight, input_price: model.input_price || '', output_price: model.output_price || '', cache_price: model.cache_price || '', price_unit: model.price_unit || '', custom_fields: model.custom_fields || null }; }
       function fillUpstreamEditor(id) {
         var upstreams = (state.overview && state.overview.upstreams) || [];
         var upstream = upstreams.find(function (item) { return item.id === id; });
@@ -4783,6 +4880,7 @@ const ADMIN_APP_HTML = `<!doctype html>
         if (!parts.length) return '未设置';
         return parts.join(' / ') + priceUnitSuffix(unit);
       }
+      function modelTypeText(value) { if (value === 'ai') return 'AI 模型'; if (value === 'traditional') return '传统模型'; return value || 'AI 模型'; }
       function reasoningTypeText(value) { if (value === 'reasoning') return '推理模型（有思考链）'; return '标准模型'; }
       function modalityText(value) { if (value === 'text') return '文本'; if (value === 'image') return '图片'; if (value === 'video') return '视频'; if (value === 'file') return '文件'; if (value === 'vision') return '视觉'; if (value === 'audio') return '音频'; return value; }
       function mediaTypesText(values) { return Array.isArray(values) && values.length ? values.map(modalityText).join(' / ') : '未配置'; }

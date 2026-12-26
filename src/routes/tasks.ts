@@ -4,8 +4,6 @@ import { resolveModelVersionFallbackMode } from "../utils/model-version";
 import { conflict, invalidRequest, notFound, permissionDenied, providerUnavailable } from "../http/errors";
 import { jsonResponse } from "../http/response";
 import { recordTaskUsage } from "../admin/store";
-import { resolveTaskSpecKey } from "../admin/latency-spec";
-import { getLatencyEstimate } from "../admin/latency-stats";
 import { appendTaskEvent, taskDiagnostics } from "../tasks/events";
 import { publicTaskOutput } from "../tasks/output";
 import { getTask, getTaskByIdempotencyKey, listTasksByOrganization, saveTask } from "../tasks/store";
@@ -14,6 +12,7 @@ import { createId } from "../utils/ids";
 import { optionalHttpsUrl, readJsonObject, requireObject, requireString } from "../utils/request";
 import { taskRawModelName } from "../utils/model-name";
 import { userEnabledModelAllows } from "../utils/model-access";
+import { processTask } from "../tasks/processor";
 
 const DEFAULT_STORAGE_TTL_SECONDS = 24 * 60 * 60;
 
@@ -134,7 +133,13 @@ export async function handleCreateTask(request: Request, env: Env, auth: AuthCon
     throw err;
   }
 
-  await enqueueCreatedTask(env, task);
+  // enqueueCreatedTask awaits the dispatch itself (send now returns the promise), so
+  // exactly one dispatcher runs and the isolate stays alive until the submit finishes.
+  // Bounded at 20s so a slow upstream cannot hang the create response.
+  await Promise.race([
+    enqueueCreatedTask(env, task),
+    new Promise((resolve) => setTimeout(resolve, 20000)),
+  ]);
 
   // 用量记录失败不应影响已创建的任务返回
   try {
@@ -248,7 +253,9 @@ async function enqueueCreatedTask(env: Env, task: AsyncTaskRecord): Promise<void
   }
 
   try {
-    await env.TASK_QUEUE.send({ task_id: task.id });
+    // Bookkeeping first, dispatch last. send() now awaits the whole dispatch
+    // (processTask moves the row to running and then to a terminal status), so
+    // writing this create-time snapshot afterwards would violate the status guard.
     appendTaskEvent(task, {
       stage: "queue.enqueued",
       status: task.status,
@@ -256,6 +263,7 @@ async function enqueueCreatedTask(env: Env, task: AsyncTaskRecord): Promise<void
     });
     task.updated_at = new Date().toISOString();
     await saveTask(env, task);
+    await env.TASK_QUEUE.send({ task_id: task.id });
   } catch (err) {
     console.error(`[enqueueCreatedTask] failed to enqueue task ${task.id}:`, err);
     appendTaskEvent(task, {
@@ -303,8 +311,6 @@ async function publicTask(task: AsyncTaskRecord, env: Env, requestUrl?: string, 
     /* 配置加载失败时回退为任务记录中的模型名 */
   }
 
-  const timing = await resolveTaskTiming(env, task);
-
   const payload: Record<string, unknown> = {
     id: task.id,
     object: task.object,
@@ -312,7 +318,6 @@ async function publicTask(task: AsyncTaskRecord, env: Env, requestUrl?: string, 
     status: task.status,
     model,
     actual_model: actualModel,
-    timing,
     upstream_id: task.upstream_id || null,
     plugin_id: task.plugin_id || null,
     provider_execution_mode: task.provider_execution_mode || null,
@@ -336,27 +341,6 @@ async function publicTask(task: AsyncTaskRecord, env: Env, requestUrl?: string, 
   }
 
   return payload;
-}
-
-/**
- * 异步任务的「预计时长」：按下单时的模型与规格桶估计。
- * 已终态的任务不再下发（此时调用方该看实测，估计值没有意义）。
- *
- * 模型名必须与 recordTaskUsage 落库的 `task.model`（内部命中别名）一致，
- * 不能用对外展示的 exposedModel——两者在组别名场景下不同，会导致永远查不到样本。
- */
-export async function resolveTaskTiming(env: Env, task: AsyncTaskRecord): Promise<unknown> {
-  if (["succeeded", "failed", "canceled", "expired"].includes(task.status)) {
-    return null;
-  }
-  return getLatencyEstimate(env, {
-    upstream_id: task.upstream_id,
-    model: task.model,
-    // 异步任务的耗时分两处落库：建单 /v1/async/images/generations（202，排队延迟，排除）
-    // 与终态 /v1/tasks（200/500，真实总时长）。只有后者能代表「预计时长」。
-    endpoints: ["/v1/tasks"],
-    spec_key: resolveTaskSpecKey(task.type, task.input || {})
-  });
 }
 
 function errorMessage(err: unknown): string {

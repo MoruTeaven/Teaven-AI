@@ -2,8 +2,9 @@ import postgres from "postgres";
 import gateway from "../index";
 import { createPostgresExecutor } from "../adapters/sql";
 import { pollTaskQueue } from "../adapters/task-queue";
-import { runLatencyRollup } from "../admin/latency-rollup";
 import { buildEnv } from "./env-factory";
+import { handleInternalPoll, isInternalPollRequest } from "./internal-poll";
+import { setDrainKicker } from "../tasks/processor";
 import { createR2S3 } from "../adapters/r2-s3";
 import type { Env } from "../types";
 import type { AsyncTaskQueueMessage } from "../types";
@@ -144,6 +145,13 @@ function getEnv(bindings: Bindings): Env {
 
 export default {
   async fetch(request: Request, bindings: Bindings): Promise<Response> {
+    // Wire the post-completion drain kicker to the queue poller for this isolate.
+    setDrainKicker(() => {
+      void pollTaskQueue(getEnv(bindings), createPostgresExecutor(getSql, resetSql));
+    });
+    if (isInternalPollRequest(request)) {
+      return handleInternalPoll(request, getEnv(bindings), createPostgresExecutor(getSql, resetSql));
+    }
     return gateway.fetch(request, getEnv(bindings));
   },
 
@@ -158,9 +166,6 @@ export default {
   async scheduled(_event: unknown, bindings: Bindings): Promise<void> {
     // CF Worker 形态没有 PG 绑定，同一份配置被 CF 侧触发时静默跳过
     if (!bindings.PG_HOST) return;
-    const env = getEnv(bindings);
-    await pollTaskQueue(env, createPostgresExecutor(getSql, resetSql));
-    // 耗时分位数聚合：内部有 5 分钟闸门，每分钟被触发也不会重复计算
-    await runLatencyRollup(env);
+    await pollTaskQueue(getEnv(bindings), createPostgresExecutor(getSql, resetSql));
   },
 };

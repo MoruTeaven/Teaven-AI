@@ -21,14 +21,37 @@ import { loadGatewayConfig, resolveTaskModelNames } from "../config";
 import { createId } from "../utils/ids";
 import { taskRawModelName } from "../utils/model-name";
 import { sendAlert } from "../alerts/notify";
-import { taskTotalDurationMs } from "./duration";
 
 /** 最多轮询次数，超过后任务标记为 expired */
 const MAX_POLL_ATTEMPTS = 300;
 /** 上游创建阶段最多重试次数，避免无 provider_task_id 的 running 任务永久卡住 */
 const MAX_CREATE_ATTEMPTS = 10;
 /** 单个 processor 对任务的处理租约，避免队列重复投递并发执行同一任务。 */
-const TASK_LEASE_SECONDS = 5 * 60;
+const TASK_LEASE_SECONDS = 177;
+
+type DrainKicker = () => void;
+
+let drainKicker: DrainKicker | null = null;
+let lastDrainKickAt = 0;
+
+/** Register a queue-drain kicker (celld entry wires this to pollTaskQueue). */
+export function setDrainKicker(fn: DrainKicker | null): void {
+  drainKicker = fn;
+}
+
+/** After a task reaches a terminal state, ask for one more queue scan.
+ *  Throttled to one kick per 5s so a chain of completions cannot spin. */
+function kickDrain(): void {
+  if (!drainKicker) return;
+  const now = Date.now();
+  if (now - lastDrainKickAt < 5000) return;
+  lastDrainKickAt = now;
+  try {
+    drainKicker();
+  } catch (err) {
+    console.error("[poller] drain kick failed:", err);
+  }
+}
 
 export async function processTask(env: Env, taskId: string): Promise<void> {
   const processId = createId("proc");
@@ -358,6 +381,8 @@ async function persistTask(env: Env, task: AsyncTaskRecord, startedAt: number): 
   }
   await saveTask(env, task);
 
+  if (isTerminal(task.status)) kickDrain();
+
   // 记录用量（终态时），requested_model 便于通过 request_id 反查组别名
   if (isTerminal(task.status)) {
     await recordTaskUsage(
@@ -365,10 +390,7 @@ async function persistTask(env: Env, task: AsyncTaskRecord, startedAt: number): 
       task,
       task.status === "succeeded" ? 200 : 500,
       Date.now() - startedAt,
-      task.requested_model,
-      // startedAt 只是本轮轮询的起点，任务真实总时长要从建单时间算，
-      // 否则异步侧落库的 latency_ms 是「单轮轮询耗时」，做 p50/p95 会得到假数据。
-      taskTotalDurationMs(task, startedAt)
+      task.requested_model
     );
     // 任务失败/过期时发告警邮件（去重键按任务 ID，同一任务终态只告一次）
     if (task.status === "failed" || task.status === "expired") {
@@ -387,11 +409,6 @@ async function persistTask(env: Env, task: AsyncTaskRecord, startedAt: number): 
   }
 }
 
-/**
- * 异步任务的真实总时长：建单 → 终态。
- * created_at/completed_at 是 UTC ISO 串，跨多个 consumer 轮询仍然有效；
- * 两者缺失或解析失败时回退到本轮耗时，保证不写入负值或 NaN。
- */
 function isTerminal(status: string): boolean {
   return ["succeeded", "failed", "canceled", "expired"].includes(status);
 }

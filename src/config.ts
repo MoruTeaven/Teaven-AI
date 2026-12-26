@@ -20,6 +20,7 @@ import type {
   ModelConfig,
   ModelGroup,
   ModelGroupMember,
+  ModelType,
   ModelVersionFallbackMode,
   ProviderRouteConfig,
   UpstreamConfig,
@@ -477,6 +478,7 @@ export function listModels(config: GatewayConfig): ModelConfig[] {
           modality: upstreamModel.modality,
           input_types: inputTypes,
           output_types: outputTypes,
+          model_type: upstreamModel.model_type || "ai",
           reasoning_type: upstreamModel.reasoning_type || "standard",
           supports_stream: upstreamModel.supports_stream !== false,
           supports_async: upstreamModel.supports_async !== false,
@@ -611,6 +613,9 @@ export function validateGatewayConfig(config: GatewayConfig): void {
       }
       if (!["text", "image", "video", "audio", "file"].includes(model.modality)) {
         throw new Error(`model ${model.alias} 的 modality 无效`);
+      }
+      if (model.model_type !== undefined && !["ai", "traditional"].includes(model.model_type)) {
+        throw new Error(`model ${model.alias} 的 model_type 无效`);
       }
       for (const field of ["input_types", "output_types"] as const) {
         const value = model[field];

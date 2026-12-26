@@ -56,6 +56,14 @@ export async function patchJsonResponse(response: Response, options: JsonRespons
   });
 }
 
+/**
+ * 重写 SSE 流式响应中的 model 字段。
+ * OpenAI 流式格式：`data: {...}\n\n`，最后是 `data: [DONE]\n\n`。
+ */
+export function rewriteModelInStreamResponse(response: Response, targetModel: string): Response {
+  return patchStreamResponse(response, { targetModel });
+}
+
 /** 对 SSE 流式响应做统一补丁：可改写 model、给首个 JSON chunk 追加字段，并在完成时回传 usage。 */
 export function patchStreamResponse(response: Response, options: StreamResponsePatchOptions): Response {
   if (!response.body) {

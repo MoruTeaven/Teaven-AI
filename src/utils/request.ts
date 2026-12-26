@@ -207,3 +207,16 @@ export async function readMultipartRequest(request: Request): Promise<MultipartP
 
   return { fields, files };
 }
+
+/**
+ * 将 File 对象转换为 base64 data URI。
+ */
+export function fileToBase64(file: MultipartFile): string {
+  const bytes = new Uint8Array(file.data);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  const base64 = btoa(binary);
+  return `data:${file.type};base64,${base64}`;
+}

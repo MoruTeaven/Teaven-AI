@@ -77,6 +77,10 @@ export async function handleUploadFile(
   });
 }
 
+function recordPlaceholder(): string {
+  return "";
+}
+
 export async function handleListFiles(
   request: Request,
   env: Env,

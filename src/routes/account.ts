@@ -10,18 +10,7 @@ import {
 import { enforceSameOriginForUnsafeRequest } from "../auth/csrf";
 import { loadGatewayConfig, findModel, resolveExposedModelName, resolvePublicModelAlias, resolveTaskModelNames, selectRoute } from "../config";
 import { conflict, invalidRequest, notFound, providerUnavailable } from "../http/errors";
-import { htmlResponse, jsonResponse, redirectResponse } from "../http/response";
-import {
-  DEFAULT_TASK_LIMIT,
-  MAX_TASK_LIMIT,
-  isCancelableTask,
-  normalizeTaskLimit,
-  normalizeAllowedModels,
-  normalizeUserApiKeyStatus,
-  optionalBodyString,
-  publicApiKey
-} from "./shared";
-import { escapeHtml } from "../utils/html";
+import { jsonResponse } from "../http/response";
 import {
   createAdminApiKey,
   createAdminUser,
@@ -50,6 +39,8 @@ import { resolveModelListKinds } from "../utils/model-list";
 import { resolveModelVersionFallbackMode } from "../utils/model-version";
 import { readJsonObject, requireString } from "../utils/request";
 
+const DEFAULT_TASK_LIMIT = 50;
+const MAX_TASK_LIMIT = 100;
 const DEFAULT_STORAGE_TTL_SECONDS = 24 * 60 * 60;
 
 export async function handleAccountRequest(request: Request, env: Env, requestId: string, pathname: string): Promise<Response> {
@@ -330,7 +321,7 @@ async function handleUpdateAccountApiKey(
     apiKey.name = requireString(body.name, "name").trim();
   }
   if (body.status !== undefined) {
-    apiKey.status = normalizeUserApiKeyStatus(body.status);
+    apiKey.status = normalizeApiKeyStatus(body.status);
   }
   if (body.allowed_models !== undefined) {
     apiKey.allowed_models = normalizeAllowedModels(body.allowed_models);
@@ -828,6 +819,22 @@ function publicUser(user: AdminUser): Record<string, unknown> {
   };
 }
 
+function publicApiKey(apiKey: AdminApiKey): Record<string, unknown> {
+  return {
+    id: apiKey.id,
+    organization_id: apiKey.organization_id,
+    user_id: apiKey.user_id,
+    name: apiKey.name,
+    key_prefix: apiKey.key_prefix,
+    allowed_models: apiKey.allowed_models || [],
+    status: apiKey.status,
+    expires_at: apiKey.expires_at || null,
+    created_at: apiKey.created_at,
+    updated_at: apiKey.updated_at,
+    last_used_at: apiKey.last_used_at || null
+  };
+}
+
 function publicTaskSummary(task: AsyncTaskRecord, config: GatewayConfig): Record<string, unknown> {
   const { model, actual_model } = resolveTaskModelNames(config, task);
   return {
@@ -985,6 +992,23 @@ function summarizeUsage(records: UsageRecord[]): UsageSummary {
   return summary;
 }
 
+function normalizeAllowedModels(value: unknown): string[] | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+  if (!Array.isArray(value)) {
+    throw invalidRequest("allowed_models 必须是字符串数组", "allowed_models");
+  }
+
+  const models = value.map((item) => {
+    if (typeof item !== "string" || item.trim() === "") {
+      throw invalidRequest("allowed_models 必须是字符串数组", "allowed_models");
+    }
+    return item.trim();
+  });
+  return models.length > 0 ? [...new Set(models)] : undefined;
+}
+
 /**
  * 用户自主启用的模型白名单。
  * - undefined / null 表示不限制（全部启用）
@@ -1021,6 +1045,52 @@ function normalizeExpiresAt(value: unknown): string | null {
   return date.toISOString();
 }
 
+function normalizeApiKeyStatus(value: unknown): "active" | "disabled" {
+  if (value === "active" || value === "disabled") {
+    return value;
+  }
+  throw invalidRequest("接口密钥状态无效", "status");
+}
+
+function optionalBodyString(value: unknown, name: string): string | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+  if (typeof value !== "string") {
+    throw invalidRequest(`${name} 必须是字符串`, name);
+  }
+  return value.trim();
+}
+
+function normalizeTaskLimit(value: string | null): number {
+  if (!value) {
+    return DEFAULT_TASK_LIMIT;
+  }
+
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) {
+    return DEFAULT_TASK_LIMIT;
+  }
+
+  return Math.min(Math.max(Math.trunc(parsed), 1), MAX_TASK_LIMIT);
+}
+
+function isCancelableTask(task: AsyncTaskRecord): boolean {
+  return task.status === "queued" || task.status === "running";
+}
+
+function redirectResponse(location: string, requestId: string, init: ResponseInit = {}): Response {
+  const headers = new Headers(init.headers);
+  headers.set("Location", location);
+  headers.set("X-Request-Id", requestId);
+
+  return new Response(null, {
+    ...init,
+    status: init.status || 302,
+    headers
+  });
+}
+
 export function serializeAccountSessionCookie(request: Request, value: string, maxAge: number): string {
   const attributes = [
     `${ACCOUNT_SESSION_COOKIE}=${value}`,
@@ -1046,6 +1116,17 @@ function renderLoginError(env: Env, message: string, requestId: string, status: 
     headers: {
       "X-Request-Id": requestId
     }
+  });
+}
+
+function htmlResponse(html: string, init: ResponseInit = {}): Response {
+  const headers = new Headers(init.headers);
+  headers.set("Content-Type", "text/html; charset=utf-8");
+  headers.set("Cache-Control", "no-store");
+
+  return new Response(html, {
+    ...init,
+    headers
   });
 }
 
@@ -1133,6 +1214,18 @@ function renderAccountLoginHtml(env: Env, errorMessage = ""): string {
   </script>
 </body>
 </html>`;
+}
+
+function escapeHtml(value: unknown): string {
+  return String(value === undefined || value === null ? "" : value)
+    .replace(/\\/g, "\\\\")
+    .replace(/\n/g, "\\n")
+    .replace(/\r/g, "\\r")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
 }
 
 function renderAccountAppHtml(env: Env): string {
@@ -3058,6 +3151,9 @@ Content-Type: application/json</code></pre></div>
 
     function escapeHtml(value) {
       return String(value ?? '')
+        .replace(/\\/g, '\\\\')
+        .replace(/\n/g, '\\n')
+        .replace(/\r/g, '\\r')
         .replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' }[char]));
     }
 

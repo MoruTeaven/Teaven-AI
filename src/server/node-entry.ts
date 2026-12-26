@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { Pool } from "pg";
+import { S3Client } from "@aws-sdk/client-s3";
 import { createPgExecutor } from "../adapters/sql";
 import { createR2S3 } from "../adapters/r2-s3";
 import { buildEnv } from "./env-factory";
@@ -29,6 +30,17 @@ async function main() {
   const port = Number(process.env.PORT) || 3009;
   const server = createServer((req, res) => handleHttp(req, res, env));
   server.listen(port, () => console.log(`Teaven AI Gateway listening on :${port}`));
+}
+
+function createS3() {
+  return new S3Client({
+    endpoint: process.env.S3_ENDPOINT,
+    region: process.env.S3_REGION || "auto",
+    credentials: {
+      accessKeyId: process.env.S3_ACCESS_KEY_ID || "",
+      secretAccessKey: process.env.S3_SECRET_ACCESS_KEY || "",
+    },
+  });
 }
 
 function processEnvVars(): Record<string, string | undefined> {
