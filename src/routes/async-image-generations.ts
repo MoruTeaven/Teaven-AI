@@ -1,29 +1,16 @@
 import { findModel, findUpstream, loadGatewayConfig, pickAvailableCredential, resolvePublicModelAlias, resolveTaskModelNames, selectRoute } from "../config";
 import { invalidRequest, permissionDenied, providerUnavailable } from "../http/errors";
-import { createProviderRegistry, resolveProviderCredential } from "../providers/registry";
+import { createProviderRegistry } from "../providers/registry";
 import { loadSiteSettings, recordChatUsage } from "../admin/store";
-import { recordCredentialUsage } from "../admin/credentials-store";
 import { appendTaskEvent, taskDiagnostics } from "../tasks/events";
 import { getTaskByIdempotencyKey, saveTask } from "../tasks/store";
-import type { AuthContext, AsyncTaskRecord, CredentialLimit, Env, GatewayConfig, ImageGenerationRequest, ProviderRouteConfig } from "../types";
+import type { AuthContext, AsyncTaskRecord, CredentialLimit, Env, GatewayConfig, ProviderRouteConfig } from "../types";
 import { createId } from "../utils/ids";
 import { optionalHttpsUrl, readJsonObject, requireString, resolveImageInputs, resolveImageInput } from "../utils/request";
-import { rewriteModelInJsonResponse } from "../utils/model-rewrite";
-import { taskRawModelName } from "../utils/model-name";
 import { resolveImageSize } from "../utils/image-size";
 import { applyWatermarkConfig } from "../utils/image-watermark";
 import { userEnabledModelAllows } from "../utils/model-access";
 import { resolveModelVersionFallbackMode } from "../utils/model-version";
-
-interface UpstreamCallResult {
-  response: Response;
-  route: ProviderRouteConfig;
-  usedAlias: string;
-  /** 实际选中凭证的 secret 引用（env:... 或直接 key），用于回填 provider_context */
-  credentialId: string | undefined;
-  credentialRef: string | undefined;
-  credentialLimits: CredentialLimit[] | undefined;
-}
 
 interface UpstreamSelectionResult {
   route: ProviderRouteConfig;
@@ -353,110 +340,6 @@ async function asyncTaskResponse(
 
 function isTerminalTask(task: AsyncTaskRecord): boolean {
   return ["succeeded", "failed", "canceled", "expired"].includes(task.status);
-}
-
-/** 调用上游接口，主候选失败（5xx/429/网络错误）时按 fallback 重试 */
-async function callUpstreamWithFallback(params: {
-  env: Env;
-  request: Request;
-  requestId: string;
-  config: GatewayConfig;
-  primaryAlias: string;
-  primaryRoute: ProviderRouteConfig;
-  fallbackAlias?: string;
-  body: Record<string, unknown>;
-  hasImageInput: boolean;
-}): Promise<UpstreamCallResult> {
-  const candidates: Array<{ alias: string; route: ProviderRouteConfig }> = [
-    { alias: params.primaryAlias, route: params.primaryRoute }
-  ];
-  if (params.fallbackAlias && params.fallbackAlias !== params.primaryAlias) {
-    const fallbackRoute = selectRouteForImageAlias(params.config, params.fallbackAlias);
-    if (fallbackRoute) {
-      candidates.push({ alias: params.fallbackAlias, route: fallbackRoute });
-    }
-  }
-
-  let primaryError: unknown;
-  for (let index = 0; index < candidates.length; index++) {
-    const candidate = candidates[index];
-    const isLast = index === candidates.length - 1;
-
-    try {
-      const registry = createProviderRegistry(params.env);
-      const plugin = registry.get(candidate.route.plugin_id);
-      const adapter = plugin.createAdapter(params.env);
-
-      if (!adapter.imageGenerations) {
-        if (isLast) {
-          throw providerUnavailable(`Provider plugin does not support image generation: ${candidate.route.plugin_id}`);
-        }
-        continue;
-      }
-
-      // 检查 Provider 是否支持图生图
-      if (params.hasImageInput) {
-        const imageCap = plugin.manifest.capabilities["image"];
-        if (imageCap && imageCap.supports_image_input === false) {
-          if (isLast) {
-            throw invalidRequest(
-              `Provider plugin does not support image-to-image: ${candidate.route.plugin_id}`,
-              "image",
-              "unsupported_image_input"
-            );
-          }
-          continue;
-        }
-      }
-
-      // 从上游凭证池中按权重+配额挑选一个可用 key
-      const upstream = findUpstream(params.config, candidate.route.upstream_id);
-      const picked = upstream ? await pickAvailableCredential(params.env, upstream) : undefined;
-      if (!picked) {
-        if (isLast) {
-          throw providerUnavailable(`No available credential for upstream: ${candidate.route.upstream_id}`);
-        }
-        continue;
-      }
-
-      const credential = resolveProviderCredential(params.env, candidate.route, picked.credential);
-      const requestBody = { ...params.body, model: candidate.alias };
-
-      const response = await adapter.imageGenerations(
-        requestBody as ImageGenerationRequest,
-        {
-          env: params.env,
-          request_id: params.requestId,
-          route: candidate.route,
-          credential,
-          signal: params.request.signal
-        }
-      );
-
-      // 服务端错误或限流，且有后续候选 → 丢弃当前响应，尝试下一个
-      if ((response.status >= 500 || response.status === 429) && !isLast) {
-        try { await response.body?.cancel(); } catch { /* ignore */ }
-        continue;
-      }
-
-      return {
-        response,
-        route: candidate.route,
-        usedAlias: candidate.alias,
-        credentialId: picked.credential.credential_id,
-        credentialRef: picked.ref,
-        credentialLimits: picked.credential.limits
-      };
-    } catch (err) {
-      primaryError = primaryError ?? err;
-      if (isLast) {
-        throw err;
-      }
-    }
-  }
-
-  if (primaryError) throw primaryError;
-  throw providerUnavailable("No upstream candidate succeeded");
 }
 
 /** 为指定 alias 解析可用于图片生成的路由 */

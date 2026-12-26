@@ -62,8 +62,3 @@ export function resolveModelPrices(config: ModelPriceConfig | undefined): Resolv
     price_unit: config?.price_unit ?? null
   };
 }
-
-/** 三档价格是否全部未配置。 */
-export function hasModelPrice(prices: ResolvedModelPrices): boolean {
-  return Boolean(prices.input_price || prices.output_price || prices.cache_price);
-}
