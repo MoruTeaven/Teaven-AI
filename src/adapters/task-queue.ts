@@ -1,4 +1,5 @@
 import { processTask } from "../tasks/processor";
+import { runLatencyRollup } from "../admin/latency-rollup";
 import { createId } from "../utils/ids";
 import type { SqlExecutor } from "./sql";
 import type { Env, AsyncTaskQueueMessage } from "../types";
@@ -16,6 +17,11 @@ import type { Env, AsyncTaskQueueMessage } from "../types";
  * 只依赖 SqlExecutor，不关心底层是 node-postgres 还是 postgres.js。
  */
 const POLL_INTERVAL_MS = 5000;
+/**
+ * 耗时 rollup 的检查间隔。作业内部有 5 分钟闸门，这里每分钟喊一次即可，
+ * 保证不会因为闸门比定时器长而长期不重算。
+ */
+const ROLLUP_INTERVAL_MS = 60_000;
 const POLL_BATCH = 20;
 /** 并发处理上限：避免一次扫出 20 个任务就把 celld 的 PG 连接池打满。 */
 const PROCESS_CONCURRENCY = 5;
@@ -77,5 +83,9 @@ export function createTaskQueue(env: Env, pool: SqlExecutor) {
     void pollTaskQueue(env, pool);
   }, POLL_INTERVAL_MS);
   timer.unref?.();
+  const rollupTimer = setInterval(() => {
+    void runLatencyRollup(env);
+  }, ROLLUP_INTERVAL_MS);
+  rollupTimer.unref?.();
   return queue;
 }

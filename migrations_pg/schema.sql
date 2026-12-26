@@ -243,3 +243,17 @@ BEGIN
   END IF;
 END $$;
 CREATE INDEX IF NOT EXISTS idx_usage_spec_key ON usage_records(spec_key);  -- 0011
+
+-- ============================================================
+-- model_latency_rollups —— 耗时分位数定时聚合（0012）
+-- bucket_key 形如 l1|<upstream>|<model>|<endpoint>| 与
+-- l2|<upstream>|<model>|<endpoint>|<spec_key>；读取端按 computed_at 判断新鲜度。
+-- ============================================================
+CREATE TABLE IF NOT EXISTS model_latency_rollups (
+  bucket_key   TEXT PRIMARY KEY,
+  p50_ms       INTEGER NOT NULL,
+  p95_ms       INTEGER NOT NULL,
+  sample_count INTEGER NOT NULL,
+  computed_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_latency_rollups_computed ON model_latency_rollups(computed_at);  -- 0012

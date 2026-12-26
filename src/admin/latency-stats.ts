@@ -17,13 +17,15 @@ import type { Env } from "../types";
  */
 
 /** 规格桶至少需要这么多样本，否则回退到上游+模型这一级。 */
-const MIN_SAMPLES_FOR_SPEC = 17;
+export const MIN_SAMPLES_FOR_SPEC = 17;
 /** 回退到上游+模型这一级时至少需要的样本数。 */
-const MIN_SAMPLES_FOR_MODEL = 5;
+export const MIN_SAMPLES_FOR_MODEL = 5;
 /** 统计窗口天数：太长的历史会掩盖上游近期劣化。 */
-const WINDOW_DAYS = 17;
+export const WINDOW_DAYS = 17;
 /** 单次聚合最多扫描的样本行数，防止全表扫。 */
 const MAX_SAMPLE_ROWS = 2000;
+/** rollup 表里的数据超过这个年龄就不再采用，回退实时扫描。 */
+export const ROLLUP_STALE_MS = 15 * 60 * 1000;
 
 export type LatencyScope = "upstream_model_spec" | "upstream_model";
 
@@ -66,6 +68,10 @@ interface Sample {
 /**
  * 取某「上游 + 模型 + 类型 (+ 规格)」的 p50/p95 估计。
  * 无足够样本时返回 null，调用方不下发 timing 字段。
+ *
+ * 数据来源两级：
+ * 1. `model_latency_rollups`（定时聚合，见 latency-rollup.ts）——首选，读表即可；
+ * 2. 表里没有新鲜数据时回退实时扫描 usage_records——保证刚上线/刚有流量时不缺数据。
  */
 export async function getLatencyEstimate(env: Env, query: LatencyQuery): Promise<LatencyEstimate | null> {
   const model = query.model?.trim();
@@ -73,6 +79,11 @@ export async function getLatencyEstimate(env: Env, query: LatencyQuery): Promise
     return null;
   }
 
+  const normalized: LatencyQuery = { ...query, model };
+  return (await readRollupEstimate(env, normalized)) ?? (await computeLiveEstimate(env, normalized));
+}
+
+async function computeLiveEstimate(env: Env, query: LatencyQuery): Promise<LatencyEstimate | null> {
   const sinceMs = windowStartMs();
   // 一次取回该模型近窗样本，再在内存里按「指定上游 → 全部上游」两级回退：
   // fallback 路由与凭证轮换会让同一模型的样本分散在多个上游，死扣 upstream_id 会长期查不到。
@@ -93,16 +104,20 @@ export async function getLatencyEstimate(env: Env, query: LatencyQuery): Promise
     }
     const withSpec = query.spec_key ? rows.filter((row) => row.spec_key === query.spec_key) : [];
     if (query.spec_key && withSpec.length >= MIN_SAMPLES_FOR_SPEC) {
-      return buildEstimate(withSpec, "upstream_model_spec");
+      return buildEstimate(withSpec, "upstream_model_spec", "live_17d");
     }
     if (rows.length >= MIN_SAMPLES_FOR_MODEL) {
-      return buildEstimate(rows, "upstream_model");
+      return buildEstimate(rows, "upstream_model", "live_17d");
     }
   }
   return null;
 }
 
-function buildEstimate(rows: Array<{ latency_ms: number; created_at: string }>, scope: LatencyScope): LatencyEstimate | null {
+function buildEstimate(
+  rows: Array<{ latency_ms: number; created_at: string }>,
+  scope: LatencyScope,
+  source: string
+): LatencyEstimate | null {
   const values = rows
     .map((row) => row.latency_ms)
     .filter((value) => Number.isFinite(value) && value > 0)
@@ -120,13 +135,132 @@ function buildEstimate(rows: Array<{ latency_ms: number; created_at: string }>, 
     p95_ms: quantile(values, 0.95),
     sample_count: values.length,
     scope,
-    source: `rollup_${WINDOW_DAYS}d`,
+    source,
     updated_at: updatedAt || new Date().toISOString()
   };
 }
 
+interface RollupBucket {
+  level: "l1" | "l2";
+  upstream_id: string;
+  model: string;
+  endpoint: string;
+  spec_key: string;
+  p50_ms: number;
+  p95_ms: number;
+  sample_count: number;
+  computed_at: string;
+}
+
+/**
+ * 从 rollup 表读估计值。表为空、未迁移、数据过期或端点不唯一时返回 null，
+ * 由调用方回退实时扫描。
+ */
+async function readRollupEstimate(env: Env, query: LatencyQuery): Promise<LatencyEstimate | null> {
+  if (!env.DB) {
+    return null;
+  }
+  const endpoints = query.endpoints.filter(Boolean);
+  // rollup 桶按端点拆分；多个端点无法在表里合并分位数，交给实时路径处理
+  if (endpoints.length !== 1) {
+    return null;
+  }
+  const endpoint = endpoints[0];
+  const since = new Date(Date.now() - ROLLUP_STALE_MS).toISOString();
+
+  let buckets: RollupBucket[];
+  try {
+    const result = await env.DB.prepare(
+      "SELECT bucket_key, p50_ms, p95_ms, sample_count, computed_at FROM model_latency_rollups WHERE computed_at >= ?"
+    ).bind(since).all<{
+      bucket_key: unknown; p50_ms: unknown; p95_ms: unknown; sample_count: unknown; computed_at: unknown;
+    }>();
+    buckets = (result.results || []).map((row) => {
+      const parsed = parseBucketKey(stringValue(row.bucket_key));
+      return parsed
+        ? {
+            ...parsed,
+            p50_ms: numberValue(row.p50_ms),
+            p95_ms: numberValue(row.p95_ms),
+            sample_count: numberValue(row.sample_count),
+            computed_at: stringValue(row.computed_at)
+          }
+        : undefined;
+    }).filter((bucket): bucket is RollupBucket => Boolean(bucket));
+  } catch {
+    // 表缺失（未迁移）或查询失败：回退实时路径
+    return null;
+  }
+
+  const forModel = buckets.filter((bucket) => bucket.model === query.model && bucket.endpoint === endpoint);
+  if (forModel.length === 0) {
+    return null;
+  }
+
+  const candidates: RollupBucket[][] = [];
+  if (query.upstream_id) {
+    candidates.push(forModel.filter((bucket) => bucket.upstream_id === query.upstream_id));
+  }
+  candidates.push(forModel);
+
+  for (const group of candidates) {
+    if (group.length === 0) {
+      continue;
+    }
+    if (query.spec_key) {
+      const spec = group.find((bucket) =>
+        bucket.level === "l2" && bucket.spec_key === query.spec_key && bucket.sample_count >= MIN_SAMPLES_FOR_SPEC
+      );
+      if (spec) {
+        return estimateFromBucket(spec, "upstream_model_spec");
+      }
+    }
+    const modelLevel = group.find((bucket) =>
+      bucket.level === "l1" && bucket.sample_count >= MIN_SAMPLES_FOR_MODEL
+    );
+    if (modelLevel) {
+      return estimateFromBucket(modelLevel, "upstream_model");
+    }
+  }
+  return null;
+}
+
+function estimateFromBucket(bucket: RollupBucket, scope: LatencyScope): LatencyEstimate {
+  return {
+    estimated_ms: bucket.p50_ms,
+    p50_ms: bucket.p50_ms,
+    p95_ms: bucket.p95_ms,
+    sample_count: bucket.sample_count,
+    scope,
+    source: `rollup_${WINDOW_DAYS}d`,
+    updated_at: bucket.computed_at || new Date().toISOString()
+  };
+}
+
+/** 解析 `l1|upstream|model|endpoint|` 或 `l2|upstream|model|endpoint|spec`；格式不对返回 null。 */
+function parseBucketKey(key: string): Pick<RollupBucket, "level" | "upstream_id" | "model" | "endpoint" | "spec_key"> | null {
+  const first = key.indexOf("|");
+  const last = key.lastIndexOf("|");
+  if (first <= 0 || last <= first) {
+    return null;
+  }
+  const level = key.slice(0, first);
+  if (level !== "l1" && level !== "l2") {
+    return null;
+  }
+  const middle = key.slice(first + 1, last);
+  const parts = middle.split("|");
+  if (parts.length < 3) {
+    return null;
+  }
+  const upstream_id = parts[0];
+  const endpoint = parts[parts.length - 1];
+  const model = parts.slice(1, parts.length - 1).join("|");
+  return { level, upstream_id, model, endpoint, spec_key: key.slice(last + 1) };
+}
+
 /** 线性插值分位数（与 numpy 默认 linear 一致）。values 必须已升序。 */
-function quantile(sorted: number[], q: number): number {
+export function quantile(sorted: number[], q: number): number {
   if (sorted.length === 1) {
     return Math.round(sorted[0]);
   }
@@ -194,7 +328,7 @@ function windowStartMs(): number {
 }
 
 /** 兼容 ISO 与 `YYYY-MM-DD HH:MM:SS`（PG 列默认值）两种写法；不可解析返回 0。 */
-function parseTime(value: string): number {
+export function parseTime(value: string): number {
   if (!value) {
     return 0;
   }
