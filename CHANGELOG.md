@@ -2,6 +2,10 @@
 
 本项目每个版本更新都有记录。格式遵循 [SemVer](https://semver.org/lang/zh-CN/)，预发布版用 `-dev` 标识。
 
+## 0.1.1-dev.6 — 2026-12-26
+
+- 调整 模型的「AI 模型 / 传统模型」分类改为「LLM / 非 LLM」，管理后台选项、模型卡片标签与 `/v1/models` 返回的 `model_type` 字段统一为 `llm`、`non-llm`；已配置的旧取值自动兼容，无需重新保存。
+
 ## 0.1.1-dev.2 — 2026-12-19
 
 - 新增 OpenAI 通用接口适配：`POST /v1/embeddings`（文本向量化）、`POST /v1/audio/transcriptions` 与 `/v1/audio/translations`（语音转写与翻译）、`POST /v1/audio/speech`（语音合成）、`POST /v1/images/edits` 与 `/v1/images/variations`（图生图与图像变体）、Files API（`/v1/files` 上传、列表、元数据、下载、删除）。调用方换 base_url 即可直接用 OpenAI 官方 SDK。

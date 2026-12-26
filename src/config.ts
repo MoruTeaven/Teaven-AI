@@ -478,7 +478,7 @@ export function listModels(config: GatewayConfig): ModelConfig[] {
           modality: upstreamModel.modality,
           input_types: inputTypes,
           output_types: outputTypes,
-          model_type: upstreamModel.model_type || "ai",
+          model_type: normalizeModelType(upstreamModel.model_type) || "llm",
           reasoning_type: upstreamModel.reasoning_type || "standard",
           supports_stream: upstreamModel.supports_stream !== false,
           supports_async: upstreamModel.supports_async !== false,
@@ -573,6 +573,24 @@ function pickWeightedRoute(routes: ProviderRouteConfig[]): ProviderRouteConfig |
   return candidates[candidates.length - 1];
 }
 
+/**
+ * 归一化模型类型，并兼容历史取值。
+ * 历史配置中 ai/traditional 分别映射到 llm/non-llm。
+ */
+export function normalizeModelType(value: unknown): ModelType | undefined {
+  if (value === "llm" || value === "ai") {
+    return "llm";
+  }
+  if (value === "non-llm" || value === "traditional") {
+    return "non-llm";
+  }
+  return undefined;
+}
+
+function isModelType(value: unknown): value is ModelType {
+  return normalizeModelType(value) !== undefined;
+}
+
 export function validateGatewayConfig(config: GatewayConfig): void {
   if (!config || typeof config !== "object" || !Array.isArray(config.upstreams)) {
     throw new Error("upstreams 必须是数组");
@@ -614,7 +632,7 @@ export function validateGatewayConfig(config: GatewayConfig): void {
       if (!["text", "image", "video", "audio", "file"].includes(model.modality)) {
         throw new Error(`model ${model.alias} 的 modality 无效`);
       }
-      if (model.model_type !== undefined && !["ai", "traditional"].includes(model.model_type)) {
+      if (model.model_type !== undefined && !isModelType(model.model_type)) {
         throw new Error(`model ${model.alias} 的 model_type 无效`);
       }
       for (const field of ["input_types", "output_types"] as const) {

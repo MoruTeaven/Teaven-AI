@@ -80,10 +80,10 @@ export interface ModelArchitecture {
 
 /**
  * 模型类型。
- * - ai: AI 大模型（如 GPT、Claude 等）
- * - traditional: 传统模型（如规则引擎、统计模型等）
+ * - llm: 大语言模型（如 GPT、Claude 等）
+ * - non-llm: 非 LLM 模型（如规则引擎、统计模型等）
  */
-export type ModelType = "ai" | "traditional";
+export type ModelType = "llm" | "non-llm";
 
 /**
  * 思考链分类。

@@ -24,7 +24,7 @@ function toBareModelEntry(model: ModelConfig) {
     output_types: model.output_types,
     architecture: toModelArchitecture(model.input_types, model.output_types),
     kind: "model" as const,
-    model_type: model.model_type || "ai",
+    model_type: model.model_type || "llm",
     reasoning_type: model.reasoning_type || "standard",
     is_group: false,
     image_mode: model.image_mode || null,
