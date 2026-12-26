@@ -2,6 +2,7 @@ import postgres from "postgres";
 import gateway from "../index";
 import { createPostgresExecutor } from "../adapters/sql";
 import { pollTaskQueue } from "../adapters/task-queue";
+import { runLatencyRollup } from "../admin/latency-rollup";
 import { buildEnv } from "./env-factory";
 import { handleInternalPoll, isInternalPollRequest } from "./internal-poll";
 import { setDrainKicker } from "../tasks/processor";
@@ -166,6 +167,9 @@ export default {
   async scheduled(_event: unknown, bindings: Bindings): Promise<void> {
     // CF Worker 形态没有 PG 绑定，同一份配置被 CF 侧触发时静默跳过
     if (!bindings.PG_HOST) return;
-    await pollTaskQueue(getEnv(bindings), createPostgresExecutor(getSql, resetSql));
+    const env = getEnv(bindings);
+    await pollTaskQueue(env, createPostgresExecutor(getSql, resetSql));
+    // 耗时分位数聚合：内部有 5 分钟闸门，每分钟被触发也不会重复计算
+    await runLatencyRollup(env);
   },
 };
