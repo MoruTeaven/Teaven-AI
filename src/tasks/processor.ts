@@ -364,7 +364,10 @@ async function persistTask(env: Env, task: AsyncTaskRecord, startedAt: number): 
       task,
       task.status === "succeeded" ? 200 : 500,
       Date.now() - startedAt,
-      task.requested_model
+      task.requested_model,
+      // startedAt 只是本轮轮询的起点，任务真实总时长要从建单时间算，
+      // 否则异步侧落库的 latency_ms 是「单轮轮询耗时」，做 p50/p95 会得到假数据。
+      taskTotalDurationMs(task, startedAt)
     );
     // 任务失败/过期时发告警邮件（去重键按任务 ID，同一任务终态只告一次）
     if (task.status === "failed" || task.status === "expired") {
@@ -381,6 +384,20 @@ async function persistTask(env: Env, task: AsyncTaskRecord, startedAt: number): 
       );
     }
   }
+}
+
+/**
+ * 异步任务的真实总时长：建单 → 终态。
+ * created_at/completed_at 是 UTC ISO 串，跨多个 consumer 轮询仍然有效；
+ * 两者缺失或解析失败时回退到本轮耗时，保证不写入负值或 NaN。
+ */
+function taskTotalDurationMs(task: AsyncTaskRecord, fallbackMs: number): number {
+  const created = Date.parse(task.created_at || "");
+  const completed = Date.parse(task.completed_at || "");
+  if (Number.isFinite(created) && Number.isFinite(completed) && completed >= created) {
+    return completed - created;
+  }
+  return fallbackMs;
 }
 
 function isTerminal(status: string): boolean {

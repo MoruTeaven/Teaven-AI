@@ -228,3 +228,18 @@ BEGIN
     ALTER TABLE users ADD COLUMN enabled_models TEXT;
   END IF;
 END $$;
+
+-- ============================================================
+-- usage_records.spec_key —— 非 LLM 模型耗时规格桶（0011）
+-- 只收尺寸/分辨率（视频加时长档），张数 n 不进桶；由 src/admin/latency-spec.ts 归一。
+-- ============================================================
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_name = 'usage_records' AND column_name = 'spec_key'
+  ) THEN
+    ALTER TABLE usage_records ADD COLUMN spec_key TEXT NOT NULL DEFAULT '';
+  END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS idx_usage_spec_key ON usage_records(spec_key);  -- 0011
