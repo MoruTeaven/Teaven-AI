@@ -112,3 +112,28 @@ export function errorResponse(error: unknown, requestId: string, request?: Reque
     request
   );
 }
+
+/** 管理后台 / 用户中心页面响应：HTML 且不缓存。 */
+export function htmlResponse(html: string, init: ResponseInit = {}): Response {
+  const headers = new Headers(init.headers);
+  headers.set("Content-Type", "text/html; charset=utf-8");
+  headers.set("Cache-Control", "no-store");
+
+  return new Response(html, {
+    ...init,
+    headers
+  });
+}
+
+/** 重定向响应，附带请求追踪 ID。 */
+export function redirectResponse(location: string, requestId: string, init: ResponseInit = {}): Response {
+  const headers = new Headers(init.headers);
+  headers.set("Location", location);
+  headers.set("X-Request-Id", requestId);
+
+  return new Response(null, {
+    ...init,
+    status: init.status || 302,
+    headers
+  });
+}

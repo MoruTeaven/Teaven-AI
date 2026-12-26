@@ -13,7 +13,18 @@ import {
 import { enforceSameOriginForUnsafeRequest } from "../auth/csrf";
 import { listModelGroups, listModels, listProviderRoutes, loadGatewayConfig, loadGatewayConfigWithSource, pickAvailableCredential, resetGatewayConfig, saveGatewayConfig, validateGatewayConfig } from "../config";
 import { conflict, invalidRequest, notFound } from "../http/errors";
-import { jsonResponse } from "../http/response";
+import { htmlResponse, jsonResponse, redirectResponse } from "../http/response";
+import {
+  DEFAULT_TASK_LIMIT,
+  MAX_TASK_LIMIT,
+  isCancelableTask,
+  normalizeTaskLimit,
+  normalizeAdminApiKeyStatus,
+  normalizeAllowedModels,
+  optionalBodyString,
+  publicApiKey
+} from "./shared";
+import { escapeHtml } from "../utils/html";
 // eslint-disable-next-line import/no-cycle -- admin.ts and account.ts share serialization helper
 import { serializeAccountSessionCookie } from "./account";
 import {
@@ -71,8 +82,6 @@ import {
 } from "../utils/model-media";
 import { isValidPriceText, normalizePriceText, resolveModelPrices } from "../utils/model-price";
 
-const DEFAULT_TASK_LIMIT = 50;
-const MAX_TASK_LIMIT = 100;
 
 interface AdminModelMutation {
   upstream_id: string;
@@ -332,18 +341,6 @@ function renderLoginError(message: string, requestId: string, status: number, ad
     headers: {
       "X-Request-Id": requestId
     }
-  });
-}
-
-function redirectResponse(location: string, requestId: string, init: ResponseInit = {}): Response {
-  const headers = new Headers(init.headers);
-  headers.set("Location", location);
-  headers.set("X-Request-Id", requestId);
-
-  return new Response(null, {
-    ...init,
-    status: init.status || 302,
-    headers
   });
 }
 
@@ -1088,7 +1085,7 @@ async function handleUpdateAdminApiKey(apiKeyId: string, request: Request, env: 
     apiKey.name = requireString(body.name, "name");
   }
   if (body.status !== undefined) {
-    apiKey.status = normalizeApiKeyStatus(body.status);
+    apiKey.status = normalizeAdminApiKeyStatus(body.status);
   }
   if (body.allowed_models !== undefined) {
     apiKey.allowed_models = normalizeAllowedModels(body.allowed_models);
@@ -1566,22 +1563,6 @@ function publicTaskSummary(task: AsyncTaskRecord): Record<string, unknown> {
     updated_at: task.updated_at,
     completed_at: task.completed_at,
     error: task.error
-  };
-}
-
-function publicApiKey(apiKey: AdminApiKey): Record<string, unknown> {
-  return {
-    id: apiKey.id,
-    organization_id: apiKey.organization_id,
-    user_id: apiKey.user_id,
-    name: apiKey.name,
-    key_prefix: apiKey.key_prefix,
-    allowed_models: apiKey.allowed_models || [],
-    status: apiKey.status,
-    expires_at: apiKey.expires_at || null,
-    created_at: apiKey.created_at,
-    updated_at: apiKey.updated_at,
-    last_used_at: apiKey.last_used_at || null
   };
 }
 
@@ -2088,40 +2069,6 @@ function normalizeUserStatus(value: unknown): "active" | "disabled" {
   throw invalidRequest("用户状态无效", "status");
 }
 
-function normalizeApiKeyStatus(value: unknown): "active" | "disabled" | "expired" {
-  if (value === "active" || value === "disabled" || value === "expired") {
-    return value;
-  }
-  throw invalidRequest("接口密钥状态无效", "status");
-}
-
-function normalizeAllowedModels(value: unknown): string[] | undefined {
-  if (value === undefined || value === null || value === "") {
-    return undefined;
-  }
-  if (!Array.isArray(value)) {
-    throw invalidRequest("allowed_models 必须是字符串数组", "allowed_models");
-  }
-
-  const models = value.map((item) => {
-    if (typeof item !== "string" || item.trim() === "") {
-      throw invalidRequest("allowed_models 必须是字符串数组", "allowed_models");
-    }
-    return item.trim();
-  });
-  return models.length > 0 ? models : undefined;
-}
-
-function optionalBodyString(value: unknown, name: string): string | undefined {
-  if (value === undefined || value === null || value === "") {
-    return undefined;
-  }
-  if (typeof value !== "string") {
-    throw invalidRequest(`${name} 必须是字符串`, name);
-  }
-  return value.trim();
-}
-
 function optionalNumber(value: unknown, name: string): number | undefined {
   if (value === undefined || value === null || value === "") {
     return undefined;
@@ -2366,19 +2313,6 @@ function filterTasks(tasks: AsyncTaskRecord[], searchParams: URLSearchParams): A
   });
 }
 
-function normalizeTaskLimit(value: string | null): number {
-  if (!value) {
-    return DEFAULT_TASK_LIMIT;
-  }
-
-  const parsed = Number(value);
-  if (!Number.isFinite(parsed)) {
-    return DEFAULT_TASK_LIMIT;
-  }
-
-  return Math.min(Math.max(Math.trunc(parsed), 1), MAX_TASK_LIMIT);
-}
-
 function firstConfiguredRoute(config: GatewayConfig, env: Env, pluginId: string): ProviderRouteConfig | undefined {
   for (const route of listProviderRoutes(config)) {
     if (route.plugin_id === pluginId && route.status !== "disabled" && isRouteCredentialConfigured(env, route)) {
@@ -2413,21 +2347,6 @@ function isCredentialIdConfigured(env: Env | undefined, credentialId: string | u
   }
 
   return env?.ALLOW_INLINE_PROVIDER_CREDENTIALS === "true" && credentialId.length > 0;
-}
-
-function isCancelableTask(task: AsyncTaskRecord): boolean {
-  return task.status === "queued" || task.status === "running";
-}
-
-function htmlResponse(html: string, init: ResponseInit = {}): Response {
-  const headers = new Headers(init.headers);
-  headers.set("Content-Type", "text/html; charset=utf-8");
-  headers.set("Cache-Control", "no-store");
-
-  return new Response(html, {
-    ...init,
-    headers
-  });
 }
 
 function renderAdminLoginHtml(errorMessage = "", adminTokenConfigured = true): string {
@@ -2526,15 +2445,6 @@ function renderAdminLoginHtml(errorMessage = "", adminTokenConfigured = true): s
   </script>
 </body>
 </html>`;
-}
-
-function escapeHtml(value: unknown): string {
-  return String(value === undefined || value === null ? "" : value)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#039;");
 }
 
 const ADMIN_APP_HTML = `<!doctype html>
