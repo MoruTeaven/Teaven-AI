@@ -3,6 +3,8 @@ import { invalidRequest, permissionDenied, providerUnavailable } from "../http/e
 import { createProviderRegistry, resolveProviderCredential } from "../providers/registry";
 import { loadSiteSettings, recordChatUsage } from "../admin/store";
 import { recordCredentialUsage } from "../admin/credentials-store";
+import { resolveImageSpecKey } from "../admin/latency-spec";
+import { resolveTaskTiming } from "./tasks";
 import { appendTaskEvent, taskDiagnostics } from "../tasks/events";
 import { getTaskByIdempotencyKey, saveTask } from "../tasks/store";
 import type { AuthContext, AsyncTaskRecord, CredentialLimit, Env, GatewayConfig, ImageGenerationRequest, ProviderRouteConfig } from "../types";
@@ -45,6 +47,8 @@ export async function handleAsyncImageGenerations(
   const body = await readJsonObject(request);
   const requestedModelName = requireString(body.model, "model");
   const prompt = requireString(body.prompt, "prompt");
+  // 耗时规格桶：只在 aspect_ratio/quality 解析成像素前取值
+  let specKey = "";
 
   if (body.n !== undefined && (typeof body.n !== "number" || body.n < 1 || body.n > 10)) {
     throw invalidRequest("n must be an integer between 1 and 10", "n");
@@ -127,6 +131,8 @@ export async function handleAsyncImageGenerations(
         model.supported_image_sizes
       );
       if (resolvedSize) {
+        // 先按 aspect_ratio 落规格桶再回填像素，见 latency-spec.ts 的键一致性约定
+        specKey = resolveImageSpecKey(body);
         body.width = resolvedSize.width;
         body.height = resolvedSize.height;
       } else if (model.supported_image_sizes && model.supported_image_sizes.length > 0) {
@@ -142,6 +148,9 @@ export async function handleAsyncImageGenerations(
       );
     }
   }
+  if (!specKey) {
+    specKey = resolveImageSpecKey(body);
+  }
 
   const route = selectRoute(model, false);
   if (!route) {
@@ -154,7 +163,7 @@ export async function handleAsyncImageGenerations(
   if (idempotencyKey) {
     const existing = await getTaskByIdempotencyKey(env, auth.organization_id, idempotencyKey);
     if (existing) {
-      return await asyncTaskResponse(existing, config, requestId, true);
+      return await asyncTaskResponse(existing, env, config, requestId, true);
     }
   }
 
@@ -220,7 +229,7 @@ export async function handleAsyncImageGenerations(
   } catch (err) {
     const existing = idempotencyKey ? await getTaskByIdempotencyKey(env, auth.organization_id, idempotencyKey) : undefined;
     if (existing) {
-      return await asyncTaskResponse(existing, config, requestId, true);
+      return await asyncTaskResponse(existing, env, config, requestId, true);
     }
     throw err;
   }
@@ -239,10 +248,12 @@ export async function handleAsyncImageGenerations(
     status_code: 202,
     latency_ms: Date.now() - startedAt,
     stream: false,
-    usage: undefined
+    usage: undefined,
+    // 这是排队延迟不是生成耗时；聚合端按 status_code=202 排除，只统计终态样本
+    spec_key: specKey
   });
 
-  return await asyncTaskResponse(task, config, requestId, false);
+  return await asyncTaskResponse(task, env, config, requestId, false);
 }
 
 async function selectUpstreamWithFallback(params: {
@@ -316,6 +327,7 @@ async function selectUpstreamWithFallback(params: {
 
 async function asyncTaskResponse(
   task: AsyncTaskRecord,
+  env: Env,
   config: GatewayConfig,
   requestId: string,
   idempotentReplay: boolean
@@ -329,6 +341,8 @@ async function asyncTaskResponse(
   }
 
   const { model, actual_model } = resolveTaskModelNames(config, task);
+  // 预计时长按下单时的模型与规格桶估计；终态任务不再下发
+  const timing = await resolveTaskTiming(env, task);
 
   return new Response(
     JSON.stringify({
@@ -337,6 +351,7 @@ async function asyncTaskResponse(
       type: task.type,
       model,
       actual_model,
+      timing,
       status: task.status,
       provider_task_id: task.provider_task_id || null,
       diagnostics: taskDiagnostics(task),

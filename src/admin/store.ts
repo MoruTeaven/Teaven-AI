@@ -7,6 +7,7 @@ import type {
   ProviderRouteConfig
 } from "../types";
 import { createId } from "../utils/ids";
+import { resolveTaskSpecKey } from "./latency-spec";
 
 const GATEWAY_CONFIG_KEY = "admin:gateway_config";
 const SETTINGS_KEY = "admin:settings";
@@ -102,6 +103,11 @@ export interface UsageRecord {
   media_count: number;
   cost: number;
   created_at: string;
+  /**
+   * 非 LLM 模型的耗时规格桶（尺寸/分辨率，视频加时长档），见 src/admin/latency-spec.ts。
+   * 空串表示该记录不参与规格分桶（LLM / 音频 / 未知类型）。张数 n 不进桶。
+   */
+  spec_key?: string;
 }
 
 export interface UsageSummary {
@@ -586,6 +592,8 @@ export async function recordChatUsage(
     latency_ms: number;
     stream: boolean;
     usage?: unknown;
+    /** 非 LLM 模型耗时规格桶；LLM 不传 */
+    spec_key?: string;
   }
 ): Promise<void> {
   const usage = normalizeUsage(input.usage);
@@ -609,7 +617,8 @@ export async function recordChatUsage(
     total_tokens: usage.total_tokens,
     media_count: 0,
     cost: 0,
-    created_at: new Date().toISOString()
+    created_at: new Date().toISOString(),
+    spec_key: input.spec_key
   };
 
   await saveUsageRecord(env, record);
@@ -620,7 +629,9 @@ export async function recordTaskUsage(
   task: AsyncTaskRecord,
   statusCode: number,
   latencyMs: number,
-  requestedModel?: string
+  requestedModel?: string,
+  /** 任务真实总时长（毫秒）；缺省回退到 latencyMs */
+  durationMs?: number
 ): Promise<void> {
   await saveUsageRecord(env, {
     id: createId("usage"),
@@ -632,18 +643,26 @@ export async function recordTaskUsage(
     requested_model: requestedModel,
     upstream_id: task.upstream_id,
     plugin_id: task.plugin_id,
-    provider_model: task.provider_task_id,
+    // 这里过去错写成 provider_task_id（上游任务 ID），与「provider_model」语义不符
+    provider_model: taskProviderModelName(task),
     credential_ref: task.credential_ref,
     status_code: statusCode,
-    latency_ms: latencyMs,
+    latency_ms: durationMs && durationMs > 0 ? durationMs : latencyMs,
     stream: false,
     prompt_tokens: 0,
     completion_tokens: 0,
     total_tokens: 0,
     media_count: 1,
     cost: 0,
-    created_at: new Date().toISOString()
+    created_at: new Date().toISOString(),
+    spec_key: resolveTaskSpecKey(task.type, task.input || {})
   });
+}
+
+/** 异步任务记录里上游模型名的取值（provider_context.upstream_model）。 */
+function taskProviderModelName(task: AsyncTaskRecord): string | undefined {
+  const value = task.provider_context?.upstream_model;
+  return typeof value === "string" && value ? value : undefined;
 }
 
 export async function listUsageRecords(env: Env): Promise<UsageRecord[]> {
@@ -788,7 +807,8 @@ async function saveUsageRecord(env: Env, record: UsageRecord): Promise<void> {
       await insertUsageRecord(env.DB, record, {
         includeCost: true,
         includeRequestedModel: true,
-        includeCredentialRef: true
+        includeCredentialRef: true,
+        includeSpecKey: true
       });
     } catch (error) {
       if (isMissingUsageTableError(error)) {
@@ -797,11 +817,13 @@ async function saveUsageRecord(env: Env, record: UsageRecord): Promise<void> {
       const missingCost = isMissingD1ColumnError(error, "cost");
       const missingRequestedModel = isMissingD1ColumnError(error, "requested_model");
       const missingCredentialRef = isMissingD1ColumnError(error, "credential_ref");
-      if (missingCost || missingRequestedModel || missingCredentialRef) {
+      const missingSpecKey = isMissingD1ColumnError(error, "spec_key");
+      if (missingCost || missingRequestedModel || missingCredentialRef || missingSpecKey) {
         await insertUsageRecord(env.DB, record, {
           includeCost: !missingCost,
           includeRequestedModel: !missingRequestedModel,
-          includeCredentialRef: !missingCredentialRef
+          includeCredentialRef: !missingCredentialRef,
+          includeSpecKey: !missingSpecKey
         });
         return;
       }
@@ -820,7 +842,7 @@ async function saveUsageRecord(env: Env, record: UsageRecord): Promise<void> {
 async function insertUsageRecord(
   db: D1Database,
   record: UsageRecord,
-  options: { includeCost: boolean; includeRequestedModel: boolean; includeCredentialRef: boolean }
+  options: { includeCost: boolean; includeRequestedModel: boolean; includeCredentialRef: boolean; includeSpecKey: boolean }
 ): Promise<void> {
   const extraColumns: string[] = [];
   const extraPlaceholders: string[] = [];
@@ -835,6 +857,11 @@ async function insertUsageRecord(
     extraColumns.push("credential_ref");
     extraPlaceholders.push("?");
     extraValues.push(record.credential_ref || null);
+  }
+  if (options.includeSpecKey) {
+    extraColumns.push("spec_key");
+    extraPlaceholders.push("?");
+    extraValues.push(record.spec_key || "");
   }
   if (options.includeCost) {
     extraColumns.push("cost");

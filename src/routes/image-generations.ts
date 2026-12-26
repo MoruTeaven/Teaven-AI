@@ -3,6 +3,8 @@ import { invalidRequest, permissionDenied, providerUnavailable } from "../http/e
 import { createProviderRegistry, resolveProviderCredential } from "../providers/registry";
 import { loadSiteSettings, recordChatUsage } from "../admin/store";
 import { recordCredentialUsage } from "../admin/credentials-store";
+import { resolveImageSpecKey } from "../admin/latency-spec";
+import { getLatencyEstimate } from "../admin/latency-stats";
 import type { AuthContext, CredentialLimit, Env, GatewayConfig, ImageGenerationRequest, ProviderRouteConfig } from "../types";
 import { readJsonObject, requireString, resolveImageInputs, resolveImageInput } from "../utils/request";
 import { patchJsonResponse } from "../utils/model-rewrite";
@@ -22,6 +24,8 @@ export async function handleImageGenerations(
   const body = await readJsonObject(request);
   const requestedModelName = requireString(body.model, "model");
   const prompt = requireString(body.prompt, "prompt");
+  // 耗时规格桶：只在 aspect_ratio/quality 解析成像素前取值，避免桶键被推导值覆盖
+  let specKey = "";
 
   if (body.n !== undefined && (typeof body.n !== "number" || body.n < 1 || body.n > 10)) {
     throw invalidRequest("n must be an integer between 1 and 10", "n");
@@ -96,6 +100,9 @@ export async function handleImageGenerations(
         model.supported_image_sizes
       );
       if (resolvedSize) {
+        // 先按用户给的 aspect_ratio 落规格桶，再回填像素——否则桶键会变成推导出的像素，
+        // 与其它走 aspect_ratio 的请求打散到不同桶。
+        specKey = resolveImageSpecKey(body);
         body.width = resolvedSize.width;
         body.height = resolvedSize.height;
       } else if (model.supported_image_sizes && model.supported_image_sizes.length > 0) {
@@ -111,11 +118,24 @@ export async function handleImageGenerations(
       );
     }
   }
+  if (!specKey) {
+    specKey = resolveImageSpecKey(body);
+  }
 
   const route = selectRoute(model, false);
   if (!route) {
     throw providerUnavailable(`No active provider route for model: ${requestedModelName}`);
   }
+
+  // 「预计时长」是下单前的估计：必须在调用上游之前取，不能拿本次请求的实测值冒充。
+  // 无足够样本时返回 null，响应里就不带 timing 字段。
+  // 模型名与 recordChatUsage 落库的 model（exposedModelName）保持一致，否则查不到样本。
+  // 不传 upstream_id：实际落库用的是 usedRoute（可能是 fallback），提前锁死主路由会查空。
+  const timing = await getLatencyEstimate(env, {
+    model: resolveExposedModelName(config, requestedModelName, resolved.resolvedAlias, routeRawModelName(route)),
+    endpoints: ["/v1/images/generations"],
+    spec_key: specKey
+  });
 
   // 构造调用候选列表：主候选 + 可选 fallback
   const candidates = buildCandidates(resolved.resolvedAlias, resolved.fallbackAlias);
@@ -230,7 +250,8 @@ export async function handleImageGenerations(
     status_code: response.status,
     latency_ms: Date.now() - startedAt,
     stream: false,
-    usage: undefined
+    usage: undefined,
+    spec_key: specKey
   });
 
   // 累加凭证配额计数器（图片生成按请求数计，token 为 0）
@@ -241,7 +262,7 @@ export async function handleImageGenerations(
   // model 回写为对外暴露的模型名（模型组别名 / 聚合组选中的具体模型或模型组名）
   return patchJsonResponse(response, {
     targetModel: exposedModelName,
-    fields: { actual_model: actualModelName }
+    fields: timing ? { actual_model: actualModelName, timing } : { actual_model: actualModelName }
   });
 }
 

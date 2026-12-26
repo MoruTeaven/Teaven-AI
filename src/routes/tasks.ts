@@ -4,6 +4,8 @@ import { resolveModelVersionFallbackMode } from "../utils/model-version";
 import { conflict, invalidRequest, notFound, permissionDenied, providerUnavailable } from "../http/errors";
 import { jsonResponse } from "../http/response";
 import { recordTaskUsage } from "../admin/store";
+import { resolveTaskSpecKey } from "../admin/latency-spec";
+import { getLatencyEstimate } from "../admin/latency-stats";
 import { appendTaskEvent, taskDiagnostics } from "../tasks/events";
 import { publicTaskOutput } from "../tasks/output";
 import { getTask, getTaskByIdempotencyKey, listTasksByOrganization, saveTask } from "../tasks/store";
@@ -311,6 +313,8 @@ async function publicTask(task: AsyncTaskRecord, env: Env, requestUrl?: string, 
     /* 配置加载失败时回退为任务记录中的模型名 */
   }
 
+  const timing = await resolveTaskTiming(env, task);
+
   const payload: Record<string, unknown> = {
     id: task.id,
     object: task.object,
@@ -318,6 +322,7 @@ async function publicTask(task: AsyncTaskRecord, env: Env, requestUrl?: string, 
     status: task.status,
     model,
     actual_model: actualModel,
+    timing,
     upstream_id: task.upstream_id || null,
     plugin_id: task.plugin_id || null,
     provider_execution_mode: task.provider_execution_mode || null,
@@ -341,6 +346,27 @@ async function publicTask(task: AsyncTaskRecord, env: Env, requestUrl?: string, 
   }
 
   return payload;
+}
+
+/**
+ * 异步任务的「预计时长」：按下单时的模型与规格桶估计。
+ * 已终态的任务不再下发（此时调用方该看实测，估计值没有意义）。
+ *
+ * 模型名必须与 recordTaskUsage 落库的 `task.model`（内部命中别名）一致，
+ * 不能用对外展示的 exposedModel——两者在组别名场景下不同，会导致永远查不到样本。
+ */
+export async function resolveTaskTiming(env: Env, task: AsyncTaskRecord): Promise<unknown> {
+  if (["succeeded", "failed", "canceled", "expired"].includes(task.status)) {
+    return null;
+  }
+  return getLatencyEstimate(env, {
+    upstream_id: task.upstream_id,
+    model: task.model,
+    // 异步任务的耗时分两处落库：建单 /v1/async/images/generations（202，排队延迟，排除）
+    // 与终态 /v1/tasks（200/500，真实总时长）。只有后者能代表「预计时长」。
+    endpoints: ["/v1/tasks"],
+    spec_key: resolveTaskSpecKey(task.type, task.input || {})
+  });
 }
 
 function errorMessage(err: unknown): string {
