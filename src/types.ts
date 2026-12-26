@@ -79,13 +79,6 @@ export interface ModelArchitecture {
 }
 
 /**
- * 模型类型。
- * - llm: 大语言模型（如 GPT、Claude 等）
- * - non-llm: 非 LLM 模型（如规则引擎、统计模型等）
- */
-export type ModelType = "llm" | "non-llm";
-
-/**
  * 思考链分类。
  * - standard:  标准模型，不输出思考链
  * - reasoning: 推理模型，输出思考链（如 DeepSeek-R1、Claude Thinking 等）
@@ -172,7 +165,6 @@ export interface UpstreamModelConfig {
   input_types?: ModelMediaType[];
   /** 可产出的输出类型（多选）；未配置时按 modality 推断 */
   output_types?: ModelMediaType[];
-  model_type?: ModelType;
   reasoning_type?: ReasoningType;
   supports_stream?: boolean;
   supports_async?: boolean;
@@ -266,7 +258,6 @@ export interface ModelConfig {
   input_types: ModelMediaType[];
   /** 有效输出类型（已合并默认值） */
   output_types: ModelMediaType[];
-  model_type?: ModelType;
   reasoning_type?: ReasoningType;
   supports_stream?: boolean;
   supports_async?: boolean;

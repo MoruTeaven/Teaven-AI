@@ -344,7 +344,6 @@ PROVIDER_SECRET_ALLOWLIST=OPENAI_COMPATIBLE_API_KEY,CLOUDFLARE_API_TOKEN
 | `modality` | upstream model | 模态：`text`、`image`、`audio`、`video`、`file`。 |
 | `input_types` | upstream model | 模型可接受的输入类型（多选）：`text`、`image`、`audio`、`video`、`file`。未配置时按 `modality` 推断：文本→文本；图片→文生图为文本、图生图补充图片；视频→文本；音频/文件→对应模态。 |
 | `output_types` | upstream model | 模型可产出的输出类型（多选）：`text`、`image`、`audio`、`video`、`file`。未配置时与 `modality` 一致。 |
-| `model_type` | upstream model | 模型类型：`llm`（默认，大语言模型）或 `non-llm`（非 LLM 模型）。历史取值 `ai` / `traditional` 仍可读取，分别按 `llm` / `non-llm` 处理。 |
 | `reasoning_type` | upstream model | 思考链分类：`standard`（默认，不输出思考链）或 `reasoning`（推理模型，输出思考链）。 |
 | `supports_stream` | upstream model | 是否允许 `stream: true`。 |
 | `priority` | upstream model | 同一别名跨多个上游时的优先级。 |
