@@ -21,6 +21,7 @@ import { loadGatewayConfig, resolveTaskModelNames } from "../config";
 import { createId } from "../utils/ids";
 import { taskRawModelName } from "../utils/model-name";
 import { sendAlert } from "../alerts/notify";
+import { taskTotalDurationMs } from "./duration";
 
 /** 最多轮询次数，超过后任务标记为 expired */
 const MAX_POLL_ATTEMPTS = 300;
@@ -391,15 +392,6 @@ async function persistTask(env: Env, task: AsyncTaskRecord, startedAt: number): 
  * created_at/completed_at 是 UTC ISO 串，跨多个 consumer 轮询仍然有效；
  * 两者缺失或解析失败时回退到本轮耗时，保证不写入负值或 NaN。
  */
-function taskTotalDurationMs(task: AsyncTaskRecord, fallbackMs: number): number {
-  const created = Date.parse(task.created_at || "");
-  const completed = Date.parse(task.completed_at || "");
-  if (Number.isFinite(created) && Number.isFinite(completed) && completed >= created) {
-    return completed - created;
-  }
-  return fallbackMs;
-}
-
 function isTerminal(status: string): boolean {
   return ["succeeded", "failed", "canceled", "expired"].includes(status);
 }
