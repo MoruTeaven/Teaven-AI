@@ -12,8 +12,12 @@ import { handleDeleteFile, handleGetFileContent, handleGetFileMetadata, handleLi
 import { handleImageGenerations } from "./routes/image-generations";
 import { handleAsyncImageGenerations } from "./routes/async-image-generations";
 import { handleImageEdits, handleImageVariations } from "./routes/image-edits";
+import { handleMusicGeneration } from "./routes/music";
 import { handleListAggregationGroups, handleListModels } from "./routes/models";
+import { handleOcr } from "./routes/ocr";
 import { handleCancelTask, handleCreateTask, handleGetTask, handleListTasks } from "./routes/tasks";
+import { handleTranslate } from "./routes/translate";
+import { handleCreateVideo, handleDeleteVideo, handleGetVideo, handleGetVideoContent } from "./routes/videos";
 import { processTask } from "./tasks/processor";
 import type { Env } from "./types";
 import type { AsyncTaskQueueMessage } from "./types";
@@ -93,6 +97,10 @@ export async function routeRequest(request: Request, env: Env, requestId: string
           audio_transcriptions: "/v1/audio/transcriptions",
           audio_translations: "/v1/audio/translations",
           audio_speech: "/v1/audio/speech",
+          translate: "/v1/translate",
+          ocr: "/v1/ocr",
+          music: "/v1/music",
+          videos: "/v1/videos",
           tasks: "/v1/tasks",
           files: "/v1/files"
         }
@@ -175,6 +183,37 @@ export async function routeRequest(request: Request, env: Env, requestId: string
 
   if (request.method === "POST" && pathname === "/v1/audio/speech") {
     return handleAudioSpeech(request, env, auth, requestId);
+  }
+
+  if (request.method === "POST" && pathname === "/v1/translate") {
+    return handleTranslate(request, env, auth, requestId);
+  }
+
+  if (request.method === "POST" && pathname === "/v1/ocr") {
+    return handleOcr(request, env, auth, requestId);
+  }
+
+  if (request.method === "POST" && pathname === "/v1/music") {
+    return handleMusicGeneration(request, env, auth, requestId);
+  }
+
+  if (request.method === "POST" && pathname === "/v1/videos") {
+    return handleCreateVideo(request, env, auth, requestId);
+  }
+
+  const videoContentMatch = pathname.match(/^\/v1\/videos\/([^/]+)\/content$/);
+  if (request.method === "GET" && videoContentMatch) {
+    return handleGetVideoContent(videoContentMatch[1], env, auth, requestId, request.signal);
+  }
+
+  const videoMatch = pathname.match(/^\/v1\/videos\/([^/]+)$/);
+  if (videoMatch) {
+    if (request.method === "GET") {
+      return handleGetVideo(videoMatch[1], env, auth, requestId);
+    }
+    if (request.method === "DELETE") {
+      return handleDeleteVideo(videoMatch[1], env, auth, requestId);
+    }
   }
 
   if (request.method === "POST" && pathname === "/v1/tasks") {

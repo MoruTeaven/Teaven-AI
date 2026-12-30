@@ -548,6 +548,128 @@ export interface AudioTranscriptionRequest {
   [key: string]: unknown;
 }
 
+/**
+ * 文本翻译请求（/v1/translate）。
+ * 请求/响应字段兼容 DeepL API v2 `/v2/translate`；`model` 为网关扩展字段，
+ * 省略时使用第一个启用的 translation 模态模型。
+ */
+export interface TranslationRequest {
+  model?: string;
+  text: string | string[];
+  target_lang: string;
+  source_lang?: string;
+  context?: string;
+  tag_handling?: string;
+  split_sentences?: string;
+  preserve_formatting?: boolean;
+  formality?: string;
+  glossary_id?: string;
+  show_billed_characters?: boolean;
+  provider_params?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export interface TranslationTextResult {
+  detected_source_language: string;
+  text: string;
+}
+
+export interface TranslationResponse {
+  translations: TranslationTextResult[];
+  model?: string;
+  actual_model?: string;
+  [key: string]: unknown;
+}
+
+/**
+ * OCR 请求（/v1/ocr）。
+ * 请求/响应字段兼容 Mistral OCR API `POST /v1/ocr`。
+ */
+export interface OcrDocumentSource {
+  type: "document_url" | "image_url";
+  document_url?: string;
+  image_url?: string;
+}
+
+export interface OcrRequest {
+  model: string;
+  document: OcrDocumentSource;
+  pages?: number[];
+  include_image_base64?: boolean;
+  bbox_annotation_format?: Record<string, unknown>;
+  document_annotation_format?: Record<string, unknown>;
+  document_annotation_prompt?: string;
+  provider_params?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export interface OcrPage {
+  index: number;
+  markdown: string;
+  images?: unknown[];
+  dimensions?: { width?: number; height?: number } | null;
+  header?: string | null;
+  footer?: string | null;
+  [key: string]: unknown;
+}
+
+export interface OcrResponse {
+  pages: OcrPage[];
+  model?: string;
+  actual_model?: string;
+  usage_info?: Record<string, unknown>;
+  document_annotation?: unknown;
+  [key: string]: unknown;
+}
+
+/**
+ * 音乐生成请求（/v1/music）。
+ * 请求字段兼容 ElevenLabs Music API `POST /v1/music`（compose）。
+ */
+export interface MusicGenerationRequest {
+  model: string;
+  prompt?: string;
+  music_length_ms?: number;
+  model_id?: string;
+  force_instrumental?: boolean;
+  output_format?: string;
+  composition_plan?: Record<string, unknown>;
+  respect_sections_durations?: boolean;
+  store_for_inpainting?: boolean;
+  provider_params?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+/**
+ * 视频生成请求（/v1/videos）。
+ * 请求字段兼容 OpenAI Videos API / Azure OpenAI v1 `/videos` 的创建参数。
+ */
+export interface VideoGenerationRequest {
+  model: string;
+  prompt?: string;
+  seconds?: string;
+  size?: string;
+  input_reference?: string;
+  provider_params?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+/** OpenAI Videos API 视频任务对象。 */
+export interface VideoJob {
+  id: string;
+  object: "video";
+  model?: string;
+  status: "queued" | "in_progress" | "completed" | "failed";
+  progress?: number;
+  created_at?: number;
+  completed_at?: number | null;
+  expires_at?: number | null;
+  size?: string;
+  seconds?: string;
+  error?: unknown;
+  [key: string]: unknown;
+}
+
 export type AsyncTaskStatus =
   | "queued"
   | "running"

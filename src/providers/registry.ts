@@ -1,6 +1,8 @@
 import { providerUnavailable } from "../http/errors";
 import type { Env, ProviderRouteConfig, UpstreamCredential } from "../types";
 import { createCloudflareWorkersAIPlugin } from "./cloudflare-workers-ai";
+import { createDeepLPlugin } from "./deepl";
+import { createElevenLabsPlugin } from "./elevenlabs";
 import { createOpenAICompatiblePlugin } from "./openai-compatible";
 import { createMoarkAsyncPlugin } from "./moark-async";
 import { createModelScopePlugin } from "./modelscope";
@@ -46,6 +48,8 @@ export function createProviderRegistry(env: Env): ProviderRegistry {
   registry.register(createCloudflareWorkersAIPlugin(env));
   registry.register(createMoarkAsyncPlugin(env));
   registry.register(createModelScopePlugin(env));
+  registry.register(createDeepLPlugin(env));
+  registry.register(createElevenLabsPlugin(env));
   return registry;
 }
 

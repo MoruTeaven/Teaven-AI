@@ -18,22 +18,66 @@ import { processTask } from "../tasks/processor";
 
 const DEFAULT_STORAGE_TTL_SECONDS = 24 * 60 * 60;
 
+export interface CreateTaskParams {
+  type: string;
+  model: string;
+  input: Record<string, unknown>;
+  callbackUrl?: string;
+  metadata?: Record<string, unknown>;
+  storeOutput?: boolean;
+  storageTtlSeconds?: number;
+  idempotencyKey?: string;
+}
+
+export interface CreateTaskResult {
+  task: AsyncTaskRecord;
+  replayed: boolean;
+}
+
 export async function handleCreateTask(request: Request, env: Env, auth: AuthContext, requestId: string): Promise<Response> {
-  const startedAt = Date.now();
   const body = await readJsonObject(request);
   const type = requireString(body.type, "type");
-  const requestedModelName = requireString(body.model, "model");
+  const model = requireString(body.model, "model");
   const input = requireObject(body.input, "input");
   const callbackUrl = optionalHttpsUrl(body.callback_url, "callback_url");
   const metadata = body.metadata === undefined ? undefined : requireObject(body.metadata, "metadata");
   const storeOutput = body.store_output === true;
   const storageTtlSeconds = normalizeStorageTtl(body.storage_ttl_seconds);
   const idempotencyKey = request.headers.get("Idempotency-Key") || undefined;
-  const now = new Date().toISOString();
 
   if (body.store_output !== undefined && typeof body.store_output !== "boolean") {
     throw invalidRequest("store_output must be a boolean", "store_output");
   }
+
+  const result = await createTask(env, auth, requestId, {
+    type,
+    model,
+    input,
+    callbackUrl,
+    metadata,
+    storeOutput,
+    storageTtlSeconds,
+    idempotencyKey
+  });
+  return taskJsonResponse(result.task, env, request.url, requestId, result.replayed);
+}
+
+export async function createTask(
+  env: Env,
+  auth: AuthContext,
+  requestId: string,
+  params: CreateTaskParams
+): Promise<CreateTaskResult> {
+  const startedAt = Date.now();
+  const type = requireString(params.type, "type");
+  const requestedModelName = requireString(params.model, "model");
+  const input = params.input;
+  const callbackUrl = params.callbackUrl;
+  const metadata = params.metadata;
+  const storeOutput = params.storeOutput === true;
+  const storageTtlSeconds = normalizeStorageTtl(params.storageTtlSeconds);
+  const idempotencyKey = params.idempotencyKey;
+  const now = new Date().toISOString();
 
   let upstreamId: string | undefined;
   let pluginId: string | undefined;
@@ -52,7 +96,7 @@ export async function handleCreateTask(request: Request, env: Env, auth: AuthCon
   if (idempotencyKey) {
     const existing = await getTaskByIdempotencyKey(env, auth.organization_id, idempotencyKey);
     if (existing) {
-      return taskJsonResponse(existing, env, request.url, requestId, true);
+      return { task: existing, replayed: true };
     }
   }
 
@@ -130,7 +174,7 @@ export async function handleCreateTask(request: Request, env: Env, auth: AuthCon
   } catch (err) {
     const existing = idempotencyKey ? await getTaskByIdempotencyKey(env, auth.organization_id, idempotencyKey) : undefined;
     if (existing) {
-      return taskJsonResponse(existing, env, request.url, requestId, true);
+      return { task: existing, replayed: true };
     }
     throw err;
   }
@@ -138,10 +182,19 @@ export async function handleCreateTask(request: Request, env: Env, auth: AuthCon
   // enqueueCreatedTask awaits the dispatch itself (send now returns the promise), so
   // exactly one dispatcher runs and the isolate stays alive until the submit finishes.
   // Bounded at 20s so a slow upstream cannot hang the create response.
-  await Promise.race([
-    enqueueCreatedTask(env, task),
-    new Promise((resolve) => setTimeout(resolve, 20000)),
-  ]);
+  let enqueueTimer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      enqueueCreatedTask(env, task),
+      new Promise<void>((resolve) => {
+        enqueueTimer = setTimeout(resolve, 20000);
+      })
+    ]);
+  } finally {
+    if (enqueueTimer) {
+      clearTimeout(enqueueTimer);
+    }
+  }
 
   // 用量记录失败不应影响已创建的任务返回
   try {
@@ -150,7 +203,7 @@ export async function handleCreateTask(request: Request, env: Env, auth: AuthCon
     console.error(`[${requestId}] recordTaskUsage failed for task ${task.id}:`, err);
   }
 
-  return taskJsonResponse(task, env, request.url, requestId, false);
+  return { task, replayed: false };
 }
 
 export async function handleListTasks(request: Request, env: Env, auth: AuthContext, requestId: string): Promise<Response> {

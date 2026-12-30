@@ -58,6 +58,10 @@ Teaven AI Gateway 是一个多租户 AI 基础设施项目。它面向平台用�
 - `POST /v1/audio/transcriptions`、`POST /v1/audio/translations`：语音转写与翻译（multipart）。
 - `POST /v1/audio/speech`：语音合成，返回音频二进制。
 - `POST /v1/images/edits`、`POST /v1/images/variations`：图生图与图像变体（multipart）。
+- `POST /v1/translate`：文本翻译，兼容 DeepL API v2 `/v2/translate` 请求/响应。
+- `POST /v1/ocr`：OCR，兼容 Mistral OCR API `POST /v1/ocr`。
+- `POST /v1/music`：音乐生成，兼容 ElevenLabs Music API `POST /v1/music`，返回音频二进制。
+- `POST /v1/videos`、`GET /v1/videos/{id}`、`GET /v1/videos/{id}/content`、`DELETE /v1/videos/{id}`：视频生成，兼容 OpenAI Videos / Azure OpenAI v1 视频契约（底层走统一异步任务）。
 - Files API：`POST /v1/files` 上传、`GET /v1/files` 列表、`GET /v1/files/{file_id}` 元数据、`GET /v1/files/{file_id}/content` 下载、`DELETE /v1/files/{file_id}` 删除。
 
 所有 OpenAI 兼容响应额外携带 `actual_model` 字段（真实执行的裸模型名，格式 `上游标识符/模型名`）。响应 `model` 与实际命中的实体一致：直接调用模型组或聚合组命中模型组时返回模型组别名；直接调用裸模型或聚合组命中裸模型时返回具体模型名（`上游标识符/模型名`）；聚合组自身别名永不返回。
@@ -124,6 +128,7 @@ Worker 形态配置为 `wrangler.json`（celld 只接受 json/jsonc，不接受 
 - [部署手册](docs/deployment.md)
 - [Provider 插件开发指南](docs/provider-plugin-guide.md)
 - [配置说明](docs/configuration.md)
+- [模态 API 设计](docs/modality-api-design.md)
 
 ## 本地开发
 

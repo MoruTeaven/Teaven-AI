@@ -277,6 +277,9 @@ GET /v1/aggregation-groups
 | `POST /v1/audio/speech` | OpenAI TTS | JSON 请求（`input`、`voice` 必填），响应为音频二进制，保留上游 Content-Type。 |
 | `POST /v1/images/edits` | OpenAI 图生图/局部重绘 | multipart/form-data，字段 `model`、`prompt`、`image`，可选 `mask`、`strength`、`n`、`size`。 |
 | `POST /v1/images/variations` | OpenAI 图像变体 | multipart/form-data，字段 `model`、`image`，可选 `n`、`size`。 |
+| `POST /v1/translate` | DeepL API v2 `/v2/translate` | JSON 请求，字段 `text`、`target_lang`，可选 `model`、`source_lang` 等；响应 `translations[]`。 |
+| `POST /v1/ocr` | Mistral OCR `POST /v1/ocr` | JSON 请求，字段 `model`、`document`（`document_url`/`image_url`）；响应 `pages[]`。 |
+| `POST /v1/music` | ElevenLabs Music `POST /v1/music` | JSON 请求，字段 `model`、`prompt`/`composition_plan` 等；响应音频二进制。 |
 | `POST /v1/files`、`GET /v1/files`、`GET /v1/files/{id}`、`GET /v1/files/{id}/content`、`DELETE /v1/files/{id}` | OpenAI Files API | 上传字节存 FILES（R2），元数据存 KV（生产经 kv-pg 落 PostgreSQL），按租户隔离。 |
 
 约定：
@@ -286,7 +289,8 @@ GET /v1/aggregation-groups
 - 响应 `model` 与实际命中的实体一致（模型组与裸模型同等待遇）：直接调用模型组或聚合组命中模型组时返回模型组别名；直接调用裸模型或聚合组命中裸模型时返回具体模型名（`上游标识符/上游模型名`）；聚合组自身别名永不返回。
 - 公开调用接受裸模型、模型组或聚合组别名；都不存在时返回 `model_not_found`。若管理后台开启了「模型版本回退路由」，则先在同一套模型（别名除版本号外完全一致）的其它版本中按设置挑选一个再执行，规则见 §14.2。
 - 聚合组可聚合裸模型或模型组（不能嵌套聚合组）；模型组的成员必须是裸模型。
-- 模型按 modality 匹配：`chat/completions` 接受 `llm`/`translation`/`ocr` 模型；`embeddings` 接受 `embedding` 模型；`audio/transcriptions` 接受 `asr` 模型；`audio/translations` 接受 `asr`/`translation` 模型；`audio/speech` 接受 `tts` 模型；图片生成相关端点接受 `image_generation` 模型。
+- 模型按 modality 匹配：`chat/completions` 接受 `llm`/`translation`/`ocr` 模型；`embeddings` 接受 `embedding` 模型；`audio/transcriptions` 接受 `asr` 模型；`audio/translations` 接受 `asr`/`translation` 模型；`audio/speech` 接受 `tts` 模型；图片生成相关端点接受 `image_generation` 模型；`translate` 接受 `translation` 模型；`ocr` 接受 `ocr` 模型；`music` 接受 `music_generation` 模型；`videos` 接受 `video_generation` 模型。
+- 视频生成 `POST /v1/videos`、`GET /v1/videos/{id}`、`GET /v1/videos/{id}/content`、`DELETE /v1/videos/{id}` 采用 OpenAI Videos / Azure OpenAI v1 契约，底层复用统一异步任务（`type: "video"`），任务状态映射为 `queued` / `in_progress` / `completed` / `failed`。
 - 上游协议差异（multipart 字段名、参数别名）收敛在 Provider Adapter，与 chat completions 同一原则。
 - 用量统一记入 usage_records（endpoint 字段区分端点），凭证配额计数照常累加。
 

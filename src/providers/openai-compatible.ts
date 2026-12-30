@@ -1,7 +1,7 @@
 import { jsonResponse } from "../http/response";
 import { upstreamError } from "../http/errors";
-import type { AudioSpeechRequest, AudioTranscriptionRequest, ChatCompletionRequest, EmbeddingRequest, Env, ImageEditRequest, ImageGenerationRequest, ImageVariationRequest } from "../types";
-import type { ProviderModelInfo, ProviderPlugin, ProviderPluginManifest, ProviderRequestContext } from "./types";
+import type { AsyncTaskRecord, AudioSpeechRequest, AudioTranscriptionRequest, ChatCompletionRequest, EmbeddingRequest, Env, ImageEditRequest, ImageGenerationRequest, ImageVariationRequest, MusicGenerationRequest, OcrRequest, TranslationRequest, VideoGenerationRequest } from "../types";
+import type { ProviderModelInfo, ProviderPlugin, ProviderPluginManifest, ProviderRequestContext, TaskPollResult } from "./types";
 import { forwardOpenAICompatibleChat } from "./openai-chat";
 import { normalizeProviderModelInfo } from "./model-info";
 import { joinUrl, mapUpstreamError } from "./upstream";
@@ -86,6 +86,20 @@ const MANIFEST: ProviderPluginManifest = {
         { name: "size", type: "string", description: "尺寸，如 1024x1024", maps_to: "size" },
         { name: "response_format", type: "string", default: "url", description: "返回格式", maps_to: "response_format" }
       ]
+    },
+    "translate": {
+      execution_mode: "sync"
+    },
+    "ocr": {
+      execution_mode: "sync"
+    },
+    "music": {
+      execution_mode: "sync"
+    },
+    "video": {
+      execution_mode: "async_polling",
+      result_delivery: "polling",
+      poll_interval_seconds: 5
     }
   },
   uses_base_url: true,
@@ -123,6 +137,24 @@ export function createOpenAICompatiblePlugin(_env: Env): ProviderPlugin {
         },
         async imageVariations(request: ImageVariationRequest, context: ProviderRequestContext): Promise<Response> {
           return forwardImageVariations(request, context);
+        },
+        async translate(request: TranslationRequest, context: ProviderRequestContext): Promise<Response> {
+          return forwardTranslation(request, context);
+        },
+        async ocr(request: OcrRequest, context: ProviderRequestContext): Promise<Response> {
+          return forwardOcr(request, context);
+        },
+        async musicGenerations(request: MusicGenerationRequest, context: ProviderRequestContext): Promise<Response> {
+          return forwardMusicGeneration(request, context);
+        },
+        async videoGenerations(request: VideoGenerationRequest, context: ProviderRequestContext): Promise<Response> {
+          return forwardVideoGeneration(request, context);
+        },
+        async pollTask(providerTaskId: string, taskRecord: AsyncTaskRecord, context: ProviderRequestContext): Promise<TaskPollResult> {
+          return pollVideoTask(providerTaskId, taskRecord, context);
+        },
+        async videoContent(providerTaskId: string, _taskRecord: AsyncTaskRecord, context: ProviderRequestContext): Promise<Response> {
+          return forwardVideoContent(providerTaskId, context);
         },
         async listModels(context: ProviderRequestContext): Promise<ProviderModelInfo[]> {
           return fetchOpenAIModels(context);
@@ -563,4 +595,223 @@ async function forwardImageVariations(request: ImageVariationRequest, context: P
       "X-Request-Id": context.request_id
     }
   });
+}
+
+function providerBaseUrl(context: ProviderRequestContext, fallback: string): string {
+  return context.credential.base_url || fallback;
+}
+
+async function forwardTranslation(request: TranslationRequest, context: ProviderRequestContext): Promise<Response> {
+  const apiKey = context.credential.api_key;
+  if (!apiKey) {
+    throw upstreamError("Provider API key is missing", 503, "provider_unavailable");
+  }
+  const baseUrl = providerBaseUrl(context, "https://api.openai.com/v1");
+  const configuredPath = typeof context.route.config?.translate_path === "string"
+    ? context.route.config.translate_path
+    : "/translate";
+  const { model: _model, provider_params: _providerParams, ...rest } = request;
+  const upstreamRequest = {
+    ...objectParam(request.provider_params),
+    ...rest
+  };
+  const upstream = await fetch(joinUrl(baseUrl, configuredPath), {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+      "X-Request-Id": context.request_id
+    },
+    body: JSON.stringify(upstreamRequest),
+    signal: context.signal
+  });
+  if (!upstream.ok) {
+    throw await mapUpstreamError(upstream);
+  }
+  const data = (await upstream.json()) as Record<string, unknown>;
+  return jsonResponse(data, { status: 200, headers: { "X-Request-Id": context.request_id } });
+}
+
+async function forwardOcr(request: OcrRequest, context: ProviderRequestContext): Promise<Response> {
+  const apiKey = context.credential.api_key;
+  if (!apiKey) {
+    throw upstreamError("Provider API key is missing", 503, "provider_unavailable");
+  }
+  const baseUrl = providerBaseUrl(context, "https://api.openai.com/v1");
+  const upstreamRequest = {
+    ...objectParam(request.provider_params),
+    ...request,
+    model: context.route.provider_model
+  };
+  delete upstreamRequest.provider_params;
+  const upstream = await fetch(joinUrl(baseUrl, "/ocr"), {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+      "X-Request-Id": context.request_id
+    },
+    body: JSON.stringify(upstreamRequest),
+    signal: context.signal
+  });
+  if (!upstream.ok) {
+    throw await mapUpstreamError(upstream);
+  }
+  const data = (await upstream.json()) as Record<string, unknown>;
+  return jsonResponse(data, { status: 200, headers: { "X-Request-Id": context.request_id } });
+}
+
+async function forwardMusicGeneration(request: MusicGenerationRequest, context: ProviderRequestContext): Promise<Response> {
+  const apiKey = context.credential.api_key;
+  if (!apiKey) {
+    throw upstreamError("Provider API key is missing", 503, "provider_unavailable");
+  }
+  const baseUrl = providerBaseUrl(context, "https://api.openai.com/v1");
+  const upstreamRequest = {
+    ...objectParam(request.provider_params),
+    ...request,
+    model: context.route.provider_model
+  };
+  delete upstreamRequest.provider_params;
+  const upstream = await fetch(joinUrl(baseUrl, "/music"), {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+      "X-Request-Id": context.request_id
+    },
+    body: JSON.stringify(upstreamRequest),
+    signal: context.signal
+  });
+  if (!upstream.ok) {
+    throw await mapUpstreamError(upstream);
+  }
+  const headers = new Headers({
+    "Content-Type": upstream.headers.get("Content-Type") || "audio/mpeg",
+    "X-Request-Id": context.request_id
+  });
+  const contentLength = upstream.headers.get("Content-Length");
+  if (contentLength) {
+    headers.set("Content-Length", contentLength);
+  }
+  return new Response(upstream.body, { status: 200, headers });
+}
+
+async function forwardVideoGeneration(request: VideoGenerationRequest, context: ProviderRequestContext): Promise<Response> {
+  const apiKey = context.credential.api_key;
+  if (!apiKey) {
+    throw upstreamError("Provider API key is missing", 503, "provider_unavailable");
+  }
+  const baseUrl = providerBaseUrl(context, "https://api.openai.com/v1");
+  const upstreamRequest = {
+    ...objectParam(request.provider_params),
+    ...request,
+    model: context.route.provider_model
+  };
+  delete upstreamRequest.provider_params;
+  const upstream = await fetch(joinUrl(baseUrl, "/videos"), {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+      "X-Request-Id": context.request_id
+    },
+    body: JSON.stringify(upstreamRequest),
+    signal: context.signal
+  });
+  if (!upstream.ok) {
+    throw await mapUpstreamError(upstream);
+  }
+  const data = (await upstream.json()) as Record<string, unknown>;
+  return jsonResponse(data, { status: upstream.status, headers: { "X-Request-Id": context.request_id } });
+}
+
+async function pollVideoTask(
+  providerTaskId: string,
+  taskRecord: AsyncTaskRecord,
+  context: ProviderRequestContext
+): Promise<TaskPollResult> {
+  if (taskRecord.type !== "video") {
+    return {
+      status: "failed",
+      error: { message: `Provider plugin openai-compatible does not support polling task type: ${taskRecord.type}` }
+    };
+  }
+  const apiKey = context.credential.api_key;
+  if (!apiKey) {
+    throw upstreamError("Provider API key is missing", 503, "provider_unavailable");
+  }
+  const baseUrl = providerBaseUrl(context, "https://api.openai.com/v1");
+  const pollUrl = joinUrl(baseUrl, `/videos/${encodeURIComponent(providerTaskId)}`);
+  const upstream = await fetch(pollUrl, {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "X-Request-Id": context.request_id
+    }
+  });
+  if (!upstream.ok) {
+    const message = `Video poll returned ${upstream.status}`;
+    return {
+      status: "failed",
+      provider_status: "http_error",
+      http_status: upstream.status,
+      message,
+      poll_url: pollUrl,
+      error: { message }
+    };
+  }
+  const data = (await upstream.json()) as Record<string, unknown>;
+  const rawStatus = typeof data.status === "string" ? data.status : "";
+  const status: TaskPollResult["status"] =
+    rawStatus === "queued"
+      ? "queued"
+      : rawStatus === "in_progress"
+        ? "running"
+        : rawStatus === "completed"
+          ? "succeeded"
+          : rawStatus === "canceled" || rawStatus === "cancelled"
+            ? "canceled"
+            : rawStatus === "failed"
+              ? "failed"
+              : "running";
+  if (typeof data.progress === "number" && Number.isFinite(data.progress)) {
+    taskRecord.provider_context = { ...(taskRecord.provider_context || {}), _progress: data.progress };
+  }
+  return {
+    status,
+    provider_status: rawStatus || undefined,
+    http_status: upstream.status,
+    poll_url: pollUrl,
+    ...(status === "failed" ? { error: data.error || { message: `Video generation failed: ${rawStatus || "unknown"}` } } : {}),
+    ...(status === "succeeded" ? { output: [] } : {})
+  };
+}
+
+async function forwardVideoContent(providerTaskId: string, context: ProviderRequestContext): Promise<Response> {
+  const apiKey = context.credential.api_key;
+  if (!apiKey) {
+    throw upstreamError("Provider API key is missing", 503, "provider_unavailable");
+  }
+  const baseUrl = providerBaseUrl(context, "https://api.openai.com/v1");
+  const upstream = await fetch(joinUrl(baseUrl, `/videos/${encodeURIComponent(providerTaskId)}/content`), {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "X-Request-Id": context.request_id
+    },
+    signal: context.signal
+  });
+  if (!upstream.ok) {
+    throw await mapUpstreamError(upstream);
+  }
+  const headers = new Headers({
+    "Content-Type": upstream.headers.get("Content-Type") || "video/mp4",
+    "X-Request-Id": context.request_id
+  });
+  const contentLength = upstream.headers.get("Content-Length");
+  if (contentLength) {
+    headers.set("Content-Length", contentLength);
+  }
+  return new Response(upstream.body, { status: 200, headers });
 }

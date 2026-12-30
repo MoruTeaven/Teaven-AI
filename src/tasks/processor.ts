@@ -8,9 +8,9 @@
  * 可通过 GET /v1/tasks/:id 实时查询状态链。
  */
 import type { AsyncTaskOutputItem, AsyncTaskRecord, CredentialLimit, Env, ProviderRouteConfig } from "../types";
-import type { ImageGenerationRequest } from "../types";
+import type { ImageGenerationRequest, VideoGenerationRequest } from "../types";
 import { ApiError } from "../http/errors";
-import type { ProviderCredential, ProviderRequestContext, TaskPollResult } from "../providers/types";
+import type { ProviderAdapter, ProviderCredential, ProviderRequestContext, TaskPollResult } from "../providers/types";
 import { createProviderRegistry, resolveProviderCredential } from "../providers/registry";
 import { appendTaskEvent, taskDiagnostics } from "../tasks/events";
 import { publicTaskOutput } from "../tasks/output";
@@ -429,7 +429,7 @@ function isCallbackTerminal(status: string): boolean {
 async function reEnqueue(env: Env, task: AsyncTaskRecord, requestedDelaySeconds?: number): Promise<void> {
   // 从 manifest 获取轮询间隔，根据当前轮询次数动态调整
   const pollCount = (task.provider_context?._poll_count as number) || 0;
-  const delaySeconds = normalizeDelaySeconds(requestedDelaySeconds, getPollInterval(env, task.plugin_id || "", 5, pollCount));
+  const delaySeconds = normalizeDelaySeconds(requestedDelaySeconds, getPollInterval(env, task.plugin_id || "", task.type, 5, pollCount));
   task.next_poll_at = new Date(Date.now() + delaySeconds * 1000).toISOString();
 
   if (!env.TASK_QUEUE) {
@@ -480,11 +480,12 @@ function normalizeDelaySeconds(requestedDelaySeconds: number | undefined, fallba
   return fallback;
 }
 
-function getPollInterval(env: Env, pluginId: string, fallback: number, _pollCount: number): number {
+function getPollInterval(env: Env, pluginId: string, taskType: string, fallback: number, _pollCount: number): number {
   try {
     const registry = createProviderRegistry(env);
     const plugin = registry.get(pluginId);
-    const cap = plugin.manifest.capabilities["image"];
+    const capabilityKey = taskType === "video" ? "video" : taskType === "music" ? "music" : "image";
+    const cap = plugin.manifest.capabilities[capabilityKey] || plugin.manifest.capabilities["image"];
     return cap?.poll_interval_seconds || fallback;
   } catch {
     return fallback;
@@ -503,8 +504,11 @@ function buildRequestContext(
     provider_model: (ctx.upstream_model as string) || task.model,
     base_url: ctx.base_url as string | undefined,
     credential_id: ctx.credential_id as string | undefined,
-    config: ctx.config as Record<string, unknown> | undefined,
-    modality: "image_generation"
+    config: {
+      ...(ctx.config as Record<string, unknown> | undefined),
+      ...(task.type === "video" ? { task_type: "video_generation" } : {})
+    },
+    modality: task.type === "video" ? "video_generation" : task.type === "music" ? "music_generation" : "image_generation"
   };
 
   let credential: ProviderCredential;
@@ -549,6 +553,11 @@ async function createUpstreamTask(env: Env, task: AsyncTaskRecord, processId: st
   const registry = createProviderRegistry(env);
   const plugin = registry.get(task.plugin_id!);
   const adapter = plugin.createAdapter(env);
+
+  if (task.type === "video") {
+    await createVideoUpstreamTask(env, task, processId, attempt, adapter, ctx);
+    return;
+  }
 
   // 根据任务类型调用对应的创建方法
   if (task.type === "image") {
@@ -666,6 +675,101 @@ async function createUpstreamTask(env: Env, task: AsyncTaskRecord, processId: st
       stage: "task.failed",
       process_id: processId,
       message: "Unsupported task type for upstream creation"
+    });
+  }
+}
+
+async function createVideoUpstreamTask(
+  env: Env,
+  task: AsyncTaskRecord,
+  processId: string,
+  attempt: number,
+  adapter: ProviderAdapter,
+  ctx: ProviderRequestContext
+): Promise<void> {
+  if (!adapter.videoGenerations) {
+    markFailed(task, { message: `Provider "${task.plugin_id}" does not support video generation` }, {
+      stage: "task.failed",
+      process_id: processId,
+      message: "Provider does not support video generation"
+    });
+    return;
+  }
+
+  const reqBody: VideoGenerationRequest = {
+    ...(task.input as Record<string, unknown>),
+    model: task.model
+  } as VideoGenerationRequest;
+  const response = await adapter.videoGenerations(reqBody, ctx);
+  const data = (await response.json()) as Record<string, unknown>;
+  await recordTaskCredentialUsage(env, task, processId);
+  const providerStatus = firstString(data.status);
+  const providerCode = firstString(data.code);
+  task.provider_context = task.provider_context || {};
+  task.provider_context._last_http_status = response.status;
+  if (providerStatus) {
+    task.provider_context._last_provider_status = providerStatus;
+  }
+  if (providerCode) {
+    task.provider_context._last_provider_code = providerCode;
+  }
+
+  const providerTaskId = firstString(data.id, data.task_id, data.provider_task_id);
+  if (!response.ok) {
+    markFailed(task, { message: `Upstream video creation failed: ${JSON.stringify(data)}` }, {
+      stage: "upstream.create.failed",
+      process_id: processId,
+      message: "Upstream video creation returned a non-success response"
+    });
+    return;
+  }
+  if (!providerTaskId) {
+    markFailed(task, { message: "Upstream video creation did not return a task id", response: data }, {
+      stage: "upstream.create.failed",
+      process_id: processId,
+      message: "Missing task id in upstream video creation response"
+    });
+    return;
+  }
+
+  task.provider_task_id = providerTaskId;
+  task.provider_execution_mode = "async_polling";
+  task.updated_at = new Date().toISOString();
+  if (providerStatus === "completed" || providerStatus === "succeeded") {
+    task.status = "succeeded";
+    task.completed_at = new Date().toISOString();
+    appendTaskEvent(task, {
+      stage: "upstream.create.completed_sync",
+      status: task.status,
+      attempt,
+      process_id: processId,
+      provider_task_id: task.provider_task_id,
+      provider_status: providerStatus || null,
+      provider_response_code: providerCode || null,
+      http_status: response.status,
+      details: { output_count: 0 }
+    });
+    appendTaskEvent(task, {
+      stage: "task.succeeded",
+      status: task.status,
+      process_id: processId
+    });
+  } else if (providerStatus === "failed") {
+    markFailed(task, data.error || { message: "Upstream video generation failed" }, {
+      stage: "task.failed",
+      process_id: processId,
+      message: "Upstream video generation failed"
+    });
+  } else {
+    appendTaskEvent(task, {
+      stage: "upstream.create.succeeded",
+      status: task.status,
+      attempt,
+      process_id: processId,
+      provider_task_id: task.provider_task_id,
+      provider_status: providerStatus || null,
+      provider_response_code: providerCode || null,
+      http_status: response.status
     });
   }
 }

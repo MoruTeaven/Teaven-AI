@@ -23,7 +23,16 @@ export interface PassthroughOptions {
   /** 该端点接受的模态（可多个） */
   modality: Modality | Modality[];
   /** ProviderAdapter 上的方法名 */
-  capability: "embeddings" | "audioSpeech" | "audioTranscriptions" | "audioTranslations" | "imageEdits" | "imageVariations";
+  capability:
+    | "embeddings"
+    | "audioSpeech"
+    | "audioTranscriptions"
+    | "audioTranslations"
+    | "imageEdits"
+    | "imageVariations"
+    | "translate"
+    | "ocr"
+    | "musicGenerations";
   /** 把已校验的请求体转成 adapter 入参 */
   buildRequest: (body: Record<string, unknown>) => unknown;
 }

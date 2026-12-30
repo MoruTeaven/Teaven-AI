@@ -1,4 +1,4 @@
-import type { AsyncTaskOutputItem, AsyncTaskRecord, AsyncTaskStatus, AudioSpeechRequest, AudioTranscriptionRequest, ChatCompletionRequest, EmbeddingRequest, Env, ImageEditRequest, ImageGenerationRequest, ImageVariationRequest, ImageSizePreset, Modality, ModelMediaType, ProviderRouteConfig } from "../types";
+import type { AsyncTaskOutputItem, AsyncTaskRecord, AsyncTaskStatus, AudioSpeechRequest, AudioTranscriptionRequest, ChatCompletionRequest, EmbeddingRequest, Env, ImageEditRequest, ImageGenerationRequest, ImageVariationRequest, ImageSizePreset, Modality, ModelMediaType, MusicGenerationRequest, OcrRequest, ProviderRouteConfig, TranslationRequest, VideoGenerationRequest } from "../types";
 
 export type ExecutionMode = "sync" | "stream" | "stream_or_sync" | "async_polling" | "async_webhook";
 
@@ -167,6 +167,16 @@ export interface ProviderAdapter {
   imageEdits?: (request: ImageEditRequest, context: ProviderRequestContext) => Promise<Response>;
   /** OpenAI Images Variations 契约的同步透传 */
   imageVariations?: (request: ImageVariationRequest, context: ProviderRequestContext) => Promise<Response>;
+  /** 文本翻译（DeepL /v2/translate 兼容契约） */
+  translate?: (request: TranslationRequest, context: ProviderRequestContext) => Promise<Response>;
+  /** OCR（Mistral OCR /v1/ocr 兼容契约） */
+  ocr?: (request: OcrRequest, context: ProviderRequestContext) => Promise<Response>;
+  /** 音乐生成（ElevenLabs Music /v1/music 兼容契约，返回音频二进制） */
+  musicGenerations?: (request: MusicGenerationRequest, context: ProviderRequestContext) => Promise<Response>;
+  /** 视频生成任务创建（OpenAI Videos / Azure OpenAI v1 兼容契约） */
+  videoGenerations?: (request: VideoGenerationRequest, context: ProviderRequestContext) => Promise<Response>;
+  /** 读取已完成视频任务的内容（返回视频二进制） */
+  videoContent?: (providerTaskId: string, taskRecord: AsyncTaskRecord, context: ProviderRequestContext) => Promise<Response>;
   healthCheck?: (context: ProviderRequestContext) => Promise<void>;
   /**
    * 从上游拉取可用模型列表（管理后台「一键拉取模型」用）。
