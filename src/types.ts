@@ -179,6 +179,8 @@ export interface UpstreamModelMeta {
   context_length?: number;
   /** 上游返回的价格信息，原样保留 */
   pricing?: Record<string, unknown>;
+  /** 上游原始类型描述（如 "text+image->text"、"Text-to-Image"），仅展示用 */
+  upstream_type?: string;
 }
 
 export interface UpstreamModelConfig {

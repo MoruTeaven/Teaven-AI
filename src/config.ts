@@ -683,7 +683,7 @@ function validateUpstreamModelMeta(owner: string, value: unknown): void {
     throw new Error(`${owner} 的 upstream_meta 必须是对象`);
   }
   const meta = value as Record<string, unknown>;
-  for (const field of ["name", "owned_by", "description"] as const) {
+  for (const field of ["name", "owned_by", "description", "upstream_type"] as const) {
     if (meta[field] !== undefined && typeof meta[field] !== "string") {
       throw new Error(`${owner} 的 upstream_meta.${field} 必须是字符串`);
     }

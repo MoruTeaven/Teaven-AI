@@ -89,6 +89,11 @@ test("拉取模型列表：保留上游名称、描述、上下文长度与价�
           description: "fast multimodal model",
           context_length: 1048576,
           pricing: { prompt: "0.0000003", completion: "0.0000012", input_cache_read: "0.000000006" },
+          architecture: {
+            modality: "text+image+video->text",
+            input_modalities: ["text", "image", "video"],
+            output_modalities: ["text"]
+          },
           supported_parameters: ["tools", "temperature"]
         }
       ]
@@ -106,6 +111,10 @@ test("拉取模型列表：保留上游名称、描述、上下文长度与价�
     assert.equal(models[0].context_length, 1048576);
     assert.deepEqual(models[0].pricing, { prompt: "0.0000003", completion: "0.0000012", input_cache_read: "0.000000006" });
     assert.deepEqual(models[0].supported_parameters, ["tools", "temperature"]);
+    assert.equal(models[0].modality, "text");
+    assert.deepEqual(models[0].input_types, ["text", "image", "video"]);
+    assert.deepEqual(models[0].output_types, ["text"]);
+    assert.equal(models[0].type_label, "text+image+video->text");
   } finally {
     mock.restore();
   }

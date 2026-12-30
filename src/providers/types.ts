@@ -1,4 +1,4 @@
-import type { AsyncTaskOutputItem, AsyncTaskRecord, AsyncTaskStatus, AudioSpeechRequest, AudioTranscriptionRequest, ChatCompletionRequest, EmbeddingRequest, Env, ImageEditRequest, ImageGenerationRequest, ImageVariationRequest, ImageSizePreset, ProviderRouteConfig } from "../types";
+import type { AsyncTaskOutputItem, AsyncTaskRecord, AsyncTaskStatus, AudioSpeechRequest, AudioTranscriptionRequest, ChatCompletionRequest, EmbeddingRequest, Env, ImageEditRequest, ImageGenerationRequest, ImageVariationRequest, ImageSizePreset, Modality, ModelMediaType, ProviderRouteConfig } from "../types";
 
 export type ExecutionMode = "sync" | "stream" | "stream_or_sync" | "async_polling" | "async_webhook";
 
@@ -139,6 +139,14 @@ export interface ProviderModelInfo {
   context_length?: number;
   /** 上游返回的价格信息（结构因上游而异，如 OpenRouter 的 prompt/completion），仅展示用 */
   pricing?: Record<string, unknown>;
+  /** 归一后的网关模态（text/image/video/audio/file），由上游类型字段推断 */
+  modality?: Modality;
+  /** 归一后的输入媒体类型（text/image/audio/video/file） */
+  input_types?: ModelMediaType[];
+  /** 归一后的输出媒体类型（text/image/audio/video/file） */
+  output_types?: ModelMediaType[];
+  /** 上游原始类型描述（如 OpenRouter 的 architecture.modality、Cloudflare 的 task.name），仅展示用 */
+  type_label?: string;
   /** 上游返回的其他元数据，原样保留 */
   [key: string]: unknown;
 }

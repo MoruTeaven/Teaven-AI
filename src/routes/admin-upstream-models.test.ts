@@ -173,3 +173,56 @@ test("拉取上游模型带回元数据，添加时落库且编辑不丢失", as
     globalThis.fetch = originalFetch;
   }
 });
+
+test("拉取上游模型带回类型，添加时按上游类型推断模态与输入/输出类型", async () => {
+  const { db, getStored } = createFakeDb();
+  const env = { ADMIN_TOKEN, DB: db, TEST_API_KEY: "test-key" } as unknown as Env;
+
+  await callOk(env, "POST", "/admin/api/upstreams", {
+    upstream: {
+      id: "up2",
+      name: "U2",
+      plugin_id: "openai-compatible",
+      base_url: "https://example.com/v1",
+      credential_id: "env:TEST_API_KEY"
+    }
+  });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response(
+      JSON.stringify({
+        data: [
+          {
+            id: "black-forest-labs/flux",
+            name: "FLUX",
+            architecture: { modality: "text->image", input_modalities: ["text"], output_modalities: ["image"] }
+          }
+        ]
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    )) as typeof fetch;
+
+  try {
+    const fetched = await callOk(env, "GET", "/admin/api/upstreams/up2/models");
+    const model = fetched.models[0];
+    assert.equal(model.modality, "image");
+    assert.deepEqual(model.input_types, ["text"]);
+    assert.deepEqual(model.output_types, ["image"]);
+    assert.equal(model.upstream_type, "text->image");
+
+    // 只传 upstream_type（未显式传 modality）：服务端按上游类型推断
+    await callOk(env, "POST", "/admin/api/upstreams/up2/models", {
+      models: [{ id: model.id, alias: model.alias, upstream_type: model.upstream_type }]
+    });
+
+    const stored = JSON.parse(getStored() || "{}");
+    const entry = stored.upstreams.find((item: any) => item.id === "up2").models[0];
+    assert.equal(entry.modality, "image");
+    assert.deepEqual(entry.input_types, ["text"]);
+    assert.deepEqual(entry.output_types, ["image"]);
+    assert.equal(entry.upstream_meta.upstream_type, "text->image");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

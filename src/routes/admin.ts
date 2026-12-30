@@ -32,7 +32,7 @@ import {
   type SiteSettings
 } from "../admin/store";
 import { createProviderRegistry, isAllowedProviderSecretName, resolveProviderCredential } from "../providers/registry";
-import { providerModelMeta } from "../providers/model-info";
+import { inferModelTypeFromLabel, providerModelMeta } from "../providers/model-info";
 import type { ProviderPluginManifest, ProviderRequestContext } from "../providers/types";
 import { appendTaskEvent, lastTaskEvent, taskDiagnostics } from "../tasks/events";
 import { publicTaskOutput } from "../tasks/output";
@@ -623,6 +623,10 @@ async function handleFetchUpstreamModels(upstreamId: string, env: Env, requestId
           description: meta.description || null,
           context_length: meta.context_length ?? null,
           pricing: meta.pricing || null,
+          modality: model.modality || null,
+          input_types: model.input_types || null,
+          output_types: model.output_types || null,
+          upstream_type: meta.upstream_type || null,
           already_added: existing.has(alias) || existing.has(model.id)
         };
       })
@@ -665,15 +669,14 @@ async function handleBatchAddUpstreamModels(
     const providerModel = requireString(input.id, "models[].id");
     // 裸模型默认命名：上游唯一标识符/上游模型名
     const alias = requireString(input.alias || rawModelName(upstreamId, providerModel), "models[].alias");
-    const modality = requireString(input.modality || "text", "models[].modality");
-    if (!["text", "image", "video", "audio", "file"].includes(modality)) {
-      throw invalidRequest("模态必须是 text、image、video、audio 或 file", "modality");
-    }
+    const typeInfo = resolveUpstreamModelType(input);
 
     return {
       alias,
       provider_model: providerModel,
-      modality: modality as UpstreamModelConfig["modality"],
+      modality: typeInfo.modality,
+      ...(typeInfo.input_types ? { input_types: typeInfo.input_types } : {}),
+      ...(typeInfo.output_types ? { output_types: typeInfo.output_types } : {}),
       model_type: "ai",
       reasoning_type: "standard",
       supports_stream: input.supports_stream !== false,
@@ -1743,7 +1746,7 @@ function normalizeUpstreamModelMetaInput(input: Record<string, unknown>): Upstre
       ? (nested as Record<string, unknown>)
       : input;
   const meta: UpstreamModelMeta = {};
-  for (const field of ["name", "owned_by", "description"] as const) {
+  for (const field of ["name", "owned_by", "description", "upstream_type"] as const) {
     const raw = source[field];
     if (typeof raw === "string" && raw.trim()) {
       meta[field] = raw.trim();
@@ -1762,6 +1765,36 @@ function normalizeUpstreamModelMetaInput(input: Record<string, unknown>): Upstre
 function withUpstreamMeta(input: Record<string, unknown>): { upstream_meta?: UpstreamModelMeta } {
   const upstream_meta = normalizeUpstreamModelMetaInput(input);
   return upstream_meta ? { upstream_meta } : {};
+}
+
+/**
+ * 批量添加时解析模型类型：优先使用请求里的 modality / input_types / output_types；
+ * 缺省时按上游类型描述（upstream_type）推断；都识别不了时回退文本模态。
+ */
+function resolveUpstreamModelType(
+  input: Record<string, unknown>
+): Pick<UpstreamModelConfig, "modality" | "input_types" | "output_types"> {
+  const typeLabel = typeof input.upstream_type === "string" ? input.upstream_type : undefined;
+  const inferred = typeLabel ? inferModelTypeFromLabel(typeLabel) : undefined;
+
+  let modality: UpstreamModelConfig["modality"];
+  const rawModality = typeof input.modality === "string" ? input.modality.trim() : "";
+  if (rawModality) {
+    if (!["text", "image", "video", "audio", "file"].includes(rawModality)) {
+      throw invalidRequest("模态必须是 text、image、video、audio 或 file", "modality");
+    }
+    modality = rawModality as UpstreamModelConfig["modality"];
+  } else {
+    modality = (inferred?.modality ?? "text") as UpstreamModelConfig["modality"];
+  }
+
+  const input_types = normalizeModelMediaTypes(input.input_types, "input_types") ?? inferred?.input_types;
+  const output_types = normalizeModelMediaTypes(input.output_types, "output_types") ?? inferred?.output_types;
+  return {
+    modality,
+    ...(input_types ? { input_types } : {}),
+    ...(output_types ? { output_types } : {})
+  };
 }
 
 /**
@@ -3228,7 +3261,7 @@ const ADMIN_APP_HTML = `<!doctype html>
             <button id="fetch-upstream-models-btn" type="button">从上游拉取</button>
             <button id="select-all-models-btn" class="secondary compact" type="button" disabled>全选</button>
           </div>
-          <div id="upstream-models-status" class="muted" style="font-size:12px; margin-bottom:10px;">点击「从上游拉取」获取该上游可用模型（名称、标识、上游价格），勾选后一键添加。</div>
+          <div id="upstream-models-status" class="muted" style="font-size:12px; margin-bottom:10px;">点击「从上游拉取」获取该上游可用模型（名称、标识、类型、上游价格），勾选后一键添加。</div>
           <div id="upstream-models-list" class="models-check-list"></div>
         </div>
         <div class="actions" style="margin-top: 14px;"><button id="add-selected-models-btn" type="button" disabled>添加选中模型</button></div>
@@ -3676,6 +3709,7 @@ const ADMIN_APP_HTML = `<!doctype html>
         if (meta.name) rows += '<div class="entity-row"><span>上游名称</span><strong>' + esc(meta.name) + '</strong></div>';
         if (meta.owned_by) rows += '<div class="entity-row"><span>上游归属</span><strong>' + esc(meta.owned_by) + '</strong></div>';
         if (meta.description) rows += '<div class="entity-row"><span>上游描述</span><span>' + esc(meta.description) + '</span></div>';
+        if (meta.upstream_type) rows += '<div class="entity-row"><span>上游类型</span><strong>' + esc(meta.upstream_type) + '</strong></div>';
         if (meta.context_length) rows += '<div class="entity-row"><span>上下文长度</span><strong>' + esc(String(meta.context_length)) + '</strong></div>';
         var priceText = upstreamPricingText(meta.pricing);
         if (priceText) rows += '<div class="entity-row"><span>上游价格（原始）</span><strong>' + esc(priceText) + '</strong></div>';
@@ -4739,7 +4773,7 @@ const ADMIN_APP_HTML = `<!doctype html>
         var upstream = id ? findOverviewUpstream(id) : null;
         document.getElementById('upstream-models-title').textContent = '拉取上游模型：' + (upstream ? (upstream.name || upstream.id) : '');
         document.getElementById('upstream-models-list').innerHTML = '';
-        document.getElementById('upstream-models-status').textContent = '点击「从上游拉取」获取该上游可用模型（名称、标识、上游价格），勾选后一键添加。';
+        document.getElementById('upstream-models-status').textContent = '点击「从上游拉取」获取该上游可用模型（名称、标识、类型、上游价格），勾选后一键添加。';
         document.getElementById('select-all-models-btn').disabled = true;
         document.getElementById('add-selected-models-btn').disabled = true;
         document.getElementById('fetch-upstream-models-btn').disabled = !id;
@@ -4776,7 +4810,9 @@ const ADMIN_APP_HTML = `<!doctype html>
         var list = document.getElementById('upstream-models-list');
         list.innerHTML = models.map(function (model) {
           var title = model.name && model.name !== model.id ? '<strong>' + esc(model.name) + '</strong>' : '';
+          var modalityBadge = model.modality ? '<span class="badge">' + esc(modalityText(model.modality)) + '</span>' : '';
           var subParts = [];
+          if (model.upstream_type) subParts.push('上游类型 ' + model.upstream_type);
           if (model.owned_by) subParts.push('归属 ' + model.owned_by);
           if (model.context_length) subParts.push('上下文 ' + model.context_length);
           var priceText = upstreamPricingText(model.pricing);
@@ -4784,7 +4820,7 @@ const ADMIN_APP_HTML = `<!doctype html>
           return '<label class="models-check-item">' +
             '<input type="checkbox" data-model-id="' + esc(model.id) + '" data-model-alias="' + esc(model.alias || model.id) + '"' + (model.already_added ? ' disabled' : '') + '>' +
             '<span class="models-check-body">' +
-              '<span class="models-check-head">' + title + '<code>' + esc(model.id) + '</code>' + (model.already_added ? '<span class="badge ok">已添加</span>' : '') + '</span>' +
+              '<span class="models-check-head">' + title + '<code>' + esc(model.id) + '</code>' + modalityBadge + (model.already_added ? '<span class="badge ok">已添加</span>' : '') + '</span>' +
               (subParts.length ? '<span class="models-check-sub">' + esc(subParts.join(' · ')) + '</span>' : '') +
             '</span>' +
             '</label>';
@@ -4827,7 +4863,11 @@ const ADMIN_APP_HTML = `<!doctype html>
             owned_by: fetched.owned_by || undefined,
             description: fetched.description || undefined,
             context_length: fetched.context_length == null ? undefined : fetched.context_length,
-            pricing: fetched.pricing || undefined
+            pricing: fetched.pricing || undefined,
+            modality: fetched.modality || undefined,
+            input_types: fetched.input_types || undefined,
+            output_types: fetched.output_types || undefined,
+            upstream_type: fetched.upstream_type || undefined
           };
         });
         var addBtn = document.getElementById('add-selected-models-btn');

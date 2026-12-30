@@ -151,9 +151,11 @@ R2 文件默认保存 24 小时，受 `storage_ttl_seconds` 控制，最大 24 �
 2. 已添加过的模型自动置灰并标记「已添加」，避免重复。
 3. 勾选需要的模型一键批量添加，别名缺省时使用上游模型名本身。
 
-未实现 `listModels` 的插件（如异步任务型插件）不显示该按钮，管理后台提示手动添加。归一后的条目形状为 `{ id, name?, owned_by?, description?, context_length?, pricing? }`，各插件负责把自家响应体（`data[]` 或 `result[]`）转换到这个形状（公共归一函数见 `src/providers/model-info.ts`）。
+未实现 `listModels` 的插件（如异步任务型插件）不显示该按钮，管理后台提示手动添加。归一后的条目形状为 `{ id, name?, owned_by?, description?, context_length?, pricing?, modality?, input_types?, output_types?, type_label? }`，各插件负责把自家响应体（`data[]` 或 `result[]`）转换到这个形状（公共归一函数见 `src/providers/model-info.ts`）。
 
-上游能带回哪些元数据取决于它自己的 `/models` 响应：OpenAI 兼容协议标准只有 `id / object / created / owned_by`；聚合网关（如 OpenRouter）还会带回 `name`（显示名）、`description`、`context_length`、`architecture`（模态）、`pricing`（上游原始价格，结构因上游而异）等。插件解析时保留上游返回的其他字段，管理后台「拉取模型」弹窗展示名称、标识、归属、上下文长度与上游原始价格；勾选添加模型时，上述元数据存入模型条目的 `upstream_meta` 字段（仅展示/参考，不参与路由与网关计费），编辑模型不会覆盖它。
+上游能带回哪些元数据取决于它自己的 `/models` 响应：OpenAI 兼容协议标准只有 `id / object / created / owned_by`；聚合网关（如 OpenRouter）还会带回 `name`（显示名）、`description`、`context_length`、`architecture`（模态）、`pricing`（上游原始价格，结构因上游而异）等。插件解析时保留上游返回的其他字段，管理后台「拉取模型」弹窗展示名称、标识、类型、归属、上下文长度与上游原始价格；勾选添加模型时，上述元数据存入模型条目的 `upstream_meta` 字段（仅展示/参考，不参与路由与网关计费），编辑模型不会覆盖它。
+
+类型（模态）会从上游类型字段推断成网关的 `modality` 与 `input_types` / `output_types`：支持 OpenRouter 的 `architecture.modality`（如 `text+image->text`）与 `input_modalities` / `output_modalities`、Cloudflare 的 `task.name`（如 `Text-to-Image`、`Automatic Speech Recognition`），以及通用的 `type` / `modality` / `category` 字符串（方向式 `text-to-image`、`text to speech`、关键词等）。添加模型时若请求未显式给 `modality`，按上游类型推断（文生图→`image`、文生视频→`video`、语音识别/合成→`audio`、文本→`text`），识别不了时回退 `text`；上游原始类型描述存入 `upstream_meta.upstream_type`。
 
 ## 10. Remote Plugin 要求
 

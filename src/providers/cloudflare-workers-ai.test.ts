@@ -295,6 +295,32 @@ test("拉取模型列表：保留上游名称、描述与价格等元数据", as
   }
 });
 
+test("拉取模型列表：从 task 推断网关模态与输入/输出类型", async () => {
+  const mock = installFetchMock(() =>
+    jsonResponse({
+      result: [
+        { id: "@cf/stabilityai/stable-diffusion-xl-base-1.0", task: { name: "Text-to-Image" } },
+        { id: "@cf/openai/whisper-large-v3-turbo", task: { name: "Automatic Speech Recognition" } }
+      ]
+    })
+  );
+  try {
+    const models = await createAdapter().listModels!(createContext({ baseUrl: undefined, config: { account_id: "acc_config" } }));
+
+    assert.equal(models.length, 2);
+    assert.equal(models[0].modality, "image");
+    assert.deepEqual(models[0].input_types, ["text"]);
+    assert.deepEqual(models[0].output_types, ["image"]);
+    assert.equal(models[0].type_label, "Text-to-Image");
+    assert.equal(models[1].modality, "audio");
+    assert.deepEqual(models[1].input_types, ["audio"]);
+    assert.deepEqual(models[1].output_types, ["text"]);
+    assert.equal(models[1].type_label, "Automatic Speech Recognition");
+  } finally {
+    mock.restore();
+  }
+});
+
 test("account_id 优先取凭证级（每个 token 配自己的账号），覆盖上游级", async () => {
   const mock = installFetchMock(() => jsonResponse({ result: [] }));
   try {
