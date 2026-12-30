@@ -12,6 +12,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  normalizeGatewayConfig,
   resolveExposedModelName,
   resolvePublicModelAlias,
   validateGatewayConfig
@@ -25,27 +26,27 @@ const config: GatewayConfig = {
       plugin_id: "openai-compatible",
       status: "active",
       models: [
-        { alias: "up1/gpt-4o", provider_model: "gpt-4o", modality: "text", status: "active" },
-        { alias: "up1/claude", provider_model: "claude", modality: "text", status: "active" }
+        { alias: "up1/gpt-4o", provider_model: "gpt-4o", modality: "llm", status: "active" },
+        { alias: "up1/claude", provider_model: "claude", modality: "llm", status: "active" }
       ]
     },
     {
       id: "up2",
       plugin_id: "openai-compatible",
       status: "active",
-      models: [{ alias: "up2/gpt-4o", provider_model: "gpt-4o", modality: "text", status: "active" }]
+      models: [{ alias: "up2/gpt-4o", provider_model: "gpt-4o", modality: "llm", status: "active" }]
     }
   ],
   model_groups: [
     {
       alias: "tier:advanced",
-      modality: "text",
+      modality: "llm",
       status: "active",
       members: [{ alias: "up1/gpt-4o" }, { alias: "up1/claude" }]
     },
     {
       alias: "pool",
-      modality: "text",
+      modality: "llm",
       status: "active",
       kind: "aggregation",
       members: [{ alias: "tier:advanced" }, { alias: "up2/gpt-4o" }]
@@ -55,6 +56,30 @@ const config: GatewayConfig = {
 
 test("配置校验：聚合组可聚合模型组与裸模型", () => {
   assert.doesNotThrow(() => validateGatewayConfig(config));
+});
+
+test("配置归一：旧版媒体模态自动迁移为能力模态", () => {
+  const legacy = {
+    upstreams: [
+      {
+        id: "up-legacy",
+        plugin_id: "openai-compatible",
+        models: [
+          { alias: "old-text", provider_model: "gpt", modality: "text" },
+          { alias: "old-image", provider_model: "img", modality: "image" },
+          { alias: "old-video", provider_model: "vid", modality: "video" },
+          { alias: "old-asr", provider_model: "whisper", modality: "audio", input_types: ["audio"], output_types: ["text"] },
+          { alias: "old-tts", provider_model: "tts", modality: "audio", input_types: ["text"], output_types: ["audio"] }
+        ]
+      }
+    ],
+    model_groups: [{ alias: "old-group", modality: "text", members: [{ alias: "old-text" }] }]
+  } as unknown as GatewayConfig;
+  const normalized = normalizeGatewayConfig(legacy);
+  const modalities = normalized.upstreams[0].models.map((model) => model.modality);
+  assert.deepEqual(modalities, ["llm", "image_generation", "video_generation", "asr", "tts"]);
+  assert.equal(normalized.model_groups?.[0]?.modality, "llm");
+  assert.doesNotThrow(() => validateGatewayConfig(legacy));
 });
 
 test("模型组：解析到裸模型成员，model 返回组别名", () => {
@@ -101,7 +126,7 @@ test("校验拒绝：模型组引用模型组、聚合组引用聚合组", () =>
       ...(config.model_groups || []),
       {
         alias: "bad",
-        modality: "text",
+        modality: "llm",
         status: "active",
         members: [{ alias: "tier:advanced" }]
       }
@@ -115,7 +140,7 @@ test("校验拒绝：模型组引用模型组、聚合组引用聚合组", () =>
       ...(config.model_groups || []),
       {
         alias: "nested",
-        modality: "text",
+        modality: "llm",
         status: "active",
         kind: "aggregation",
         members: [{ alias: "pool" }]

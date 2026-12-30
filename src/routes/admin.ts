@@ -11,7 +11,7 @@ import {
   createAccountSession
 } from "../auth/account";
 import { enforceSameOriginForUnsafeRequest } from "../auth/csrf";
-import { listModelGroups, listModels, listProviderRoutes, loadGatewayConfig, loadGatewayConfigWithSource, pickAvailableCredential, resetGatewayConfig, saveGatewayConfig, validateGatewayConfig } from "../config";
+import { listModelGroups, listModels, listProviderRoutes, loadGatewayConfig, loadGatewayConfigWithSource, normalizeGatewayConfig, pickAvailableCredential, resetGatewayConfig, saveGatewayConfig, validateGatewayConfig } from "../config";
 import { conflict, invalidRequest, notFound } from "../http/errors";
 import { jsonResponse } from "../http/response";
 // eslint-disable-next-line import/no-cycle -- admin.ts and account.ts share serialization helper
@@ -56,6 +56,8 @@ import type {
   UpstreamModelConfig,
   UpstreamModelMeta
 } from "../types";
+import { MODEL_MODALITIES } from "../types";
+import { MODALITY_LABELS, MEDIA_TYPE_LABELS, normalizeModality } from "../utils/modality";
 import { readJsonObject, requireString } from "../utils/request";
 import { createId } from "../utils/ids";
 import { rawModelName } from "../utils/model-name";
@@ -598,7 +600,7 @@ async function handleFetchUpstreamModels(upstreamId: string, env: Env, requestId
     base_url: upstream.base_url,
     credential_id: picked?.credential.credential_id || upstream.credential_id,
     config: upstream.config,
-    modality: "text"
+    modality: "llm"
   };
   const context: ProviderRequestContext = {
     env,
@@ -924,9 +926,9 @@ async function handleInitDefaultModelGroups(env: Env, requestId: string): Promis
   const config = await loadGatewayConfig(env);
   const groups = Array.isArray(config.model_groups) ? [...config.model_groups] : [];
   const reservedAliases = ["advanced", "standard", "basic"];
-  const textModels = listModels(config).filter((model) => model.modality === "text");
+  const textModels = listModels(config).filter((model) => model.modality === "llm");
   if (textModels.length === 0) {
-    throw invalidRequest("请先添加至少一个 text 模型后再初始化默认分组", "models");
+    throw invalidRequest("请先添加至少一个 LLM 模型后再初始化默认分组", "models");
   }
 
   const defaultMembers: ModelGroupMember[] = textModels.map((model) => ({ alias: model.alias, weight: 1 }));
@@ -943,7 +945,7 @@ async function handleInitDefaultModelGroups(env: Env, requestId: string): Promis
     groups.push({
       alias,
       name: alias,
-      modality: "text",
+      modality: "llm",
       kind: "aggregation",
       description: level === "advanced" ? "高级聚合组" : level === "standard" ? "标准聚合组" : "基础聚合组",
       status: "active",
@@ -1384,7 +1386,7 @@ async function handleValidateConfig(request: Request, requestId: string): Promis
   const configJson = requireString(body.config_json, "config_json");
 
   try {
-    const config = JSON.parse(configJson) as GatewayConfig;
+    const config = normalizeGatewayConfig(JSON.parse(configJson) as GatewayConfig);
     validateGatewayConfig(config);
     const models = listModels(config);
     const routes = listProviderRoutes(config);
@@ -1685,9 +1687,15 @@ function normalizeModelInput(value: unknown): AdminModelMutation {
     typeof input.alias === "string" && input.alias.trim() ? input.alias : rawModelName(upstream_id, provider_model),
     "alias"
   );
-  const modality = requireString(input.modality, "modality");
-  if (!["text", "image", "video", "audio", "file"].includes(modality)) {
-    throw invalidRequest("模态必须是 text、image、video、audio 或 file", "modality");
+  const rawModality = requireString(input.modality, "modality");
+  const modality = normalizeModality(rawModality, {
+    input_types: input.input_types,
+    output_types: input.output_types,
+    provider_model,
+    alias
+  });
+  if (!modality) {
+    throw invalidRequest(`模态必须是 ${MODEL_MODALITIES.join("、")}`, "modality");
   }
 
   const model_type = input.model_type === "traditional" || input.model_type === "ai" ? input.model_type : "ai";
@@ -1696,7 +1704,7 @@ function normalizeModelInput(value: unknown): AdminModelMutation {
   const model: UpstreamModelConfig = {
     alias,
     provider_model,
-    modality: modality as UpstreamModelConfig["modality"],
+    modality,
     input_types: normalizeModelMediaTypes(input.input_types, "input_types"),
     output_types: normalizeModelMediaTypes(input.output_types, "output_types"),
     model_type: model_type as UpstreamModelConfig["model_type"],
@@ -1780,12 +1788,17 @@ function resolveUpstreamModelType(
   let modality: UpstreamModelConfig["modality"];
   const rawModality = typeof input.modality === "string" ? input.modality.trim() : "";
   if (rawModality) {
-    if (!["text", "image", "video", "audio", "file"].includes(rawModality)) {
-      throw invalidRequest("模态必须是 text、image、video、audio 或 file", "modality");
+    const normalized = normalizeModality(rawModality, {
+      input_types: input.input_types,
+      output_types: input.output_types,
+      upstream_type: input.upstream_type
+    });
+    if (!normalized) {
+      throw invalidRequest(`模态必须是 ${MODEL_MODALITIES.join("、")}`, "modality");
     }
-    modality = rawModality as UpstreamModelConfig["modality"];
+    modality = normalized;
   } else {
-    modality = (inferred?.modality ?? "text") as UpstreamModelConfig["modality"];
+    modality = (inferred?.modality ?? "llm") as UpstreamModelConfig["modality"];
   }
 
   const input_types = normalizeModelMediaTypes(input.input_types, "input_types") ?? inferred?.input_types;
@@ -1879,8 +1892,9 @@ function normalizeModelGroupInput(value: unknown): ModelGroup {
   const input = value as Record<string, unknown>;
   const alias = requireString(input.alias, "alias");
   const modalityRaw = requireString(input.modality, "modality");
-  if (!["text", "image", "video", "audio", "file"].includes(modalityRaw)) {
-    throw invalidRequest("modality 必须是 text、image、video、audio 或 file", "modality");
+  const modality = normalizeModality(modalityRaw);
+  if (!modality) {
+    throw invalidRequest(`modality 必须是 ${MODEL_MODALITIES.join("、")}`, "modality");
   }
 
   const kindRaw = input.kind;
@@ -1935,7 +1949,7 @@ function normalizeModelGroupInput(value: unknown): ModelGroup {
     alias,
     name: optionalBodyString(input.name, "name"),
     description: optionalBodyString(input.description, "description"),
-    modality: modalityRaw as Modality,
+    modality,
     kind,
     status,
     fallback_member_alias: fallback,
@@ -2135,7 +2149,7 @@ function normalizeWatermark(value: unknown): boolean | undefined {
 }
 
 function normalizeImageMode(value: unknown, modality: string): UpstreamModelConfig["image_mode"] {
-  if (modality !== "image") {
+  if (modality !== "image_generation") {
     return undefined;
   }
   if (value === undefined || value === null || value === "") {
@@ -2625,6 +2639,10 @@ function escapeHtml(value: unknown): string {
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#039;");
 }
+
+const MODALITY_OPTIONS_HTML = MODEL_MODALITIES
+  .map((value) => `<option value="${value}">${MODALITY_LABELS[value]}</option>`)
+  .join("");
 
 const ADMIN_APP_HTML = `<!doctype html>
 <html lang="zh-CN" data-theme="light">
@@ -3294,7 +3312,7 @@ const ADMIN_APP_HTML = `<!doctype html>
         <div class="form-grid modal-form">
           <label>模型别名<input id="model-alias" placeholder="留空自动生成：上游标识符/模型名"></label>
           <label>上游模型名<input id="route-provider-model" placeholder="gpt-4o-mini"></label>
-          <label>模态<select id="model-modality"><option value="text">文本</option><option value="image">图片</option><option value="video">视频</option><option value="file">文件</option></select></label>
+          <label>模态<select id="model-modality">${MODALITY_OPTIONS_HTML}</select></label>
           <label>模型类型<select id="model-type"><option value="ai">AI 模型</option><option value="traditional">传统模型</option></select></label>
           <label>思考链分类<select id="model-reasoning-type"><option value="standard">标准模型</option><option value="reasoning">推理模型（有思考链）</option></select></label>
           <div style="grid-column: 1 / -1;">
@@ -3357,7 +3375,7 @@ const ADMIN_APP_HTML = `<!doctype html>
           <label>组别名<input id="group-alias" placeholder="tier:advanced 或自定义组名"></label>
           <label>显示名<input id="group-name" placeholder="高级模型组（可选）"></label>
           <input id="group-kind" type="hidden" value="model_group">
-          <label>模态<select id="group-modality"><option value="text">文本</option><option value="image">图片</option><option value="video">视频</option><option value="file">文件</option></select></label>
+          <label>模态<select id="group-modality">${MODALITY_OPTIONS_HTML}</select></label>
           <label>状态<select id="group-status"><option value="active">启用</option><option value="disabled">停用</option></select></label>
           <label>输入价格<input id="group-input-price" placeholder="例如: 2"></label>
           <label>输出价格<input id="group-output-price" placeholder="例如: 8"></label>
@@ -3422,6 +3440,9 @@ const ADMIN_APP_HTML = `<!doctype html>
     (function () {
       var state = { overview: null, config: null, models: [], selectedModelAlias: null, editingModelAlias: null, modelGroups: [], editingGroupAlias: null, upstreamModelsModalId: null, upstreamModels: [], users: [], apiKeys: [], usage: null, tasks: [] };
       var titles = { dashboard: '仪表盘', upstreams: '上游管理', 'model-groups': '模型组', 'aggregation-groups': '聚合组', users: '用户管理', usage: '模型用量', tasks: '任务管理', config: '配置工具', settings: '站点设置' };
+      var MODALITY_LABELS = ${JSON.stringify(MODALITY_LABELS)};
+      var MEDIA_TYPE_LABELS = ${JSON.stringify(MEDIA_TYPE_LABELS)};
+      var CHAT_MODALITIES = ['llm', 'translation', 'ocr'];
       var statusEl = document.getElementById('status');
       var lastAutoRefreshAt = Date.now();
       var writeInFlight = false;
@@ -3687,8 +3708,8 @@ const ADMIN_APP_HTML = `<!doctype html>
           '<div class="entity-row"><span>模态</span><strong>' + esc(modalityText(model.modality)) + '</strong></div>' +
           '<div class="entity-row"><span>输入类型</span><strong>' + esc(mediaTypesText(model.input_types)) + '</strong></div>' +
           '<div class="entity-row"><span>输出类型</span><strong>' + esc(mediaTypesText(model.output_types)) + '</strong></div>' +
-          (model.modality === 'image' ? '<div class="entity-row"><span>图片模式</span><strong>' + esc(imageModeText(model.image_mode)) + '</strong></div>' : '') +
-          (model.modality === 'image' ? '<div class="entity-row"><span>水印</span><strong>' + (model.watermark === true ? '开启' : model.watermark === false ? '关闭' : '跟随上游默认') + '</strong></div>' : '') +
+          (model.modality === 'image_generation' ? '<div class="entity-row"><span>图片模式</span><strong>' + esc(imageModeText(model.image_mode)) + '</strong></div>' : '') +
+          (model.modality === 'image_generation' ? '<div class="entity-row"><span>水印</span><strong>' + (model.watermark === true ? '开启' : model.watermark === false ? '关闭' : '跟随上游默认') + '</strong></div>' : '') +
           '<div class="entity-row"><span>状态</span><span class="badge ' + statusClass(model.status) + '">' + esc(statusText(model.status)) + '</span></div>' +
           '<div class="entity-row"><span>流式</span><strong>' + (model.supports_stream !== false ? '支持' : '不支持') + '</strong></div>' +
           '<div class="entity-row"><span>输入价格</span><strong>' + priceText(model.input_price, model.price_unit) + '</strong></div>' +
@@ -4011,8 +4032,8 @@ const ADMIN_APP_HTML = `<!doctype html>
         var outputTypes = collectModelMediaTypes('model-output-types');
         if (!inputTypes.length) { setStatus('请至少选择一种输入类型', 'error'); return; }
         if (!outputTypes.length) { setStatus('请至少选择一种输出类型', 'error'); return; }
-        var model = { upstream_id: upstream_id, alias: value('model-alias'), provider_model: value('route-provider-model'), modality: modality, input_types: inputTypes, output_types: outputTypes, model_type: value('model-type'), reasoning_type: value('model-reasoning-type'), supports_stream: modality === 'image' ? false : value('model-stream') === 'true', image_mode: modality === 'image' ? value('model-image-mode') : undefined, watermark: modality === 'image' ? watermarkValue : undefined, status: value('model-status'), priority: Number(value('route-priority') || 1), weight: 100, price: undefined, input_price: value('model-input-price'), output_price: value('model-output-price'), cache_price: value('model-cache-price'), price_unit: value('model-price-unit'), custom_fields: customFields };
-        if (modality === 'image') {
+        var model = { upstream_id: upstream_id, alias: value('model-alias'), provider_model: value('route-provider-model'), modality: modality, input_types: inputTypes, output_types: outputTypes, model_type: value('model-type'), reasoning_type: value('model-reasoning-type'), supports_stream: CHAT_MODALITIES.indexOf(modality) === -1 ? false : value('model-stream') === 'true', image_mode: modality === 'image_generation' ? value('model-image-mode') : undefined, watermark: modality === 'image_generation' ? watermarkValue : undefined, status: value('model-status'), priority: Number(value('route-priority') || 1), weight: 100, price: undefined, input_price: value('model-input-price'), output_price: value('model-output-price'), cache_price: value('model-cache-price'), price_unit: value('model-price-unit'), custom_fields: customFields };
+        if (modality === 'image_generation') {
           var imageSizes = collectImageSizes();
           if (imageSizes.length > 0) {
             model.supported_image_sizes = imageSizes;
@@ -4056,7 +4077,7 @@ const ADMIN_APP_HTML = `<!doctype html>
             '<div class="actions"><button class="secondary compact" data-group-edit="' + esc(group.alias) + '">编辑</button>' +
             '<button class="danger compact" data-group-delete="' + esc(group.alias) + '">删除</button></div></header>' +
             '<div class="meta-row">' +
-              '<span class="badge">' + esc(group.modality) + '</span>' +
+              '<span class="badge">' + esc(modalityText(group.modality)) + '</span>' +
               '<span class="badge ' + (group.status === 'active' ? 'ok' : 'muted') + '">' + (group.status === 'active' ? '启用' : '停用') + '</span>' +
               '<span class="muted-label">价格 ' + priceTripletText(group.input_price, group.output_price, group.cache_price, group.price_unit) + '</span>' +
               '<span class="muted-label">成员 ' + group.members_count + ' · ' + fallbackText + '</span>' +
@@ -4072,7 +4093,7 @@ const ADMIN_APP_HTML = `<!doctype html>
         document.getElementById('group-alias').disabled = false;
         document.getElementById('group-name').value = '';
         document.getElementById('group-kind').value = defaultKind || 'model_group';
-        document.getElementById('group-modality').value = 'text';
+        document.getElementById('group-modality').value = 'llm';
         document.getElementById('group-status').value = 'active';
         document.getElementById('group-input-price').value = '';
         document.getElementById('group-output-price').value = '';
@@ -4470,26 +4491,36 @@ const ADMIN_APP_HTML = `<!doctype html>
       }
 
       function defaultInputTypesForModality(modality, imageMode) {
-        if (modality === 'image') return (imageMode === 'image-to-image' || imageMode === 'both') ? ['text', 'image'] : ['text'];
-        if (modality === 'video') return ['text'];
-        return [modality || 'text'];
+        if (modality === 'image_generation') return (imageMode === 'image-to-image' || imageMode === 'both') ? ['text', 'image'] : ['text'];
+        if (modality === 'ocr') return ['image'];
+        if (modality === 'asr') return ['audio'];
+        if (modality === 'file') return ['file'];
+        return ['text'];
+      }
+
+      function defaultOutputTypesForModality(modality) {
+        if (modality === 'image_generation') return ['image'];
+        if (modality === 'video_generation') return ['video'];
+        if (modality === 'music_generation' || modality === 'tts') return ['audio'];
+        if (modality === 'file') return ['file'];
+        return ['text'];
       }
 
       function applyDefaultMediaTypeChecks(modality, imageMode) {
         setModelMediaTypeChecks('model-input-types', defaultInputTypesForModality(modality, imageMode));
-        setModelMediaTypeChecks('model-output-types', [modality || 'text']);
+        setModelMediaTypeChecks('model-output-types', defaultOutputTypesForModality(modality));
       }
 
       function resetModelForm() {
         state.editingModelAlias = null;
         document.getElementById('model-alias').value = '';
         document.getElementById('route-provider-model').value = '';
-        document.getElementById('model-modality').value = 'text';
-        applyDefaultMediaTypeChecks('text', 'text-to-image');
+        document.getElementById('model-modality').value = 'llm';
+        applyDefaultMediaTypeChecks('llm', 'text-to-image');
         document.getElementById('model-type').value = 'ai';
-        toggleImageModeField('text');
-        toggleImageSizesSection('text');
-        toggleStreamField('text');
+        toggleImageModeField('llm');
+        toggleImageSizesSection('llm');
+        toggleStreamField('llm');
         document.getElementById('model-image-mode').value = 'text-to-image';
         document.getElementById('model-watermark').value = 'false';
         document.getElementById('model-status').value = 'active';
@@ -4507,7 +4538,7 @@ const ADMIN_APP_HTML = `<!doctype html>
 
       function toggleImageSizesSection(modality) {
         var section = document.getElementById('image-sizes-section');
-        if (section) section.style.display = modality === 'image' ? '' : 'none';
+        if (section) section.style.display = modality === 'image_generation' ? '' : 'none';
       }
 
       function appendImageSizeRow(preset) {
@@ -4738,7 +4769,7 @@ const ADMIN_APP_HTML = `<!doctype html>
         if (cancel && confirm('确定取消任务？')) { runWrite(cancel, async function () { await api('/admin/api/tasks/' + encodeURIComponent(cancel.getAttribute('data-task-cancel')) + '/cancel', { method: 'POST' }); await loadTasks(); }); }
       }
 
-      function fillModelEditor(alias, editing) { var model = state.models.find(function (item) { return item.alias === alias; }); if (!model) return; state.editingModelAlias = editing ? alias : null; var route = model.routes && model.routes[0] ? model.routes[0] : {}; document.getElementById('model-json').value = JSON.stringify(toModelInput(model), null, 2); document.getElementById('model-alias').value = model.alias; document.getElementById('model-modality').value = model.modality; document.getElementById('model-type').value = model.model_type || 'ai'; document.getElementById('model-reasoning-type').value = model.reasoning_type || 'standard'; setModelMediaTypeChecks('model-input-types', Array.isArray(model.input_types) && model.input_types.length ? model.input_types : defaultInputTypesForModality(model.modality, model.image_mode)); setModelMediaTypeChecks('model-output-types', Array.isArray(model.output_types) && model.output_types.length ? model.output_types : [model.modality || 'text']); toggleImageModeField(model.modality); toggleImageSizesSection(model.modality); toggleStreamField(model.modality); document.getElementById('model-image-mode').value = model.image_mode || 'text-to-image'; document.getElementById('model-watermark').value = model.watermark === true ? 'true' : model.watermark === false ? 'false' : ''; document.getElementById('model-status').value = model.status; document.getElementById('model-stream').value = String(model.supports_stream !== false); var select = document.getElementById('model-upstream-select'); if (select.options.length > 1) { select.value = route.upstream_id || ''; } document.getElementById('route-provider-model').value = route.provider_model || ''; document.getElementById('route-priority').value = route.priority || 1; document.getElementById('model-input-price').value = model.input_price || ''; document.getElementById('model-output-price').value = model.output_price || ''; document.getElementById('model-cache-price').value = model.cache_price || ''; document.getElementById('model-price-unit').value = model.price_unit || 'per_1m_tokens'; document.getElementById('model-custom-fields').value = model.custom_fields ? JSON.stringify(model.custom_fields, null, 2) : ''; document.getElementById('image-sizes-list').innerHTML = ''; if (model.modality === 'image' && model.supported_image_sizes) { model.supported_image_sizes.forEach(function (preset) { appendImageSizeRow(preset); }); } }
+      function fillModelEditor(alias, editing) { var model = state.models.find(function (item) { return item.alias === alias; }); if (!model) return; state.editingModelAlias = editing ? alias : null; var route = model.routes && model.routes[0] ? model.routes[0] : {}; document.getElementById('model-json').value = JSON.stringify(toModelInput(model), null, 2); document.getElementById('model-alias').value = model.alias; document.getElementById('model-modality').value = model.modality; document.getElementById('model-type').value = model.model_type || 'ai'; document.getElementById('model-reasoning-type').value = model.reasoning_type || 'standard'; setModelMediaTypeChecks('model-input-types', Array.isArray(model.input_types) && model.input_types.length ? model.input_types : defaultInputTypesForModality(model.modality, model.image_mode)); setModelMediaTypeChecks('model-output-types', Array.isArray(model.output_types) && model.output_types.length ? model.output_types : defaultOutputTypesForModality(model.modality)); toggleImageModeField(model.modality); toggleImageSizesSection(model.modality); toggleStreamField(model.modality); document.getElementById('model-image-mode').value = model.image_mode || 'text-to-image'; document.getElementById('model-watermark').value = model.watermark === true ? 'true' : model.watermark === false ? 'false' : ''; document.getElementById('model-status').value = model.status; document.getElementById('model-stream').value = String(model.supports_stream !== false); var select = document.getElementById('model-upstream-select'); if (select.options.length > 1) { select.value = route.upstream_id || ''; } document.getElementById('route-provider-model').value = route.provider_model || ''; document.getElementById('route-priority').value = route.priority || 1; document.getElementById('model-input-price').value = model.input_price || ''; document.getElementById('model-output-price').value = model.output_price || ''; document.getElementById('model-cache-price').value = model.cache_price || ''; document.getElementById('model-price-unit').value = model.price_unit || 'per_1m_tokens'; document.getElementById('model-custom-fields').value = model.custom_fields ? JSON.stringify(model.custom_fields, null, 2) : ''; document.getElementById('image-sizes-list').innerHTML = ''; if (model.modality === 'image_generation' && model.supported_image_sizes) { model.supported_image_sizes.forEach(function (preset) { appendImageSizeRow(preset); }); } }
       function viewModel(alias) { state.selectedModelAlias = alias; renderModelDetail(); showSection('config'); setStatus('正在查看模型：' + alias + '（模型详情见「配置工具」）', 'ok'); }
       function toModelInput(model) { var route = model.routes && model.routes[0] ? model.routes[0] : {}; return { original_alias: model.alias, upstream_id: route.upstream_id, alias: model.alias, provider_model: route.provider_model, modality: model.modality, input_types: model.input_types || [], output_types: model.output_types || [], model_type: model.model_type || 'ai', reasoning_type: model.reasoning_type || 'standard', supports_stream: model.supports_stream, image_mode: model.image_mode || null, supported_image_sizes: model.supported_image_sizes || null, watermark: model.watermark ?? null, status: model.status, priority: route.priority, weight: route.weight, input_price: model.input_price || '', output_price: model.output_price || '', cache_price: model.cache_price || '', price_unit: model.price_unit || '', custom_fields: model.custom_fields || null, upstream_meta: model.upstream_meta || null }; }
       function fillUpstreamEditor(id) {
@@ -4885,7 +4916,7 @@ const ADMIN_APP_HTML = `<!doctype html>
           setStatus('添加失败：' + (error.message || String(error)), 'error');
         }
       }
-      function renderUpstreamDetail(upstream, raw) { var providers = (state.overview && state.overview.providers) || []; var plugin = findProvider(providers, upstream.plugin_id); var models = (raw && raw.models) || upstream.models || []; var modelRows = models.length ? models.map(function (model) { return '<tr><td><code>' + esc(model.alias) + '</code></td><td><code>' + esc(model.provider_model) + '</code>' + (model.upstream_meta && model.upstream_meta.name ? '<div class="muted" style="font-size:12px;">' + esc(model.upstream_meta.name) + '</div>' : '') + '</td><td>' + esc(modalityText(model.modality)) + '</td><td>' + (model.modality === 'image' ? esc(imageModeText(model.image_mode)) : '-') + '</td><td><span class="badge ' + statusClass(model.status || 'active') + '">' + esc(statusText(model.status || 'active')) + '</span></td><td>' + (model.supports_stream !== false ? '支持' : '不支持') + '</td><td>' + esc(model.priority == null ? '未设置' : model.priority) + '</td><td>' + esc(model.weight == null ? '未设置' : model.weight) + '</td><td>' + priceTripletText(model.input_price, model.output_price, model.cache_price, model.price_unit) + '</td><td><div class="actions" style="gap:4px;"><button type="button" class="secondary compact" data-model-view="' + esc(model.alias) + '">查看</button><button type="button" class="secondary compact" data-model-edit="' + esc(model.alias) + '">编辑</button><button type="button" class="danger compact" data-model-delete="' + esc(model.alias) + '">删除</button></div></td></tr>'; }).join('') : '<tr><td colspan="10" class="empty">暂无模型。</td></tr>'; var credentials = upstream.credentials || []; var credRows = credentials.length ? credentials.map(function (cred) { var limits = Array.isArray(cred.limits) ? cred.limits : []; var limitText = limits.length ? limits.map(function (l) { return windowText(l.window) + '：' + (l.max_requests == null ? '∞ req' : (l.max_requests + ' req')) + ' / ' + (l.max_tokens == null ? '∞ tok' : (l.max_tokens + ' tok')); }).join('；') : '无限制'; return '<tr><td><code>' + esc(cred.id) + '</code>' + (cred.label ? '<br><span class="muted">' + esc(cred.label) + '</span>' : '') + '</td><td><code>' + esc(cred.credential_id || '未配置') + '</code><br><span class="badge ' + (cred.credential_configured ? 'ok' : 'danger') + '">' + (cred.credential_configured ? '已配置' : '缺少') + '</span></td><td>' + esc(cred.weight == null ? 1 : cred.weight) + '</td><td><span class="badge ' + statusClass(cred.status || 'active') + '">' + esc(statusText(cred.status || 'active')) + '</span></td><td style="font-size:12px;">' + esc(limitText) + '</td></tr>'; }).join('') : '<tr><td colspan="5" class="empty">未配置多凭证池，使用上方默认 API Key。</td></tr>'; return '<div class="entity-meta">' +
+      function renderUpstreamDetail(upstream, raw) { var providers = (state.overview && state.overview.providers) || []; var plugin = findProvider(providers, upstream.plugin_id); var models = (raw && raw.models) || upstream.models || []; var modelRows = models.length ? models.map(function (model) { return '<tr><td><code>' + esc(model.alias) + '</code></td><td><code>' + esc(model.provider_model) + '</code>' + (model.upstream_meta && model.upstream_meta.name ? '<div class="muted" style="font-size:12px;">' + esc(model.upstream_meta.name) + '</div>' : '') + '</td><td>' + esc(modalityText(model.modality)) + '</td><td>' + (model.modality === 'image_generation' ? esc(imageModeText(model.image_mode)) : '-') + '</td><td><span class="badge ' + statusClass(model.status || 'active') + '">' + esc(statusText(model.status || 'active')) + '</span></td><td>' + (model.supports_stream !== false ? '支持' : '不支持') + '</td><td>' + esc(model.priority == null ? '未设置' : model.priority) + '</td><td>' + esc(model.weight == null ? '未设置' : model.weight) + '</td><td>' + priceTripletText(model.input_price, model.output_price, model.cache_price, model.price_unit) + '</td><td><div class="actions" style="gap:4px;"><button type="button" class="secondary compact" data-model-view="' + esc(model.alias) + '">查看</button><button type="button" class="secondary compact" data-model-edit="' + esc(model.alias) + '">编辑</button><button type="button" class="danger compact" data-model-delete="' + esc(model.alias) + '">删除</button></div></td></tr>'; }).join('') : '<tr><td colspan="10" class="empty">暂无模型。</td></tr>'; var credentials = upstream.credentials || []; var credRows = credentials.length ? credentials.map(function (cred) { var limits = Array.isArray(cred.limits) ? cred.limits : []; var limitText = limits.length ? limits.map(function (l) { return windowText(l.window) + '：' + (l.max_requests == null ? '∞ req' : (l.max_requests + ' req')) + ' / ' + (l.max_tokens == null ? '∞ tok' : (l.max_tokens + ' tok')); }).join('；') : '无限制'; return '<tr><td><code>' + esc(cred.id) + '</code>' + (cred.label ? '<br><span class="muted">' + esc(cred.label) + '</span>' : '') + '</td><td><code>' + esc(cred.credential_id || '未配置') + '</code><br><span class="badge ' + (cred.credential_configured ? 'ok' : 'danger') + '">' + (cred.credential_configured ? '已配置' : '缺少') + '</span></td><td>' + esc(cred.weight == null ? 1 : cred.weight) + '</td><td><span class="badge ' + statusClass(cred.status || 'active') + '">' + esc(statusText(cred.status || 'active')) + '</span></td><td style="font-size:12px;">' + esc(limitText) + '</td></tr>'; }).join('') : '<tr><td colspan="5" class="empty">未配置多凭证池，使用上方默认 API Key。</td></tr>'; return '<div class="entity-meta">' +
           '<div class="entity-row"><span>ID</span><code>' + esc(upstream.id) + '</code></div>' +
           '<div class="entity-row"><span>名称</span><strong>' + esc(upstream.name || upstream.id) + '</strong></div>' +
           '<div class="entity-row"><span>类型</span><strong>' + esc(plugin ? plugin.name : upstream.plugin_id) + '</strong></div>' +
@@ -5026,13 +5057,13 @@ const ADMIN_APP_HTML = `<!doctype html>
       }
       function modelTypeText(value) { if (value === 'ai') return 'AI 模型'; if (value === 'traditional') return '传统模型'; return value || 'AI 模型'; }
       function reasoningTypeText(value) { if (value === 'reasoning') return '推理模型（有思考链）'; return '标准模型'; }
-      function modalityText(value) { if (value === 'text') return '文本'; if (value === 'image') return '图片'; if (value === 'video') return '视频'; if (value === 'file') return '文件'; if (value === 'vision') return '视觉'; if (value === 'audio') return '音频'; return value; }
-      function mediaTypesText(values) { return Array.isArray(values) && values.length ? values.map(modalityText).join(' / ') : '未配置'; }
+      function modalityText(value) { return MODALITY_LABELS[value] || (value === 'vision' ? '视觉' : value); }
+      function mediaTypesText(values) { return Array.isArray(values) && values.length ? values.map(function (value) { return MEDIA_TYPE_LABELS[value] || value; }).join(' / ') : '未配置'; }
       function imageModeText(value) { if (value === 'text-to-image') return '文生图'; if (value === 'image-to-image') return '图生图'; if (value === 'both') return '文生图 + 图生图'; return value || '未设置'; }
-      function toggleImageModeField(modality) { var isImage = modality === 'image'; var row = document.getElementById('model-image-mode'); if (row) { var label = row.closest('label'); if (label) label.style.display = isImage ? '' : 'none'; } var wm = document.getElementById('model-watermark-field'); if (wm) wm.style.display = isImage ? '' : 'none'; }
-      function toggleStreamField(modality) { var row = document.getElementById('model-stream'); if (!row) return; var label = row.closest('label'); if (!label) return; label.style.display = modality === 'image' ? 'none' : ''; }
+      function toggleImageModeField(modality) { var isImage = modality === 'image_generation'; var row = document.getElementById('model-image-mode'); if (row) { var label = row.closest('label'); if (label) label.style.display = isImage ? '' : 'none'; } var wm = document.getElementById('model-watermark-field'); if (wm) wm.style.display = isImage ? '' : 'none'; }
+      function toggleStreamField(modality) { var row = document.getElementById('model-stream'); if (!row) return; var label = row.closest('label'); if (!label) return; label.style.display = CHAT_MODALITIES.indexOf(modality) !== -1 ? '' : 'none'; }
       function roleText(value) { if (value === 'owner') return '所有者'; if (value === 'admin') return '管理员'; if (value === 'member') return '成员'; return value; }
-      function taskTypeText(value) { if (value === 'chat' || value === 'chat.completions') return '聊天补全'; if (value === 'responses') return '响应生成'; if (value === 'image' || value === 'image_generation' || value === 'image.generation' || value === 'image.generations' || value === 'images.generations') return '图片生成'; if (value === 'video' || value === 'video_generation' || value === 'video.generation' || value === 'video.generations' || value === 'videos.generations') return '视频生成'; if (value === 'speech' || value === 'audio.speech') return '语音合成'; if (value === 'transcriptions' || value === 'audio.transcriptions') return '语音转写'; if (value === 'translations' || value === 'audio.translations') return '语音翻译'; if (value === 'file' || value === 'file.processing') return '文件处理'; if (value === 'embeddings') return '向量嵌入'; return value ? '未知类型：' + value : '未知类型'; }
+      function taskTypeText(value) { if (value === 'chat' || value === 'chat.completions') return '聊天补全'; if (value === 'responses') return '响应生成'; if (value === 'image' || value === 'image_generation' || value === 'image.generation' || value === 'image.generations' || value === 'images.generations') return '图片生成'; if (value === 'video' || value === 'video_generation' || value === 'video.generation' || value === 'video.generations' || value === 'videos.generations') return '视频生成'; if (value === 'music' || value === 'music_generation') return '音乐生成'; if (value === 'speech' || value === 'audio.speech' || value === 'tts') return '语音合成'; if (value === 'transcriptions' || value === 'audio.transcriptions' || value === 'asr') return '语音转写'; if (value === 'translations' || value === 'audio.translations') return '语音翻译'; if (value === 'file' || value === 'file.processing') return '文件处理'; if (value === 'embeddings' || value === 'embedding') return '向量嵌入'; return value ? '未知类型：' + value : '未知类型'; }
       function statusText(status) { if (status === 'active') return '启用'; if (status === 'degraded') return '降级'; if (status === 'hidden') return '隐藏'; if (status === 'disabled') return '停用'; if (status === 'queued') return '排队中'; if (status === 'running') return '运行中'; if (status === 'succeeded') return '成功'; if (status === 'failed') return '失败'; if (status === 'canceled') return '已取消'; if (status === 'expired') return '已过期'; if (status === 'ok') return '正常'; if (status === 'warning') return '警告'; if (status === 'error') return '异常'; return status; }
       function statusClass(status) { if (status === 'active' || status === 'succeeded' || status === 'running' || status === 'ok') return 'ok'; if (status === 'queued' || status === 'hidden' || status === 'degraded' || status === 'warning') return 'warn'; if (status === 'disabled' || status === 'failed' || status === 'canceled' || status === 'expired' || status === 'error') return 'danger'; return ''; }
       function providerStatusText(status) { if (status === null || status === undefined || status === '') return '-'; var normalized = String(status).trim().toLowerCase().replace(/[\\s-]+/g, '_'); var text = statusText(normalized); if (text !== normalized) return text; var map = { new: '新建', created: '已创建', accepted: '已接收', submitted: '已提交', scheduled: '已调度', waiting: '等待中', wait: '等待中', pending_review: '等待审核', queue: '排队中', queued: '排队中', pending: '等待中', starting: '启动中', started: '已启动', init: '初始化中', initializing: '初始化中', in_progress: '进行中', processing: '处理中', process: '处理中', generating: '生成中', rendering: '渲染中', uploading: '上传中', storing: '存储中', delivering: '投递中', retry: '重试中', retrying: '重试中', done: '已完成', finished: '已完成', finish: '已完成', completed: '已完成', complete: '已完成', success: '成功', successful: '成功', failure: '失败', failed: '失败', error: '错误', errored: '错误', http_error: 'HTTP 错误', request_error: '请求错误', api_error: '接口错误', upstream_error: '上游错误', bad_request: '请求参数错误', invalid: '无效', unauthorized: '未授权', forbidden: '禁止访问', not_found: '未找到', rate_limited: '已限流', throttled: '已限流', internal_error: '内部错误', server_error: '服务端错误', service_unavailable: '服务不可用', rejected: '已拒绝', blocked: '已阻塞', denied: '已拒绝', cancelled: '已取消', canceled: '已取消', cancel: '已取消', canceling: '取消中', cancelling: '取消中', timeout: '超时', timed_out: '已超时', timeouted: '已超时', expired: '已过期', ok: '正常', warning: '警告', degraded: '降级' }; return map[normalized] || '未知状态：' + status; }

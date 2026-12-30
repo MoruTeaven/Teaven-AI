@@ -81,7 +81,7 @@ OPENAI_COMPATIBLE_API_KEY=sk-replace-me
         {
           "alias": "gpt-4o-mini",
           "provider_model": "gpt-4o-mini",
-          "modality": "text",
+          "modality": "llm",
           "supports_stream": true,
           "priority": 1,
           "weight": 100,
@@ -100,7 +100,7 @@ OPENAI_COMPATIBLE_API_KEY=sk-replace-me
         {
           "alias": "fast-chat",
           "provider_model": "Qwen/Qwen2.5-72B-Instruct",
-          "modality": "text",
+          "modality": "llm",
           "supports_stream": true,
           "priority": 1,
           "weight": 100,
@@ -122,7 +122,7 @@ OPENAI_COMPATIBLE_API_KEY=sk-replace-me
         {
           "alias": "private-chat",
           "provider_model": "chat-prod",
-          "modality": "text",
+          "modality": "llm",
           "supports_stream": false,
           "priority": 1,
           "weight": 100,
@@ -164,7 +164,7 @@ OPENAI_COMPATIBLE_API_KEY=sk-replace-me
         {
           "alias": "gpt-4o-mini",
           "provider_model": "gpt-4o-mini",
-          "modality": "text",
+          "modality": "llm",
           "supports_stream": true,
           "priority": 1,
           "weight": 100,
@@ -231,7 +231,7 @@ https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1/chat/completion
         {
           "alias": "cf-llama-3.1-8b",
           "provider_model": "@cf/meta/llama-3.1-8b-instruct",
-          "modality": "text",
+          "modality": "llm",
           "supports_stream": true,
           "priority": 1,
           "weight": 100,
@@ -287,7 +287,7 @@ PROVIDER_SECRET_ALLOWLIST=OPENAI_COMPATIBLE_API_KEY,CLOUDFLARE_API_TOKEN
         {
           "alias": "deep-chat",
           "provider_model": "deepseek-ai/DeepSeek-V3",
-          "modality": "text",
+          "modality": "llm",
           "custom_fields": { "enable_thinking": true },
           "status": "active"
         }
@@ -341,9 +341,9 @@ PROVIDER_SECRET_ALLOWLIST=OPENAI_COMPATIBLE_API_KEY,CLOUDFLARE_API_TOKEN
 | `models` | upstream | 添加到该上游实例下的模型条目数组。 |
 | `alias` | upstream model | 对用户暴露的模型名。 |
 | `provider_model` | upstream model | 上游真实模型名。 |
-| `modality` | upstream model | 模态：`text`、`image`、`audio`、`video`、`file`。 |
-| `input_types` | upstream model | 模型可接受的输入类型（多选）：`text`、`image`、`audio`、`video`、`file`。未配置时按 `modality` 推断：文本→文本；图片→文生图为文本、图生图补充图片；视频→文本；音频/文件→对应模态。 |
-| `output_types` | upstream model | 模型可产出的输出类型（多选）：`text`、`image`、`audio`、`video`、`file`。未配置时与 `modality` 一致。 |
+| `modality` | upstream model | 模型能力模态：`llm`、`embedding`（嵌入/向量）、`translation`、`ocr`、`image_generation`、`video_generation`、`music_generation`、`asr`、`tts`、`file`。旧版 `text`/`image`/`video`/`audio` 读取时自动归一为新模态（`audio` 按输入/输出类型推断为 `asr` 或 `tts`）。 |
+| `input_types` | upstream model | 模型可接受的媒体输入类型（多选）：`text`、`image`、`audio`、`video`、`file`。未配置时按 `modality` 推断：LLM/翻译/音乐生成/TTS/嵌入→文本；图片生成→文生图为文本、图生图补充图片；OCR→图片；视频生成→文本；ASR→音频；文件处理→文件。 |
+| `output_types` | upstream model | 模型可产出的媒体输出类型（多选）：`text`、`image`、`audio`、`video`、`file`。未配置时按 `modality` 推断：LLM/翻译/OCR/ASR/嵌入→文本；图片生成→图片；视频生成→视频；音乐生成/TTS→音频；文件处理→文件。 |
 | `reasoning_type` | upstream model | 思考链分类：`standard`（默认，不输出思考链）或 `reasoning`（推理模型，输出思考链）。 |
 | `supports_stream` | upstream model | 是否允许 `stream: true`。 |
 | `priority` | upstream model | 同一别名跨多个上游时的优先级。 |
@@ -374,7 +374,7 @@ PROVIDER_SECRET_ALLOWLIST=OPENAI_COMPATIBLE_API_KEY,CLOUDFLARE_API_TOKEN
         {
           "alias": "fast-chat",
           "provider_model": "gpt-4o-mini",
-          "modality": "text",
+          "modality": "llm",
           "supports_stream": true,
           "priority": 1,
           "weight": 100,
@@ -479,7 +479,7 @@ PROVIDER_SECRET_ALLOWLIST=OPENAI_COMPATIBLE_API_KEY,CLOUDFLARE_API_TOKEN
         {
           "alias": "fast-chat",
           "provider_model": "gpt-4o-mini",
-          "modality": "text",
+          "modality": "llm",
           "status": "active"
         }
       ]
@@ -531,7 +531,7 @@ PROVIDER_SECRET_ALLOWLIST=OPENAI_COMPATIBLE_API_KEY,CLOUDFLARE_API_TOKEN
       "alias": "tier:advanced",
       "name": "高级模型组",
       "kind": "model_group",
-      "modality": "text",
+      "modality": "llm",
       "status": "active",
       "input_price": "0.5",
       "output_price": "2",
@@ -649,7 +649,7 @@ CF 部署已改为手动触发（`.github/workflows/deploy.yml` 的 `workflow_di
         {
           "alias": "Qwen-Image",
           "provider_model": "Qwen-Image",
-          "modality": "image",
+          "modality": "image_generation",
           "supports_async": true,
           "priority": 1,
           "weight": 100,
@@ -704,7 +704,7 @@ curl -X POST http://localhost:8787/v1/async/images/generations \
 ### 支持的模型属性
 
 - `supports_async`：标记该模型是否支持异步模式（必须为 `true`）。
-- `modality`：模式必须为 `image`。
+- `modality`：模式必须为 `image_generation`。
 - 其他属性与同步接口相同。
 
 ### 关键字段说明
@@ -712,7 +712,7 @@ curl -X POST http://localhost:8787/v1/async/images/generations \
 | 字段 | 含义 | 示例 |
 | --- | --- | --- |
 | `supports_async` | 模型是否支持异步执行 | `true` |
-| `modality` | 模型模式，图像生成应为 `image` | `"image"` |
+| `modality` | 模型能力模态，图像生成应为 `image_generation` | `"image_generation"` |
 | `plugin_id` | 提供者插件 ID | `"moark-async"` |
 | `base_url` | 模力方舟 API Base URL | `"https://ai.gitee.com/api/v1"` |
 | `credential_id` | API 凭证配置引用 | `"env:MOARK_API_KEY"` |
@@ -761,7 +761,7 @@ MODELSCOPE_API_KEY=your-modelscope-access-token
         {
           "alias": "Qwen3.5-35B-A3B",
           "provider_model": "Qwen/Qwen3.5-35B-A3B",
-          "modality": "text",
+          "modality": "llm",
           "supports_stream": true,
           "priority": 1,
           "weight": 100,
@@ -770,7 +770,7 @@ MODELSCOPE_API_KEY=your-modelscope-access-token
         {
           "alias": "Qwen-Image",
           "provider_model": "Qwen/Qwen-Image",
-          "modality": "image",
+          "modality": "image_generation",
           "image_mode": "text-to-image",
           "priority": 1,
           "weight": 100,
@@ -779,7 +779,7 @@ MODELSCOPE_API_KEY=your-modelscope-access-token
         {
           "alias": "Qwen-Image-Edit",
           "provider_model": "Qwen/Qwen-Image-Edit",
-          "modality": "image",
+          "modality": "image_generation",
           "image_mode": "both",
           "priority": 1,
           "weight": 100,

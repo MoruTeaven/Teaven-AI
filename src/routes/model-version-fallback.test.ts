@@ -56,17 +56,17 @@ const CONFIG: GatewayConfig = {
       credential_id: "env:TEST_KEY",
       status: "active",
       models: [
-        { alias: "gpt-6.1-astra", provider_model: "gpt-6.1-astra", modality: "text", status: "active" },
-        { alias: "gpt-6.2-astra", provider_model: "gpt-6.2-astra", modality: "text", status: "active" },
-        { alias: "gpt-6.3-astra", provider_model: "gpt-6.3-astra", modality: "text", status: "active" },
-        { alias: "gpt-6.3-nova", provider_model: "gpt-6.3-nova", modality: "text", status: "active" }
+        { alias: "gpt-6.1-astra", provider_model: "gpt-6.1-astra", modality: "llm", status: "active" },
+        { alias: "gpt-6.2-astra", provider_model: "gpt-6.2-astra", modality: "llm", status: "active" },
+        { alias: "gpt-6.3-astra", provider_model: "gpt-6.3-astra", modality: "llm", status: "active" },
+        { alias: "gpt-6.3-nova", provider_model: "gpt-6.3-nova", modality: "llm", status: "active" }
       ]
     }
   ],
   model_groups: [
     {
       alias: "tier:std",
-      modality: "text",
+      modality: "llm",
       members: [{ alias: "gpt-6.1-astra" }]
     }
   ]

@@ -46,7 +46,7 @@ export async function handleEmbeddings(
 
   return runOpenAIPassthrough(request, env, auth, requestId, record, {
     endpoint: "/v1/embeddings",
-    modality: "text",
+    modality: "embedding",
     capability: "embeddings",
     buildRequest: (body) => {
       const providerParams = body.provider_params;

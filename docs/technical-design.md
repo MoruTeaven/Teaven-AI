@@ -233,7 +233,7 @@ GET /v1/models
       "owned_by": "teaven",
       "is_group": true,
       "kind": "model_group",
-      "modality": "text",
+      "modality": "llm",
       "input_price": "0.5",
       "output_price": "2",
       "cache_price": "0.25",
@@ -286,7 +286,7 @@ GET /v1/aggregation-groups
 - 响应 `model` 与实际命中的实体一致（模型组与裸模型同等待遇）：直接调用模型组或聚合组命中模型组时返回模型组别名；直接调用裸模型或聚合组命中裸模型时返回具体模型名（`上游标识符/上游模型名`）；聚合组自身别名永不返回。
 - 公开调用接受裸模型、模型组或聚合组别名；都不存在时返回 `model_not_found`。若管理后台开启了「模型版本回退路由」，则先在同一套模型（别名除版本号外完全一致）的其它版本中按设置挑选一个再执行，规则见 §14.2。
 - 聚合组可聚合裸模型或模型组（不能嵌套聚合组）；模型组的成员必须是裸模型。
-- 模型按 modality 匹配：`embeddings` 接受 text 模型；`audio/*` 接受 audio 模型；`images/edits`、`images/variations` 接受 image 模型。
+- 模型按 modality 匹配：`chat/completions` 接受 `llm`/`translation`/`ocr` 模型；`embeddings` 接受 `embedding` 模型；`audio/transcriptions` 接受 `asr` 模型；`audio/translations` 接受 `asr`/`translation` 模型；`audio/speech` 接受 `tts` 模型；图片生成相关端点接受 `image_generation` 模型。
 - 上游协议差异（multipart 字段名、参数别名）收敛在 Provider Adapter，与 chat completions 同一原则。
 - 用量统一记入 usage_records（endpoint 字段区分端点），凭证配额计数照常累加。
 
@@ -561,7 +561,7 @@ Manifest 示例：
     {
       "alias": "deepseek-chat",
       "provider_model": "deepseek-ai/DeepSeek-V3",
-      "modality": "text"
+      "modality": "llm"
     }
   ]
 }
@@ -703,7 +703,7 @@ Remote Plugin 必须遵循同一输入输出协议，并由平台做超时、重
         {
           "alias": "deepseek-chat",
           "provider_model": "deepseek-ai/DeepSeek-V3",
-          "modality": "text",
+          "modality": "llm",
           "supports_stream": true,
           "weight": 100,
           "priority": 1
@@ -723,7 +723,7 @@ Remote Plugin 必须遵循同一输入输出协议，并由平台做超时、重
         {
           "alias": "image-basic",
           "provider_model": "image-generation-v1",
-          "modality": "image",
+          "modality": "image_generation",
           "supports_stream": false,
           "priority": 1,
           "weight": 100
@@ -847,7 +847,7 @@ Remote Plugin 必须遵循同一输入输出协议，并由平台做超时、重
 | --- | --- |
 | id | 模型别名 ID。 |
 | alias | 对外模型名。 |
-| modality | text、image、video、file。 |
+| modality | 模型能力模态：llm、embedding、translation、ocr、image_generation、video_generation、music_generation、asr、tts、file。 |
 | supports_stream | 是否支持流式。 |
 | status | active、hidden、disabled。 |
 
@@ -860,7 +860,7 @@ Remote Plugin 必须遵循同一输入输出协议，并由平台做超时、重
 | organization_id | 可选，组织级覆盖。 |
 | upstream_id | 上游实例 ID。 |
 | provider_model | 上游真实模型名。 |
-| modality | text、image、video、file。 |
+| modality | 模型能力模态：llm、embedding、translation、ocr、image_generation、video_generation、music_generation、asr、tts、file。 |
 | supports_stream | 是否支持流式。 |
 | priority | 优先级。 |
 | weight | 权重。 |
@@ -1110,7 +1110,7 @@ Remote Plugin 必须遵循同一输入输出协议，并由平台做超时、重
         {
           "alias": "deepseek-chat",
           "provider_model": "deepseek-ai/DeepSeek-V3",
-          "modality": "text",
+          "modality": "llm",
           "supports_stream": true,
           "priority": 1,
           "weight": 100
@@ -1135,7 +1135,7 @@ Remote Plugin 必须遵循同一输入输出协议，并由平台做超时、重
       "alias": "tier:advanced",
       "name": "高级模型组",
       "level": "advanced",
-      "modality": "text",
+      "modality": "llm",
       "status": "active",
       "fallback_member_alias": "deepseek-chat",
       "members": [

@@ -20,24 +20,51 @@ export function unionModelMediaTypes(...lists: Array<readonly ModelMediaType[] |
 
 /**
  * 未显式配置 input_types 时的默认输入类型：
- * - 文本：text
- * - 图片：默认 text（文生图）；图生图模式补充 image
- * - 视频：text
- * - 音频 / 文件：沿用对应模态
+ * - LLM / 翻译 / 音乐生成 / TTS / 嵌入：text
+ * - 图片生成：默认 text（文生图）；图生图模式补充 image
+ * - OCR：image
+ * - 视频生成：text
+ * - ASR：audio
+ * - 文件处理：file
  */
 export function defaultModelInputTypes(modality: Modality, imageMode?: ImageGenerationMode): ModelMediaType[] {
-  if (modality === "image") {
+  if (modality === "image_generation") {
     return imageMode === "image-to-image" || imageMode === "both" ? ["text", "image"] : ["text"];
   }
-  if (modality === "video") {
+  if (modality === "video_generation") {
     return ["text"];
   }
-  return [modality];
+  if (modality === "ocr") {
+    return ["image"];
+  }
+  if (modality === "asr") {
+    return ["audio"];
+  }
+  if (modality === "file") {
+    return ["file"];
+  }
+  return ["text"];
 }
 
-/** 未显式配置 output_types 时的默认输出类型：与 modality 一致。 */
+/** 未显式配置 output_types 时的默认输出类型。 */
 export function defaultModelOutputTypes(modality: Modality): ModelMediaType[] {
-  return [modality];
+  switch (modality) {
+    case "image_generation":
+      return ["image"];
+    case "video_generation":
+      return ["video"];
+    case "music_generation":
+    case "tts":
+      return ["audio"];
+    case "asr":
+    case "ocr":
+    case "translation":
+    case "embedding":
+    case "llm":
+      return ["text"];
+    case "file":
+      return ["file"];
+  }
 }
 
 export function resolveModelInputTypes(model: {

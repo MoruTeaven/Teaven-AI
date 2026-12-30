@@ -74,9 +74,9 @@ export async function handleImageGenerations(
     throw invalidRequest(`Unknown model: ${requestedModelName}`, "model", "model_not_found");
   }
 
-  if (model.modality !== "image") {
+  if (model.modality !== "image_generation") {
     throw invalidRequest(
-      `Model is not an image model: ${requestedModelName}. Use /v1/chat/completions for text models.`,
+      `Model is not an image model: ${requestedModelName}. Use /v1/chat/completions for LLM models.`,
       "model"
     );
   }
@@ -281,7 +281,7 @@ function selectRouteForImageAlias(
   alias: string
 ): ProviderRouteConfig | undefined {
   const model = findModel(config, alias);
-  if (!model || model.modality !== "image") {
+  if (!model || model.modality !== "image_generation") {
     return undefined;
   }
   return selectRoute(model, false);

@@ -78,27 +78,43 @@ function parseMediaList(value: unknown): ModelMediaType[] {
   return [];
 }
 
-/** 由输入/输出媒体类型推导网关模态（输出优先；纯音频输入→文本视为语音类模型）。 */
-function modalityFromTypes(input: ModelMediaType[], output: ModelMediaType[]): Modality | undefined {
+/**
+ * 由输入/输出媒体类型与上游类型描述推导网关模态。
+ * 输出优先；纯音频输入→文本视为 ASR；文本→音频默认视为 TTS（音乐/语音由描述区分）。
+ */
+function modalityFromTypes(input: ModelMediaType[], output: ModelMediaType[], label = ""): Modality | undefined {
   if (!input.length && !output.length) {
     return undefined;
   }
+  const hint = label.toLowerCase();
+  if (/embedding|embeddings|向量|嵌入/.test(hint)) {
+    return "embedding";
+  }
+  if (/translation|translate|翻译/.test(hint)) {
+    return "translation";
+  }
+  if (/\bocr\b|optical character/.test(hint)) {
+    return "ocr";
+  }
+  if (/music|song|音乐/.test(hint)) {
+    return "music_generation";
+  }
   if (output.includes("video")) {
-    return "video";
+    return "video_generation";
   }
   if (output.includes("image")) {
-    return "image";
+    return "image_generation";
   }
   if (output.includes("audio")) {
-    return "audio";
+    return "tts";
   }
   if (output.includes("file")) {
     return "file";
   }
   if (output.includes("text") && input.includes("audio") && !input.includes("text")) {
-    return "audio";
+    return "asr";
   }
-  return "text";
+  return "llm";
 }
 
 /** 推断结果：网关模态与输入/输出媒体类型。 */
@@ -114,7 +130,7 @@ export interface InferredModelType {
  * - 箭头式（OpenRouter）：`text+image->text`、`text→text`；
  * - 方向式：`text-to-image`、`text to speech`、`image_to_text`；
  * - 关键词兜底：`Automatic Speech Recognition`、`Text-to-Speech`、`Text Generation` 等。
- * 无法识别时返回 undefined（添加模型时由网关回退为文本模态）。
+ * 无法识别时返回 undefined（添加模型时由网关回退为 LLM 模态）。
  */
 export function inferModelTypeFromLabel(raw: string): InferredModelType | undefined {
   const label = raw.trim().toLowerCase();
@@ -127,7 +143,7 @@ export function inferModelTypeFromLabel(raw: string): InferredModelType | undefi
     const input_types = parseMediaList(arrow[1]);
     const output_types = parseMediaList(arrow[2]);
     if (input_types.length && output_types.length) {
-      return { modality: modalityFromTypes(input_types, output_types) ?? "text", input_types, output_types };
+      return { modality: modalityFromTypes(input_types, output_types, label) ?? "llm", input_types, output_types };
     }
   }
 
@@ -136,27 +152,39 @@ export function inferModelTypeFromLabel(raw: string): InferredModelType | undefi
     const input_types = parseMediaList(direction[1]);
     const output_types = parseMediaList(direction[2]);
     if (input_types.length && output_types.length) {
-      return { modality: modalityFromTypes(input_types, output_types) ?? "text", input_types, output_types };
+      return { modality: modalityFromTypes(input_types, output_types, label) ?? "llm", input_types, output_types };
     }
   }
 
   if (/speech[\s_-]*recognition|transcri|\basr\b|whisper/.test(label)) {
-    return { modality: "audio", input_types: ["audio"], output_types: ["text"] };
+    return { modality: "asr", input_types: ["audio"], output_types: ["text"] };
   }
   if (/text[\s_-]*to[\s_-]*speech|\btts\b|speech[\s_-]*synth|voice/.test(label)) {
-    return { modality: "audio", input_types: ["text"], output_types: ["audio"] };
+    return { modality: "tts", input_types: ["text"], output_types: ["audio"] };
+  }
+  if (/music|song/.test(label)) {
+    return { modality: "music_generation", input_types: ["text"], output_types: ["audio"] };
+  }
+  if (/translation|translate/.test(label)) {
+    return { modality: "translation", input_types: ["text"], output_types: ["text"] };
+  }
+  if (/\bocr\b|optical character/.test(label)) {
+    return { modality: "ocr", input_types: ["image"], output_types: ["text"] };
+  }
+  if (/embedding|embeddings|vector/.test(label)) {
+    return { modality: "embedding", input_types: ["text"], output_types: ["text"] };
   }
   if (/video/.test(label)) {
-    return { modality: "video", input_types: ["text"], output_types: ["video"] };
+    return { modality: "video_generation", input_types: ["text"], output_types: ["video"] };
   }
   if (/image|diffusion|picture/.test(label)) {
-    return { modality: "image", input_types: ["text"], output_types: ["image"] };
+    return { modality: "image_generation", input_types: ["text"], output_types: ["image"] };
   }
   if (/audio/.test(label)) {
-    return { modality: "audio", input_types: ["text"], output_types: ["audio"] };
+    return { modality: "tts", input_types: ["text"], output_types: ["audio"] };
   }
   if (/text|chat|llm|language|embedding|completion|generation/.test(label)) {
-    return { modality: "text", input_types: ["text"], output_types: ["text"] };
+    return { modality: "llm", input_types: ["text"], output_types: ["text"] };
   }
   return undefined;
 }
@@ -199,7 +227,7 @@ function extractModelType(item: Record<string, unknown>): {
     }
   }
   if (input_types || output_types) {
-    modality = modalityFromTypes(input_types ?? [], output_types ?? []);
+    modality = modalityFromTypes(input_types ?? [], output_types ?? [], label || "");
   }
 
   if (!label && !input_types && !output_types) {

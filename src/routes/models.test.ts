@@ -67,11 +67,11 @@ const CONFIG = {
       credential_id: "env:TEST_KEY",
       status: "active",
       models: [
-        { alias: "up1/gpt-a", provider_model: "gpt-a", modality: "text", supports_stream: true, status: "active" },
+        { alias: "up1/gpt-a", provider_model: "gpt-a", modality: "llm", supports_stream: true, status: "active" },
         {
           alias: "up1/gpt-b",
           provider_model: "gpt-b",
-          modality: "text",
+          modality: "llm",
           input_types: ["text", "image"],
           output_types: ["text"],
           input_price: "2",
@@ -81,7 +81,7 @@ const CONFIG = {
           supports_stream: true,
           status: "active"
         },
-        { alias: "up1/hidden", provider_model: "hidden", modality: "text", status: "hidden" }
+        { alias: "up1/hidden", provider_model: "hidden", modality: "llm", status: "hidden" }
       ]
     }
   ],
@@ -89,7 +89,7 @@ const CONFIG = {
     {
       alias: "tier:std",
       name: "标准模型组",
-      modality: "text",
+      modality: "llm",
       status: "active",
       input_price: "0.5",
       output_price: "1.5",
@@ -100,7 +100,7 @@ const CONFIG = {
     {
       alias: "agg:text",
       name: "文本聚合组",
-      modality: "text",
+      modality: "llm",
       status: "active",
       kind: "aggregation",
       members: [{ alias: "tier:std" }, { alias: "up1/gpt-b" }]
@@ -198,7 +198,7 @@ test("/v1/models：可多选展示裸模型与模型组（不含聚合组）", a
   const bare = models.find((item) => item.id === "up1/gpt-a");
   assert.equal(bare.kind, "model");
   assert.equal(bare.is_group, false);
-  assert.equal(bare.modality, "text");
+  assert.equal(bare.modality, "llm");
   assert.equal(bare.reasoning_type, "standard");
 
   const modelGroup = models.find((item) => item.id === "tier:std");
@@ -247,6 +247,24 @@ test("/v1/models：裸模型同样受 API Key 白名单、用户启用与模态�
 
   const imageOnly = await listModelIds(env, {}, "?modality=image");
   assert.deepEqual(imageOnly, []);
+});
+
+test("/v1/models：支持新能力模态筛选，并兼容旧版 text 查询值", async () => {
+  const { db } = createFakeDb(CONFIG);
+  const env = { ADMIN_TOKEN, DB: db } as unknown as Env;
+
+  await callAdmin(env, "PUT", "/admin/api/settings", {
+    model_list_kinds: ["model", "model_group"]
+  });
+
+  const llmOnly = await listModelIds(env, {}, "?modality=llm");
+  assert.deepEqual(llmOnly.map((item) => item.id), ["up1/gpt-a", "up1/gpt-b", "tier:std"]);
+
+  const legacyText = await listModelIds(env, {}, "?modality=text");
+  assert.deepEqual(legacyText.map((item) => item.id), ["up1/gpt-a", "up1/gpt-b", "tier:std"]);
+
+  const embeddingOnly = await listModelIds(env, {}, "?modality=embedding");
+  assert.deepEqual(embeddingOnly, []);
 });
 
 test("/v1/models：返回输入/输出类型，未配置时按模态推断，模型组取成员并集", async () => {
@@ -310,7 +328,7 @@ test("管理后台：模型输入/输出类型多选可保存、去重排序并�
       upstream_id: "up1",
       alias: "up1/vision-plus",
       provider_model: "vision-plus",
-      modality: "text",
+      modality: "llm",
       input_types: ["image", "text", "image"],
       output_types: ["text", "image"]
     }
@@ -330,7 +348,7 @@ test("管理后台：模型输入/输出类型多选可保存、去重排序并�
         upstream_id: "up1",
         alias: "up1/bad-media",
         provider_model: "bad-media",
-        modality: "text",
+        modality: "llm",
         input_types: ["text", "hologram"]
       }
     }),
@@ -342,7 +360,7 @@ test("管理后台：模型输入/输出类型多选可保存、去重排序并�
         upstream_id: "up1",
         alias: "up1/empty-media",
         provider_model: "empty-media",
-        modality: "text",
+        modality: "llm",
         output_types: []
       }
     }),
@@ -358,7 +376,7 @@ test("管理后台：模型与模型组均可配置输入/输出/缓存三档价
     group: {
       alias: "tier:std",
       name: "标准模型组",
-      modality: "text",
+      modality: "llm",
       kind: "model_group",
       status: "active",
       input_price: "0.25",
@@ -379,7 +397,7 @@ test("管理后台：模型与模型组均可配置输入/输出/缓存三档价
       upstream_id: "up1",
       alias: "up1/gpt-a",
       provider_model: "gpt-a",
-      modality: "text",
+      modality: "llm",
       input_price: "3",
       output_price: "12",
       cache_price: "0.3",
@@ -472,14 +490,14 @@ test("聚合组列表：仅返回聚合组，不受站点展示种类设置影�
       {
         alias: "agg:std",
         name: "标准聚合组",
-        modality: "text",
+        modality: "llm",
         status: "active",
         kind: "aggregation",
         members: [{ alias: "tier:std" }]
       },
       {
         alias: "agg:off",
-        modality: "text",
+        modality: "llm",
         status: "disabled",
         kind: "aggregation",
         members: [{ alias: "tier:std" }]
@@ -549,7 +567,7 @@ test("价格：旧版单一 price 兼容为输入/输出同价，非法价格被
       upstream_id: "up1",
       alias: "up1/gpt-a",
       provider_model: "gpt-a",
-      modality: "text",
+      modality: "llm",
       price: "0.7",
       price_unit: "per_1m_tokens"
     }
@@ -565,7 +583,7 @@ test("价格：旧版单一 price 兼容为输入/输出同价，非法价格被
       upstream_id: "up1",
       alias: "up1/gpt-a",
       provider_model: "gpt-a",
-      modality: "text",
+      modality: "llm",
       price: "0.7",
       input_price: "1.1",
       price_unit: "per_1m_tokens"
@@ -582,7 +600,7 @@ test("价格：旧版单一 price 兼容为输入/输出同价，非法价格被
             upstream_id: "up1",
             alias: "up1/bad-price-" + bad,
             provider_model: "bad-price",
-            modality: "text",
+            modality: "llm",
             input_price: bad
           }
         }),

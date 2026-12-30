@@ -162,7 +162,7 @@ test("拉取上游模型带回元数据，添加时落库且编辑不丢失", as
         upstream_id: "up1",
         alias: model.alias,
         provider_model: model.id,
-        modality: "text",
+        modality: "llm",
         supports_stream: true,
         status: "active"
       }
@@ -206,7 +206,7 @@ test("拉取上游模型带回类型，添加时按上游类型推断模态与�
   try {
     const fetched = await callOk(env, "GET", "/admin/api/upstreams/up2/models");
     const model = fetched.models[0];
-    assert.equal(model.modality, "image");
+    assert.equal(model.modality, "image_generation");
     assert.deepEqual(model.input_types, ["text"]);
     assert.deepEqual(model.output_types, ["image"]);
     assert.equal(model.upstream_type, "text->image");
@@ -218,7 +218,7 @@ test("拉取上游模型带回类型，添加时按上游类型推断模态与�
 
     const stored = JSON.parse(getStored() || "{}");
     const entry = stored.upstreams.find((item: any) => item.id === "up2").models[0];
-    assert.equal(entry.modality, "image");
+    assert.equal(entry.modality, "image_generation");
     assert.deepEqual(entry.input_types, ["text"]);
     assert.deepEqual(entry.output_types, ["image"]);
     assert.equal(entry.upstream_meta.upstream_type, "text->image");

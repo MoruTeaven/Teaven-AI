@@ -112,7 +112,7 @@ test("模型分组在后续模型/上游写操作后仍然保留", async () => {
         upstream_id: "up1",
         alias,
         provider_model: alias,
-        modality: "text",
+        modality: "llm",
         supports_stream: true,
         status: "active"
       }
@@ -123,7 +123,7 @@ test("模型分组在后续模型/上游写操作后仍然保留", async () => {
     group: {
       alias: "tier:custom1",
       name: "自定义组",
-      modality: "text",
+      modality: "llm",
       status: "active",
       description: "regression",
       fallback_member_alias: "m1",
@@ -151,7 +151,7 @@ test("模型分组在后续模型/上游写操作后仍然保留", async () => {
       upstream_id: "up1",
       alias: "m1",
       provider_model: "m1-renamed",
-      modality: "text",
+      modality: "llm",
       supports_stream: true,
       status: "active"
     }
@@ -159,7 +159,7 @@ test("模型分组在后续模型/上游写操作后仍然保留", async () => {
   await assertGroupIntact(env, getStored, "保存模型后");
 
   await callOk(env, "POST", "/admin/api/upstreams/up1/models", {
-    models: [{ id: "m5", alias: "m5", modality: "text" }]
+    models: [{ id: "m5", alias: "m5", modality: "llm" }]
   });
   await assertGroupIntact(env, getStored, "批量添加模型后");
 

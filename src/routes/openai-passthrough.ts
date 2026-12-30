@@ -20,8 +20,8 @@ import { resolveModelVersionFallbackMode } from "../utils/model-version";
 export interface PassthroughOptions {
   /** 用量记录用的端点标识，如 "/v1/embeddings" */
   endpoint: string;
-  /** 该端点只接受该模态的模型 */
-  modality: Modality;
+  /** 该端点接受的模态（可多个） */
+  modality: Modality | Modality[];
   /** ProviderAdapter 上的方法名 */
   capability: "embeddings" | "audioSpeech" | "audioTranscriptions" | "audioTranslations" | "imageEdits" | "imageVariations";
   /** 把已校验的请求体转成 adapter 入参 */
@@ -60,9 +60,10 @@ export async function runOpenAIPassthrough(
     throw invalidRequest(`Unknown model: ${requestedModelName}`, "model", "model_not_found");
   }
 
-  if (model.modality !== options.modality) {
+  const acceptedModalities = Array.isArray(options.modality) ? options.modality : [options.modality];
+  if (!acceptedModalities.includes(model.modality)) {
     throw invalidRequest(
-      `Model is not a ${options.modality} model: ${requestedModelName}. Use ${options.endpoint} for ${options.modality} models.`,
+      `Model is not a ${acceptedModalities.join(" or ")} model: ${requestedModelName}. Use ${options.endpoint} for ${acceptedModalities.join(" or ")} models.`,
       "model"
     );
   }

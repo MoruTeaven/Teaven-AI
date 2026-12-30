@@ -62,7 +62,7 @@
         {
           "alias": "Qwen-Image",
           "provider_model": "Qwen-Image",
-          "modality": "image",
+          "modality": "image_generation",
           "supports_async": true,
           "priority": 1,
           "weight": 100,

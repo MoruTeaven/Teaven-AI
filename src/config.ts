@@ -11,6 +11,8 @@ import {
 import { taskRawModelName } from "./utils/model-name";
 import { selectVersionFallback } from "./utils/model-version";
 import { isValidPriceText, normalizePriceText, resolveModelPrices } from "./utils/model-price";
+import { MODEL_MODALITIES } from "./types";
+import { isModality, normalizeModality } from "./utils/modality";
 import type {
   AsyncTaskRecord,
   CredentialLimit,
@@ -37,8 +39,9 @@ export async function loadGatewayConfig(env: Env): Promise<GatewayConfig> {
 export async function loadGatewayConfigWithSource(env: Env): Promise<{ config: GatewayConfig; source: GatewayConfigSource }> {
   const managedConfig = await loadManagedGatewayConfig(env);
   if (managedConfig) {
-    validateGatewayConfig(managedConfig);
-    return { config: managedConfig, source: "managed" };
+    const normalized = normalizeGatewayConfig(managedConfig);
+    validateGatewayConfig(normalized);
+    return { config: normalized, source: "managed" };
   }
 
   if (env.MODEL_CONFIG_JSON) {
@@ -48,8 +51,9 @@ export async function loadGatewayConfigWithSource(env: Env): Promise<{ config: G
     } catch {
       throw invalidRequest("MODEL_CONFIG_JSON must be valid JSON", "MODEL_CONFIG_JSON");
     }
-    validateGatewayConfig(parsed);
-    return { config: parsed, source: "MODEL_CONFIG_JSON" };
+    const normalized = normalizeGatewayConfig(parsed);
+    validateGatewayConfig(normalized);
+    return { config: normalized, source: "MODEL_CONFIG_JSON" };
   }
 
   const model = env.OPENAI_COMPATIBLE_DEFAULT_MODEL || "gpt-4o-mini";
@@ -68,7 +72,7 @@ export async function loadGatewayConfigWithSource(env: Env): Promise<{ config: G
           {
             alias: model,
             provider_model: model,
-            modality: "text",
+            modality: "llm",
             supports_stream: true,
             priority: 1,
             weight: 100,
@@ -82,8 +86,9 @@ export async function loadGatewayConfigWithSource(env: Env): Promise<{ config: G
 }
 
 export async function saveGatewayConfig(env: Env, config: GatewayConfig): Promise<void> {
-  validateGatewayConfig(config);
-  await saveManagedGatewayConfig(env, config);
+  const normalized = normalizeGatewayConfig(config);
+  validateGatewayConfig(normalized);
+  await saveManagedGatewayConfig(env, normalized);
 }
 
 export async function resetGatewayConfig(env: Env): Promise<void> {
@@ -455,8 +460,10 @@ export function listModels(config: GatewayConfig): ModelConfig[] {
 
       const existing = models.get(upstreamModel.alias);
       const route = toProviderRoute(upstream, upstreamModel);
-      const inputTypes = resolveModelInputTypes(upstreamModel);
-      const outputTypes = resolveModelOutputTypes(upstreamModel);
+      const modality = normalizeModality(upstreamModel.modality, upstreamModel) ?? upstreamModel.modality;
+      const normalizedModel = modality === upstreamModel.modality ? upstreamModel : { ...upstreamModel, modality };
+      const inputTypes = resolveModelInputTypes(normalizedModel);
+      const outputTypes = resolveModelOutputTypes(normalizedModel);
       const prices = resolveModelPrices(upstreamModel);
       if (existing) {
         existing.routes.push(route);
@@ -476,7 +483,7 @@ export function listModels(config: GatewayConfig): ModelConfig[] {
       } else {
         models.set(upstreamModel.alias, {
           alias: upstreamModel.alias,
-          modality: upstreamModel.modality,
+          modality,
           input_types: inputTypes,
           output_types: outputTypes,
           model_type: upstreamModel.model_type || "ai",
@@ -508,7 +515,12 @@ export function listProviderRoutes(config: GatewayConfig): ProviderRouteConfig[]
 
 /** 列出所有可用的模型分组（status 非 disabled） */
 export function listModelGroups(config: GatewayConfig): ModelGroup[] {
-  return (config.model_groups || []).filter((group) => group.status !== "disabled");
+  return (config.model_groups || [])
+    .filter((group) => group.status !== "disabled")
+    .map((group) => {
+      const modality = normalizeModality(group.modality);
+      return modality && modality !== group.modality ? { ...group, modality } : group;
+    });
 }
 
 /**
@@ -575,7 +587,45 @@ function pickWeightedRoute(routes: ProviderRouteConfig[]): ProviderRouteConfig |
   return candidates[candidates.length - 1];
 }
 
+/**
+ * 把旧版媒体模态（text/image/video/audio/file）归一为新版能力模态。
+ * 返回新对象，不修改入参；非法配置原样返回交由校验报错。
+ */
+export function normalizeGatewayConfig(config: GatewayConfig): GatewayConfig {
+  if (!config || typeof config !== "object" || !Array.isArray(config.upstreams)) {
+    return config;
+  }
+  const upstreams = config.upstreams.map((upstream) => {
+    if (!upstream || typeof upstream !== "object" || !Array.isArray(upstream.models)) {
+      return upstream;
+    }
+    return {
+      ...upstream,
+      models: upstream.models.map((model) => {
+        if (!model || typeof model !== "object") {
+          return model;
+        }
+        const modality = normalizeModality(model.modality, model);
+        return modality && modality !== model.modality ? { ...model, modality } : model;
+      })
+    };
+  });
+  const modelGroups = Array.isArray(config.model_groups)
+    ? config.model_groups.map((group) => {
+        if (!group || typeof group !== "object") {
+          return group;
+        }
+        const modality = normalizeModality(group.modality);
+        return modality && modality !== group.modality ? { ...group, modality } : group;
+      })
+    : config.model_groups;
+  return modelGroups === config.model_groups
+    ? { ...config, upstreams }
+    : { ...config, upstreams, model_groups: modelGroups };
+}
+
 export function validateGatewayConfig(config: GatewayConfig): void {
+  config = normalizeGatewayConfig(config);
   if (!config || typeof config !== "object" || !Array.isArray(config.upstreams)) {
     throw new Error("upstreams 必须是数组");
   }
@@ -613,8 +663,8 @@ export function validateGatewayConfig(config: GatewayConfig): void {
       if (typeof model.provider_model !== "string" || model.provider_model.length === 0) {
         throw new Error(`model ${model.alias} 必须配置 provider_model`);
       }
-      if (!["text", "image", "video", "audio", "file"].includes(model.modality)) {
-        throw new Error(`model ${model.alias} 的 modality 无效`);
+      if (!isModality(model.modality)) {
+        throw new Error(`model ${model.alias} 的 modality 无效（可选：${MODEL_MODALITIES.join("、")}）`);
       }
       if (model.model_type !== undefined && !["ai", "traditional"].includes(model.model_type)) {
         throw new Error(`model ${model.alias} 的 model_type 无效`);
@@ -853,8 +903,8 @@ function validateModelGroups(
       throw new Error(`model group alias 与已有模型 alias 冲突：${group.alias}`);
     }
 
-    if (!["text", "image", "video", "audio", "file"].includes(group.modality)) {
-      throw new Error(`model group ${group.alias} 的 modality 无效`);
+    if (!isModality(group.modality)) {
+      throw new Error(`model group ${group.alias} 的 modality 无效（可选：${MODEL_MODALITIES.join("、")}）`);
     }
 
     if (group.status !== undefined && !["active", "disabled"].includes(group.status)) {
@@ -944,6 +994,7 @@ function validateModelGroups(
 
 function toProviderRoute(upstream: UpstreamConfig, model: UpstreamModelConfig): ProviderRouteConfig {
   const defaultCredential = upstream.credential_id || listUpstreamCredentials(upstream)[0]?.credential_id;
+  const modality = normalizeModality(model.modality, model) ?? model.modality;
   return {
     upstream_id: upstream.id,
     upstream_name: upstream.name,
@@ -955,7 +1006,7 @@ function toProviderRoute(upstream: UpstreamConfig, model: UpstreamModelConfig): 
     upstream_custom_fields: upstream.custom_fields,
     model_custom_fields: model.custom_fields,
     watermark: model.watermark,
-    modality: model.modality,
+    modality,
     input_types: model.input_types,
     output_types: model.output_types,
     reasoning_type: model.reasoning_type || "standard",

@@ -38,6 +38,7 @@ import { buildAccountModels } from "../utils/model-catalog";
 import { resolveModelListKinds } from "../utils/model-list";
 import { resolveModelVersionFallbackMode } from "../utils/model-version";
 import { readJsonObject, requireString } from "../utils/request";
+import { isAsyncTaskModality, isChatModality, MODALITY_LABELS, MEDIA_TYPE_LABELS } from "../utils/modality";
 
 const DEFAULT_TASK_LIMIT = 50;
 const MAX_TASK_LIMIT = 100;
@@ -520,7 +521,10 @@ async function handleAccountTest(user: AdminUser, request: Request, env: Env, re
     throw invalidRequest(`Unknown model: ${modelName}`, "model", "model_not_found");
   }
 
-  if (model.modality !== "text") {
+  if (!isChatModality(model.modality)) {
+    if (!isAsyncTaskModality(model.modality)) {
+      throw invalidRequest(`该模态暂不支持在用户中心测试：${model.modality}`, "model");
+    }
     return handleAccountAsyncTest(user, body, modelName, modelAlias, model, env, requestId);
   }
 
@@ -761,8 +765,9 @@ function normalizeTestStorageTtl(value: unknown): number {
 }
 
 function taskTypeForModality(modality: ModelConfig["modality"]): string {
-  if (modality === "image") return "image";
-  if (modality === "video") return "video";
+  if (modality === "image_generation") return "image";
+  if (modality === "video_generation") return "video";
+  if (modality === "music_generation") return "music";
   if (modality === "file") return "file";
   return "chat";
 }
@@ -1777,12 +1782,12 @@ Content-Type: application/json</code></pre></div>
 
           <div class="card span-12 doc-block">
             <div class="card-head"><h3>模型列表</h3></div>
-            <p>获取当前 API Key 可访问的模型列表。返回每条模型的 <code>id</code>、<code>modality</code>（分类）、<code>input_types</code>（可接受的输入类型）、<code>output_types</code>（可产出的输出类型）、<code>architecture</code>（兼容 OpenRouter 的能力结构）、<code>input_price</code> / <code>output_price</code> / <code>cache_price</code>（输入、输出、缓存三档价格）、<code>price_unit</code>（计费单位）。支持按分类筛选：<code>text</code>（文本）、<code>image</code>（图片）、<code>audio</code>（音频）、<code>video</code>（视频）、<code>file</code>（文件）。不传 <code>modality</code> 则返回全部模型。价格为 <code>null</code> 表示模型或分组未设定该项价格。</p>
+            <p>获取当前 API Key 可访问的模型列表。返回每条模型的 <code>id</code>、<code>modality</code>（能力分类）、<code>input_types</code>（可接受的输入类型）、<code>output_types</code>（可产出的输出类型）、<code>architecture</code>（兼容 OpenRouter 的能力结构）、<code>input_price</code> / <code>output_price</code> / <code>cache_price</code>（输入、输出、缓存三档价格）、<code>price_unit</code>（计费单位）。支持按分类筛选：<code>llm</code>（LLM）、<code>embedding</code>（嵌入/向量）、<code>translation</code>（翻译）、<code>ocr</code>（OCR）、<code>image_generation</code>（图片生成）、<code>video_generation</code>（视频生成）、<code>music_generation</code>（音乐生成）、<code>asr</code>（语音识别）、<code>tts</code>（语音合成）、<code>file</code>（文件处理）。不传 <code>modality</code> 则返回全部模型。价格为 <code>null</code> 表示模型或分组未设定该项价格。</p>
             <div class="code-card"><pre><code id="listModelsExample"></code></pre></div>
             <table>
               <thead><tr><th>参数</th><th>类型</th><th>必填</th><th>说明</th></tr></thead>
               <tbody>
-                <tr><td><code>modality</code></td><td>string</td><td>否</td><td>筛选模型分类：<code>text</code>、<code>image</code>、<code>audio</code>、<code>video</code>、<code>file</code>。</td></tr>
+                <tr><td><code>modality</code></td><td>string</td><td>否</td><td>筛选模型能力分类：<code>llm</code>、<code>embedding</code>、<code>translation</code>、<code>ocr</code>、<code>image_generation</code>、<code>video_generation</code>、<code>music_generation</code>、<code>asr</code>、<code>tts</code>、<code>file</code>。</td></tr>
               </tbody>
             </table>
             <p style="margin-top:12px"><strong>响应字段：</strong></p>
@@ -1792,7 +1797,7 @@ Content-Type: application/json</code></pre></div>
                 <tr><td><code>id</code></td><td>string</td><td>模型别名，用于调用时传入 <code>model</code> 参数。</td></tr>
                 <tr><td><code>object</code></td><td>string</td><td>固定为 <code>model</code>。</td></tr>
                 <tr><td><code>owned_by</code></td><td>string</td><td>固定为 <code>teaven</code>。</td></tr>
-                <tr><td><code>modality</code></td><td>string</td><td>模型分类：<code>text</code>、<code>image</code>、<code>audio</code>、<code>video</code>、<code>file</code>。</td></tr>
+                <tr><td><code>modality</code></td><td>string</td><td>模型能力分类：<code>llm</code>、<code>embedding</code>、<code>translation</code>、<code>ocr</code>、<code>image_generation</code>、<code>video_generation</code>、<code>music_generation</code>、<code>asr</code>、<code>tts</code>、<code>file</code>。</td></tr>
                 <tr><td><code>input_types</code></td><td>string[]</td><td>模型可接受的输入类型，可多选：<code>text</code>、<code>image</code>、<code>audio</code>、<code>video</code>、<code>file</code>。模型组取其成员并集。</td></tr>
                 <tr><td><code>output_types</code></td><td>string[]</td><td>模型可产出的输出类型，可多选：<code>text</code>、<code>image</code>、<code>audio</code>、<code>video</code>、<code>file</code>。模型组取其成员并集。</td></tr>
                 <tr><td><code>architecture</code></td><td>object</td><td>兼容 OpenRouter 的能力结构：<code>modality</code>（如 <code>text+image-&gt;text</code>）、<code>input_modalities</code>、<code>output_modalities</code>。</td></tr>
@@ -1962,6 +1967,9 @@ Content-Type: application/json</code></pre></div>
     const $ = (selector) => document.querySelector(selector);
     const fmt = new Intl.NumberFormat('zh-CN');
     const pageTitles = { dashboard: '仪表盘', profile: '个人资料', 'api-keys': 'API Key', models: '可用模型', test: '测试体验', 'api-docs': '接口文档', usage: '用量统计', tasks: '任务管理' };
+    const MODALITY_LABELS = ${JSON.stringify(MODALITY_LABELS)};
+    const MEDIA_TYPE_LABELS = ${JSON.stringify(MEDIA_TYPE_LABELS)};
+    const CHAT_MODALITIES = ['llm', 'translation', 'ocr'];
     const keyModal = $('#key-modal');
     const taskModal = $('#task-modal');
     const taskModalTitle = $('#task-modal-title');
@@ -2051,12 +2059,12 @@ Content-Type: application/json</code></pre></div>
       function updateTestFormForModel() {
         const model = selectedTestModel();
         if (!model) return;
-        const isText = model.modality === 'text';
+        const isText = CHAT_MODALITIES.indexOf(model.modality) !== -1;
         const streamOption = $('#testMode').querySelector('option[value="stream"]');
         const taskOption = $('#testMode').querySelector('option[value="task"]');
         if (streamOption) streamOption.disabled = !model.supports_stream;
         if (taskOption) taskOption.disabled = isText;
-        var imageModeBadge = (model.modality === 'image' && model.image_mode) ? '<span class="badge">' + escapeHtml(imageModeText(model.image_mode)) + '</span>' : '';
+        var imageModeBadge = (model.modality === 'image_generation' && model.image_mode) ? '<span class="badge">' + escapeHtml(imageModeText(model.image_mode)) + '</span>' : '';
         var inputMeta = '<span class="badge">输入：' + escapeHtml(mediaTypesText(model.input_types)) + '</span>';
         var outputMeta = '<span class="badge">输出：' + escapeHtml(mediaTypesText(model.output_types)) + '</span>';
         var priceMeta = '<span class="badge">价格：' + escapeHtml(pricesText(model.prices)) + '</span>';
@@ -2086,16 +2094,11 @@ Content-Type: application/json</code></pre></div>
       }
 
       function modalityText(value) {
-        if (value === 'text') return '文本';
-        if (value === 'image') return '图片';
-        if (value === 'audio') return '音频';
-        if (value === 'video') return '视频';
-        if (value === 'file') return '文件';
-        return value || '未知';
+        return MODALITY_LABELS[value] || value || '未知';
       }
 
       function mediaTypesText(values) {
-        return Array.isArray(values) && values.length ? values.map(modalityText).join(' / ') : '未配置';
+        return Array.isArray(values) && values.length ? values.map((value) => MEDIA_TYPE_LABELS[value] || value).join(' / ') : '未配置';
       }
 
       function pricesText(prices) {
@@ -2235,15 +2238,17 @@ Content-Type: application/json</code></pre></div>
       }
 
       function testPromptPlaceholder(modality) {
-        if (modality === 'image') return '描述你想生成的图片，例如：一只猫坐在云端...';
-        if (modality === 'video') return '描述你想生成的视频，例如：海面日出，电影感镜头推进...';
+        if (modality === 'image_generation') return '描述你想生成的图片，例如：一只猫坐在云端...';
+        if (modality === 'video_generation') return '描述你想生成的视频，例如：海面日出，电影感镜头推进...';
+        if (modality === 'music_generation') return '描述你想生成的音乐，例如：轻松的钢琴独奏...';
         if (modality === 'file') return '描述文件处理目标，例如：提取要点并生成摘要...';
         return '输入任务说明...';
       }
 
       function defaultTestInput(modality) {
-        if (modality === 'image') return { width: 1024, height: 1024, image_count: 1, steps: 30, guidance_scale: 1, negative_prompt: '', response_format: 'url' };
-        if (modality === 'video') return { duration: 5, width: 1280, height: 720, fps: 24 };
+        if (modality === 'image_generation') return { width: 1024, height: 1024, image_count: 1, steps: 30, guidance_scale: 1, negative_prompt: '', response_format: 'url' };
+        if (modality === 'video_generation') return { duration: 5, width: 1280, height: 720, fps: 24 };
+        if (modality === 'music_generation') return { duration: 30 };
         if (modality === 'file') return { file_url: 'https://example.com/input.pdf' };
         return {};
       }
@@ -2496,9 +2501,9 @@ Content-Type: application/json</code></pre></div>
 
     function renderApiDocs() {
       const origin = window.__APP_ORIGIN__ || window.location.origin;
-      const imageModel = findModelByModality('image') || 'image-basic';
-      const videoModel = findModelByModality('video') || 'video-basic';
-      const mediaModels = state.models.filter((model) => model.modality === 'image' || model.modality === 'video' || model.modality === 'file');
+      const imageModel = findModelByModality('image_generation') || 'image-basic';
+      const videoModel = findModelByModality('video_generation') || 'video-basic';
+      const mediaModels = state.models.filter((model) => model.modality === 'image_generation' || model.modality === 'video_generation' || model.modality === 'music_generation' || model.modality === 'file');
       const imageBody = JSON.stringify({ type: 'image', model: imageModel, input: { prompt: '一只猫坐在云端', width: 1024, height: 1024, image_count: 1, steps: 30, guidance_scale: 1, negative_prompt: '低清晰度、畸形', seed: 123456, response_format: 'url' }, store_output: true, storage_ttl_seconds: 86400, callback_url: 'https://example.com/webhooks/ai-task', metadata: { biz_id: 'order_123' } }, null, 2);
       const videoBody = JSON.stringify({ type: 'video', model: videoModel, input: { prompt: '海面日出，电影感镜头推进', duration: 5, width: 1280, height: 720, fps: 24 }, store_output: true, storage_ttl_seconds: 86400, metadata: { scene: 'landing-page' } }, null, 2);
 
@@ -2521,8 +2526,8 @@ Content-Type: application/json</code></pre></div>
         JSON.stringify({
           object: 'list',
           data: [
-            { id: 'gpt-4o-mini', object: 'model', owned_by: 'teaven', modality: 'text', input_price: '0.15', output_price: '0.6', cache_price: '0.075', price_unit: 'per_1m_tokens' },
-            { id: 'image-basic', object: 'model', owned_by: 'teaven', modality: 'image', input_price: '0.02', output_price: '0.02', cache_price: null, price_unit: 'per_call' }
+            { id: 'gpt-4o-mini', object: 'model', owned_by: 'teaven', modality: 'llm', input_price: '0.15', output_price: '0.6', cache_price: '0.075', price_unit: 'per_1m_tokens' },
+            { id: 'image-basic', object: 'model', owned_by: 'teaven', modality: 'image_generation', input_price: '0.02', output_price: '0.02', cache_price: null, price_unit: 'per_call' }
           ]
         }, null, 2)
       ].join('\n');
@@ -2837,7 +2842,7 @@ Content-Type: application/json</code></pre></div>
         const selectedModel = selectedTestModel();
         if (!selectedModel) return;
         const model = selectedModel.id;
-        const isText = selectedModel.modality === 'text';
+        const isText = CHAT_MODALITIES.indexOf(selectedModel.modality) !== -1;
         const prompt = $('#testPrompt').value;
         clearTestTaskPoll();
         if (testController) { try { testController.abort(); } catch (error) {} testController = null; }
@@ -2882,7 +2887,7 @@ Content-Type: application/json</code></pre></div>
               duration,
               raw
             });
-            renderTestTaskPreview(result.task, selectedModel.modality === 'image' ? '生图任务已创建，正在自动等待图片结果...' : '任务已创建，正在自动等待结果...');
+            renderTestTaskPreview(result.task, selectedModel.modality === 'image_generation' ? '生图任务已创建，正在自动等待图片结果...' : '任务已创建，正在自动等待结果...');
             activeTestTaskId = result.task.id;
             activeTestTaskPoll = setTimeout(() => pollTestTask(result.task.id), 1200);
             await load();
@@ -2922,7 +2927,7 @@ Content-Type: application/json</code></pre></div>
      $('#testAdvanced').addEventListener('change', () => {
        const checked = $('#testAdvanced').checked;
        const model = selectedTestModel();
-       $('#advancedParams').style.display = checked && model && model.modality === 'text' ? 'grid' : 'none';
+       $('#advancedParams').style.display = checked && model && CHAT_MODALITIES.indexOf(model.modality) !== -1 ? 'grid' : 'none';
      });
 
      $('#testModel').addEventListener('change', () => {

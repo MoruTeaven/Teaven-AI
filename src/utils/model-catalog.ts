@@ -15,6 +15,7 @@ import {
   unionModelMediaTypes
 } from "./model-media";
 import { resolveModelPrices, type ResolvedModelPrices } from "./model-price";
+import { isAsyncTaskModality, isChatModality, isImageGenerationModality } from "./modality";
 
 /** 用户中心「我的模型」条目 */
 export interface AccountModelEntry {
@@ -56,9 +57,9 @@ export function buildAccountModels(
           architecture: toModelArchitecture(model.input_types, model.output_types),
           kind: "model",
           reasoning_type: model.reasoning_type || "standard",
-          supports_stream: model.modality === "text" && model.supports_stream !== false,
-          supports_async: model.modality !== "text" && model.supports_async !== false,
-          image_mode: model.modality === "image" ? model.image_mode || "both" : null,
+          supports_stream: isChatModality(model.modality) && model.supports_stream !== false,
+          supports_async: isAsyncTaskModality(model.modality) && model.supports_async !== false,
+          image_mode: isImageGenerationModality(model.modality) ? model.image_mode || "both" : null,
           prices: resolveModelPrices(model),
           status: model.status || "active",
           enabled: isEnabled(model.alias)
@@ -81,9 +82,9 @@ export function buildAccountModels(
         architecture: toModelArchitecture(effectiveInputTypes, effectiveOutputTypes),
         kind: "model_group",
         reasoning_type: members.some((model) => model.reasoning_type === "reasoning") ? "reasoning" : "standard",
-        supports_stream: group.modality === "text" && members.some((model) => model.supports_stream !== false),
-        supports_async: group.modality !== "text",
-        image_mode: group.modality === "image" ? "both" : null,
+        supports_stream: isChatModality(group.modality) && members.some((model) => model.supports_stream !== false),
+        supports_async: isAsyncTaskModality(group.modality),
+        image_mode: isImageGenerationModality(group.modality) ? "both" : null,
         prices: resolveModelPrices(group),
         status: group.status || "active",
         enabled: isEnabled(group.alias)

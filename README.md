@@ -327,7 +327,7 @@ http://localhost:8787/account
 | `task` | `last_event` | 最近一条任务事件 |
 | `task` | `error` | 任务错误信息，无错误时为 `null` |
 | `model` | `id` | 模型别名，调用网关时作为 `model` 传入 |
-| `model` | `modality` | `text`、`image`、`audio`、`video` 或 `file` |
+| `model` | `modality` | 模型能力分类：`llm`、`embedding`（嵌入/向量）、`translation`、`ocr`、`image_generation`、`video_generation`、`music_generation`、`asr`、`tts` 或 `file`；旧版 `text`/`image`/`video`/`audio` 会自动归一 |
 | `model` | `input_types` | 模型可接受的输入类型数组，可多选：`text`、`image`、`audio`、`video`、`file`；模型组取成员并集 |
 | `model` | `output_types` | 模型可产出的输出类型数组，可多选：`text`、`image`、`audio`、`video`、`file`；模型组取成员并集 |
 | `model` | `architecture` | 兼容 OpenRouter 等聚合网关的能力结构：`modality`（如 `text+image->text`）、`input_modalities`、`output_modalities`；与 `input_types` / `output_types` 同时返回 |
@@ -337,7 +337,7 @@ http://localhost:8787/account
 | `model` | `price_unit` | 三档价格共用的计费单位：`per_1m_tokens`（每百万 Token）或 `per_call`（每次调用），未配置为 `null` |
 | `model` | `supports_stream` | 是否支持流式文本调用 |
 | `model` | `supports_async` | 是否支持异步任务 |
-| `model` | `image_mode` | 图片生成模式标签，仅 `image` 模态有值：`text-to-image`（文生图）、`image-to-image`（图生图）、`both`（都支持） |
+| `model` | `image_mode` | 图片生成模式标签，仅 `image_generation` 模态有值：`text-to-image`（文生图）、`image-to-image`（图生图）、`both`（都支持） |
 | `model` | `supported_image_sizes` | 图片模型支持的尺寸预设列表，包含 `name`（比例名称）、`width`、`height` 和可选的 `quality`（画质标签）。调用时可使用 `aspect_ratio` 和 `quality` 让网关自动匹配。 |
 | `model` | `status` | 模型状态，用户中心只返回非 `disabled` 模型 |
 
@@ -391,7 +391,7 @@ Cookie: teaven_account_session=<session>
   "models": [
     {
       "id": "gpt-4o-mini",
-      "modality": "text",
+      "modality": "llm",
       "supports_stream": true,
       "supports_async": true,
       "status": "active"
@@ -828,7 +828,7 @@ Cookie: teaven_account_session=<session>
 {
   "mode": "async_task",
   "model": "image-model",
-  "modality": "image",
+  "modality": "image_generation",
   "task": {
     "id": "task_xxx",
     "type": "image.generation",

@@ -61,7 +61,23 @@ export interface GatewayFile {
   created_at: string;
 }
 
-export type Modality = "text" | "image" | "video" | "audio" | "file";
+/**
+ * 模型能力模态（模型类型）。媒体输入/输出类型见 ModelMediaType。
+ */
+export const MODEL_MODALITIES = [
+  "llm",
+  "embedding",
+  "translation",
+  "ocr",
+  "image_generation",
+  "video_generation",
+  "music_generation",
+  "asr",
+  "tts",
+  "file"
+] as const;
+
+export type Modality = (typeof MODEL_MODALITIES)[number];
 
 /**
  * 模型可接受/可产出的媒体类型，供管理后台多选配置与模型目录展示。
@@ -195,9 +211,9 @@ export interface UpstreamModelConfig {
   reasoning_type?: ReasoningType;
   supports_stream?: boolean;
   supports_async?: boolean;
-  /** 图片生成模式标签，仅 modality 为 image 时有效 */
+  /** 图片生成模式标签，仅 modality 为 image_generation 时有效 */
   image_mode?: ImageGenerationMode;
-  /** 支持的图片尺寸列表，仅 modality 为 image 时有效 */
+  /** 支持的图片尺寸列表，仅 modality 为 image_generation 时有效 */
   supported_image_sizes?: ImageSizePreset[];
   priority?: number;
   weight?: number;
@@ -273,9 +289,9 @@ export interface ProviderRouteConfig {
   reasoning_type?: ReasoningType;
   supports_stream?: boolean;
   supports_async?: boolean;
-  /** 图片生成模式标签，仅 modality 为 image 时有效 */
+  /** 图片生成模式标签，仅 modality 为 image_generation 时有效 */
   image_mode?: ImageGenerationMode;
-  /** 支持的图片尺寸列表，仅 modality 为 image 时有效 */
+  /** 支持的图片尺寸列表，仅 modality 为 image_generation 时有效 */
   supported_image_sizes?: ImageSizePreset[];
   priority?: number;
   weight?: number;
@@ -293,9 +309,9 @@ export interface ModelConfig {
   reasoning_type?: ReasoningType;
   supports_stream?: boolean;
   supports_async?: boolean;
-  /** 图片生成模式标签，仅 modality 为 image 时有效 */
+  /** 图片生成模式标签，仅 modality 为 image_generation 时有效 */
   image_mode?: ImageGenerationMode;
-  /** 支持的图片尺寸列表，仅 modality 为 image 时有效 */
+  /** 支持的图片尺寸列表，仅 modality 为 image_generation 时有效 */
   supported_image_sizes?: ImageSizePreset[];
   status?: ModelStatus;
   /** @deprecated 旧版单一价格；读取时视为输入与输出同价 */
@@ -367,7 +383,7 @@ export interface ModelGroup {
   name?: string;
   /** 描述 */
   description?: string;
-  /** 组模态，决定能被哪个接口调用 */
+  /** 组模态（模型能力类型），决定能被哪个接口调用 */
   modality: Modality;
   status?: "active" | "disabled";
   /**

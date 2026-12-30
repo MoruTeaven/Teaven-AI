@@ -16,7 +16,7 @@ const CONFIG: GatewayConfig = {
         {
           alias: "m-a",
           provider_model: "m-a",
-          modality: "text",
+          modality: "llm",
           supports_stream: true,
           input_price: "2",
           output_price: "8",
@@ -24,12 +24,12 @@ const CONFIG: GatewayConfig = {
           price_unit: "per_1m_tokens",
           status: "active"
         },
-        { alias: "m-r", provider_model: "m-r", modality: "text", supports_stream: true, reasoning_type: "reasoning", status: "active" },
-        { alias: "m-hidden", provider_model: "m-hidden", modality: "text", status: "hidden" },
+        { alias: "m-r", provider_model: "m-r", modality: "llm", supports_stream: true, reasoning_type: "reasoning", status: "active" },
+        { alias: "m-hidden", provider_model: "m-hidden", modality: "llm", status: "hidden" },
         {
           alias: "m-img",
           provider_model: "m-img",
-          modality: "image",
+          modality: "image_generation",
           supports_async: true,
           price: "0.02",
           price_unit: "per_call",
@@ -41,7 +41,7 @@ const CONFIG: GatewayConfig = {
   model_groups: [
     {
       alias: "tier:std",
-      modality: "text",
+      modality: "llm",
       status: "active",
       input_price: "1.5",
       output_price: "6",
@@ -49,14 +49,14 @@ const CONFIG: GatewayConfig = {
     },
     {
       alias: "agg:text",
-      modality: "text",
+      modality: "llm",
       status: "active",
       kind: "aggregation",
       members: [{ alias: "tier:std" }, { alias: "m-a" }]
     },
     {
       alias: "tier:old",
-      modality: "text",
+      modality: "llm",
       status: "disabled",
       members: [{ alias: "m-a" }]
     }

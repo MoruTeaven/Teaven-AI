@@ -56,7 +56,7 @@ export async function handleImageEdits(
 
   return runOpenAIPassthrough(request, env, auth, requestId, body, {
     endpoint: "/v1/images/edits",
-    modality: "image",
+    modality: "image_generation",
     capability: "imageEdits",
     buildRequest: () => ({
       model: body.model,
@@ -98,7 +98,7 @@ export async function handleImageVariations(
 
   return runOpenAIPassthrough(request, env, auth, requestId, body, {
     endpoint: "/v1/images/variations",
-    modality: "image",
+    modality: "image_generation",
     capability: "imageVariations",
     buildRequest: () => ({
       model: body.model,

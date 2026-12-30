@@ -10,6 +10,7 @@ import { patchJsonResponse, patchStreamResponse } from "../utils/model-rewrite";
 import { routeRawModelName } from "../utils/model-name";
 import { userEnabledModelAllows } from "../utils/model-access";
 import { resolveModelVersionFallbackMode } from "../utils/model-version";
+import { isChatModality } from "../utils/modality";
 
 export async function handleChatCompletions(
   request: Request,
@@ -52,11 +53,11 @@ export async function handleChatCompletions(
     throw invalidRequest(`Unknown model: ${requestedModelName}`, "model", "model_not_found");
   }
 
-  if (model.modality !== "text") {
-    const hint = model.modality === "image"
+  if (!isChatModality(model.modality)) {
+    const hint = model.modality === "image_generation"
       ? ". Use /v1/images/generations for image models."
-      : `. Model modality is "${model.modality}", but /v1/chat/completions only accepts text models.`;
-    throw invalidRequest(`Model is not a text model: ${requestedModelName}${hint}`, "model");
+      : `. Model modality is "${model.modality}", but /v1/chat/completions only accepts LLM/translation/OCR models.`;
+    throw invalidRequest(`Model is not a chat-capable model: ${requestedModelName}${hint}`, "model");
   }
 
   if (streamRequested && model.supports_stream === false) {
@@ -226,7 +227,7 @@ function selectRouteForAlias(
   stream: boolean
 ): ProviderRouteConfig | undefined {
   const model = findModel(config, alias);
-  if (!model || model.modality !== "text") {
+  if (!model || !isChatModality(model.modality)) {
     return undefined;
   }
   if (stream && model.supports_stream === false) {

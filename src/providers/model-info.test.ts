@@ -11,12 +11,12 @@ import { inferModelTypeFromLabel, normalizeProviderModelInfo, providerModelMeta 
 
 test("inferModelTypeFromLabel：OpenRouter 箭头式", () => {
   assert.deepEqual(inferModelTypeFromLabel("text+image+video->text"), {
-    modality: "text",
+    modality: "llm",
     input_types: ["text", "image", "video"],
     output_types: ["text"]
   });
   assert.deepEqual(inferModelTypeFromLabel("text->image"), {
-    modality: "image",
+    modality: "image_generation",
     input_types: ["text"],
     output_types: ["image"]
   });
@@ -24,26 +24,54 @@ test("inferModelTypeFromLabel：OpenRouter 箭头式", () => {
 
 test("inferModelTypeFromLabel：方向式与关键词", () => {
   assert.deepEqual(inferModelTypeFromLabel("Text-to-Image"), {
-    modality: "image",
+    modality: "image_generation",
     input_types: ["text"],
     output_types: ["image"]
   });
   assert.deepEqual(inferModelTypeFromLabel("text to speech"), {
-    modality: "audio",
+    modality: "tts",
     input_types: ["text"],
     output_types: ["audio"]
   });
   assert.deepEqual(inferModelTypeFromLabel("Automatic Speech Recognition"), {
-    modality: "audio",
+    modality: "asr",
     input_types: ["audio"],
     output_types: ["text"]
   });
   assert.deepEqual(inferModelTypeFromLabel("Text Generation"), {
-    modality: "text",
+    modality: "llm",
     input_types: ["text"],
     output_types: ["text"]
   });
   assert.equal(inferModelTypeFromLabel("Object Detection"), undefined);
+});
+
+test("inferModelTypeFromLabel：嵌入/翻译/OCR/音乐生成识别为新模态", () => {
+  assert.deepEqual(inferModelTypeFromLabel("text-embedding"), {
+    modality: "embedding",
+    input_types: ["text"],
+    output_types: ["text"]
+  });
+  assert.deepEqual(inferModelTypeFromLabel("machine translation"), {
+    modality: "translation",
+    input_types: ["text"],
+    output_types: ["text"]
+  });
+  assert.deepEqual(inferModelTypeFromLabel("OCR"), {
+    modality: "ocr",
+    input_types: ["image"],
+    output_types: ["text"]
+  });
+  assert.deepEqual(inferModelTypeFromLabel("music generation"), {
+    modality: "music_generation",
+    input_types: ["text"],
+    output_types: ["audio"]
+  });
+  assert.deepEqual(inferModelTypeFromLabel("text->audio"), {
+    modality: "tts",
+    input_types: ["text"],
+    output_types: ["audio"]
+  });
 });
 
 test("normalizeProviderModelInfo：从 architecture / task 推断网关模态与媒体类型", () => {
@@ -57,7 +85,7 @@ test("normalizeProviderModelInfo：从 architecture / task 推断网关模态与
     }
   });
   assert.ok(openRouter);
-  assert.equal(openRouter.modality, "text");
+  assert.equal(openRouter.modality, "llm");
   assert.deepEqual(openRouter.input_types, ["text", "image", "video"]);
   assert.deepEqual(openRouter.output_types, ["text"]);
   assert.equal(openRouter.type_label, "text+image+video->text");
@@ -68,7 +96,7 @@ test("normalizeProviderModelInfo：从 architecture / task 推断网关模态与
     task: { name: "Text-to-Image" }
   });
   assert.ok(cloudflareImage);
-  assert.equal(cloudflareImage.modality, "image");
+  assert.equal(cloudflareImage.modality, "image_generation");
   assert.deepEqual(cloudflareImage.input_types, ["text"]);
   assert.deepEqual(cloudflareImage.output_types, ["image"]);
   assert.equal(cloudflareImage.type_label, "Text-to-Image");

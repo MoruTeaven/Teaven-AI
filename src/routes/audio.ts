@@ -83,7 +83,7 @@ async function handleAudioMultipart(
 
   return runOpenAIPassthrough(request, env, auth, requestId, body, {
     endpoint,
-    modality: "audio",
+    modality: capability === "audioTranscriptions" ? "asr" : ["asr", "translation"],
     capability,
     buildRequest: () => ({
       model: body.model,
@@ -128,7 +128,7 @@ export async function handleAudioSpeech(
 
   return runOpenAIPassthrough(request, env, auth, requestId, record, {
     endpoint: "/v1/audio/speech",
-    modality: "audio",
+    modality: "tts",
     capability: "audioSpeech",
     buildRequest: (body) => {
       const providerParams = body.provider_params;

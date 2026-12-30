@@ -287,7 +287,7 @@ test("文本转发：根域名补 /v1，model 以 provider_model 为准，流式
   try {
     const response = await createAdapter().chatCompletions(
       { model: "Qwen3.5-35B-A3B", messages: [{ role: "user", content: "hi" }], stream: true },
-      createContext({ baseUrl: "https://api-inference.modelscope.cn", providerModel: "Qwen/Qwen3.5-35B-A3B", modality: "text" })
+      createContext({ baseUrl: "https://api-inference.modelscope.cn", providerModel: "Qwen/Qwen3.5-35B-A3B", modality: "llm" })
     );
 
     assert.equal(mock.calls[0].url, "https://api-inference.modelscope.cn/v1/chat/completions");

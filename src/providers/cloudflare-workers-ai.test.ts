@@ -61,7 +61,7 @@ function createContext(overrides?: {
     base_url: baseUrl,
     credential_id: "env:CLOUDFLARE_API_TOKEN",
     config: overrides?.config,
-    modality: "text"
+    modality: "llm"
   };
 
   return {
@@ -308,11 +308,11 @@ test("拉取模型列表：从 task 推断网关模态与输入/输出类型", a
     const models = await createAdapter().listModels!(createContext({ baseUrl: undefined, config: { account_id: "acc_config" } }));
 
     assert.equal(models.length, 2);
-    assert.equal(models[0].modality, "image");
+    assert.equal(models[0].modality, "image_generation");
     assert.deepEqual(models[0].input_types, ["text"]);
     assert.deepEqual(models[0].output_types, ["image"]);
     assert.equal(models[0].type_label, "Text-to-Image");
-    assert.equal(models[1].modality, "audio");
+    assert.equal(models[1].modality, "asr");
     assert.deepEqual(models[1].input_types, ["audio"]);
     assert.deepEqual(models[1].output_types, ["text"]);
     assert.equal(models[1].type_label, "Automatic Speech Recognition");

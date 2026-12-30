@@ -1,7 +1,7 @@
 import { loadSiteSettings } from "../admin/store";
 import { listGroupRawModels, listModelGroups, listModels, loadGatewayConfig } from "../config";
 import { jsonResponse } from "../http/response";
-import type { AuthContext, Env, GatewayConfig, Modality, ModelConfig, ModelGroup } from "../types";
+import type { AuthContext, Env, GatewayConfig, ModelConfig, ModelGroup } from "../types";
 import { userEnabledModelAllows } from "../utils/model-access";
 import { resolveModelListKinds } from "../utils/model-list";
 import {
@@ -11,8 +11,7 @@ import {
   unionModelMediaTypes
 } from "../utils/model-media";
 import { resolveModelPrices } from "../utils/model-price";
-
-const VALID_MODALITIES: Modality[] = ["text", "image", "video", "audio", "file"];
+import { normalizeModality } from "../utils/modality";
 
 function toBareModelEntry(model: ModelConfig) {
   return {
@@ -54,7 +53,7 @@ function toGroupEntry(config: GatewayConfig, group: ModelGroup) {
     description: group.description || null,
     members_count: group.members.length,
     fallback_member: group.fallback_member_alias || null,
-    image_mode: group.modality === "image" ? "both" : null,
+    image_mode: group.modality === "image_generation" ? "both" : null,
     ...prices
   };
 }
@@ -66,8 +65,9 @@ export async function handleListModels(
   requestId: string
 ): Promise<Response> {
   const url = new URL(request.url);
-  const modality = url.searchParams.get("modality") as Modality | null;
-  if (modality && !VALID_MODALITIES.includes(modality)) {
+  const rawModality = url.searchParams.get("modality");
+  const modality = rawModality ? normalizeModality(rawModality) : undefined;
+  if (rawModality && !modality) {
     return jsonResponse(
       { object: "list", data: [] },
       { headers: { "X-Request-Id": requestId } }
@@ -139,8 +139,9 @@ export async function handleListAggregationGroups(
   requestId: string
 ): Promise<Response> {
   const url = new URL(request.url);
-  const modality = url.searchParams.get("modality") as Modality | null;
-  if (modality && !VALID_MODALITIES.includes(modality)) {
+  const rawModality = url.searchParams.get("modality");
+  const modality = rawModality ? normalizeModality(rawModality) : undefined;
+  if (rawModality && !modality) {
     return jsonResponse(
       { object: "list", data: [] },
       { headers: { "X-Request-Id": requestId } }

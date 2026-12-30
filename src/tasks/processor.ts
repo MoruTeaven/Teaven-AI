@@ -504,7 +504,7 @@ function buildRequestContext(
     base_url: ctx.base_url as string | undefined,
     credential_id: ctx.credential_id as string | undefined,
     config: ctx.config as Record<string, unknown> | undefined,
-    modality: "image"
+    modality: "image_generation"
   };
 
   let credential: ProviderCredential;
