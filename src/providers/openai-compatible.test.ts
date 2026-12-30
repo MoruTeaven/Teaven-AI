@@ -72,8 +72,40 @@ test("拉取模型列表：归一 data[].id / owned_by", async () => {
     assert.equal(headers["Authorization"], "Bearer test-key");
     assert.deepEqual(models, [
       { id: "gpt-4o-mini", owned_by: "openai" },
-      { id: "gpt-4.1-mini", owned_by: undefined }
+      { id: "gpt-4.1-mini" }
     ]);
+  } finally {
+    mock.restore();
+  }
+});
+
+test("拉取模型列表：保留上游名称、描述、上下文长度与价格等元数据", async () => {
+  const mock = installFetchMock(() =>
+    jsonResponse({
+      data: [
+        {
+          id: "moonshotai/kimi-k3.2-flash",
+          name: "MoonshotAI: Kimi K3.2 Flash",
+          description: "fast multimodal model",
+          context_length: 1048576,
+          pricing: { prompt: "0.0000003", completion: "0.0000012", input_cache_read: "0.000000006" },
+          supported_parameters: ["tools", "temperature"]
+        }
+      ]
+    })
+  );
+  try {
+    const models = await createOpenAICompatiblePlugin({} as Env).createAdapter({} as Env).listModels!(
+      createContext("https://api.example.com/v1")
+    );
+
+    assert.equal(models.length, 1);
+    assert.equal(models[0].id, "moonshotai/kimi-k3.2-flash");
+    assert.equal(models[0].name, "MoonshotAI: Kimi K3.2 Flash");
+    assert.equal(models[0].description, "fast multimodal model");
+    assert.equal(models[0].context_length, 1048576);
+    assert.deepEqual(models[0].pricing, { prompt: "0.0000003", completion: "0.0000012", input_cache_read: "0.000000006" });
+    assert.deepEqual(models[0].supported_parameters, ["tools", "temperature"]);
   } finally {
     mock.restore();
   }

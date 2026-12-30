@@ -269,6 +269,32 @@ test("拉取模型列表：account_id 缺失时报 503", async () => {
   );
 });
 
+test("拉取模型列表：保留上游名称、描述与价格等元数据", async () => {
+  const mock = installFetchMock(() =>
+    jsonResponse({
+      result: [
+        {
+          id: "@cf/meta/llama-3.1-8b-instruct",
+          name: "Llama 3.1 8B Instruct",
+          description: "text generation model",
+          pricing: { input: "0.01", output: "0.02" }
+        }
+      ]
+    })
+  );
+  try {
+    const models = await createAdapter().listModels!(createContext({ baseUrl: undefined, config: { account_id: "acc_config" } }));
+
+    assert.equal(models.length, 1);
+    assert.equal(models[0].id, "@cf/meta/llama-3.1-8b-instruct");
+    assert.equal(models[0].name, "Llama 3.1 8B Instruct");
+    assert.equal(models[0].description, "text generation model");
+    assert.deepEqual(models[0].pricing, { input: "0.01", output: "0.02" });
+  } finally {
+    mock.restore();
+  }
+});
+
 test("account_id 优先取凭证级（每个 token 配自己的账号），覆盖上游级", async () => {
   const mock = installFetchMock(() => jsonResponse({ result: [] }));
   try {

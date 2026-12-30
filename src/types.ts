@@ -164,6 +164,23 @@ export interface UpstreamCredential {
   config?: Record<string, unknown>;
 }
 
+/**
+ * 拉取上游模型列表时带回的元数据（显示名、归属、描述、上下文长度、上游原始价格）。
+ * 仅作展示/参考，不参与路由与网关计费；上游原始价格的结构因上游而异，原样保留。
+ */
+export interface UpstreamModelMeta {
+  /** 上游显示名称 */
+  name?: string;
+  /** 上游归属信息（如 OpenAI 的 owned_by） */
+  owned_by?: string;
+  /** 上游模型描述 */
+  description?: string;
+  /** 上下文窗口长度（token） */
+  context_length?: number;
+  /** 上游返回的价格信息，原样保留 */
+  pricing?: Record<string, unknown>;
+}
+
 export interface UpstreamModelConfig {
   alias: string;
   provider_model: string;
@@ -204,6 +221,10 @@ export interface UpstreamModelConfig {
    * 生图请求中会注入 watermark 字段，用户请求中的同名字段优先级更高。
    */
   watermark?: boolean;
+  /**
+   * 拉取上游模型时带回的元数据（显示名、归属、描述、上下文长度、上游原始价格），仅展示用。
+   */
+  upstream_meta?: UpstreamModelMeta;
 }
 
 export interface UpstreamConfig {
@@ -289,6 +310,8 @@ export interface ModelConfig {
   custom_fields?: Record<string, unknown>;
   /** 图片模型的水印开关（与首个路由保持一致，便于后台展示） */
   watermark?: boolean;
+  /** 拉取上游模型时带回的元数据（与首个路由保持一致，便于后台展示） */
+  upstream_meta?: UpstreamModelMeta;
   routes: ProviderRouteConfig[];
 }
 

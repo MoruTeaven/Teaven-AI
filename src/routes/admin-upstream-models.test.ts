@@ -1,0 +1,175 @@
+/**
+ * 「拉取上游模型」元数据回归测试。
+ *
+ * 运行方式：
+ *   npx esbuild src/routes/admin-upstream-models.test.ts --bundle --platform=node --format=esm --outfile=<tmp>/upstream-models.test.mjs
+ *   node --test <tmp>/upstream-models.test.mjs
+ *
+ * 覆盖场景：拉取接口带回上游名称、标识、归属、描述、上下文长度与原始价格；
+ * 勾选添加时这些元数据一并落库；编辑模型时未提交元数据不会把它抹掉。
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { Env } from "../types.ts";
+import { handleAdminRequest } from "./admin.ts";
+
+const ADMIN_TOKEN = "test-admin-token";
+
+function createFakeDb() {
+  let stored: string | undefined;
+
+  const db = {
+    prepare(sql: string) {
+      const statement = {
+        args: [] as unknown[],
+        bind(...args: unknown[]) {
+          statement.args = args;
+          return statement;
+        },
+        async first<T>() {
+          if (sql.includes("SELECT config_json FROM gateway_configs")) {
+            return (stored ? { config_json: stored } : null) as T;
+          }
+          throw new Error("unexpected first SQL: " + sql);
+        },
+        async run() {
+          if (sql.includes("INSERT INTO gateway_configs")) {
+            stored = String(statement.args[1]);
+            return {};
+          }
+          if (sql.includes("DELETE FROM gateway_configs")) {
+            stored = undefined;
+            return {};
+          }
+          throw new Error("unexpected run SQL: " + sql);
+        }
+      };
+      return statement;
+    }
+  };
+
+  return {
+    db,
+    getStored: () => stored
+  };
+}
+
+async function call(
+  env: Env,
+  method: string,
+  path: string,
+  body?: unknown
+): Promise<{ status: number; data: any }> {
+  const request = new Request("http://localhost:3000" + path, {
+    method,
+    headers: {
+      Authorization: `Bearer ${ADMIN_TOKEN}`,
+      "Content-Type": "application/json"
+    },
+    body: body === undefined ? undefined : JSON.stringify(body)
+  });
+  const response = await handleAdminRequest(request, env, "test-request", path);
+  const data = await response.json().catch(() => ({}));
+  return { status: response.status, data };
+}
+
+async function callOk(env: Env, method: string, path: string, body?: unknown): Promise<any> {
+  const result = await call(env, method, path, body);
+  assert.ok(result.status >= 200 && result.status < 300, `${method} ${path} -> ${result.status} ${JSON.stringify(result.data)}`);
+  return result.data;
+}
+
+test("拉取上游模型带回元数据，添加时落库且编辑不丢失", async () => {
+  const { db, getStored } = createFakeDb();
+  const env = { ADMIN_TOKEN, DB: db, TEST_API_KEY: "test-key" } as unknown as Env;
+
+  await callOk(env, "POST", "/admin/api/upstreams", {
+    upstream: {
+      id: "up1",
+      name: "U1",
+      plugin_id: "openai-compatible",
+      base_url: "https://example.com/v1",
+      credential_id: "env:TEST_API_KEY"
+    }
+  });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response(
+      JSON.stringify({
+        data: [
+          {
+            id: "moonshotai/kimi-k3.2-flash",
+            name: "MoonshotAI: Kimi K3.2 Flash",
+            owned_by: "moonshotai",
+            description: "fast multimodal model",
+            context_length: 1048576,
+            pricing: { prompt: "0.0000003", completion: "0.0000012", input_cache_read: "0.000000006" }
+          }
+        ]
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    )) as typeof fetch;
+
+  try {
+    const fetched = await callOk(env, "GET", "/admin/api/upstreams/up1/models");
+    assert.equal(fetched.supported, true);
+    assert.equal(fetched.models.length, 1);
+    const model = fetched.models[0];
+    assert.equal(model.id, "moonshotai/kimi-k3.2-flash");
+    assert.equal(model.name, "MoonshotAI: Kimi K3.2 Flash");
+    assert.equal(model.owned_by, "moonshotai");
+    assert.equal(model.description, "fast multimodal model");
+    assert.equal(model.context_length, 1048576);
+    assert.deepEqual(model.pricing, { prompt: "0.0000003", completion: "0.0000012", input_cache_read: "0.000000006" });
+    assert.equal(model.already_added, false);
+
+    await callOk(env, "POST", "/admin/api/upstreams/up1/models", {
+      models: [
+        {
+          id: model.id,
+          alias: model.alias,
+          name: model.name,
+          owned_by: model.owned_by,
+          description: model.description,
+          context_length: model.context_length,
+          pricing: model.pricing
+        }
+      ]
+    });
+
+    const expectedMeta = {
+      name: "MoonshotAI: Kimi K3.2 Flash",
+      owned_by: "moonshotai",
+      description: "fast multimodal model",
+      context_length: 1048576,
+      pricing: { prompt: "0.0000003", completion: "0.0000012", input_cache_read: "0.000000006" }
+    };
+
+    const findUpstreamModel = (config: any) =>
+      config.upstreams.find((item: any) => item.id === "up1").models.find((item: any) => item.alias === model.alias);
+
+    let stored = JSON.parse(getStored() || "{}");
+    assert.deepEqual(findUpstreamModel(stored).upstream_meta, expectedMeta);
+
+    const listed = await callOk(env, "GET", "/admin/api/models");
+    const listedModel = listed.data.find((item: any) => item.alias === model.alias);
+    assert.deepEqual(listedModel.upstream_meta, expectedMeta);
+
+    // 编辑表单不提交 upstream_meta：保存后应保留拉取时带回的元数据
+    await callOk(env, "PUT", "/admin/api/models/" + encodeURIComponent(model.alias), {
+      model: {
+        upstream_id: "up1",
+        alias: model.alias,
+        provider_model: model.id,
+        modality: "text",
+        supports_stream: true,
+        status: "active"
+      }
+    });
+    stored = JSON.parse(getStored() || "{}");
+    assert.deepEqual(findUpstreamModel(stored).upstream_meta, expectedMeta);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

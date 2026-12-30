@@ -22,6 +22,7 @@ import { upstreamError } from "../http/errors";
 import type { AsyncTaskOutputItem, AsyncTaskRecord, Env, ImageGenerationRequest } from "../types";
 import type { ProviderModelInfo, ProviderPlugin, ProviderPluginManifest, ProviderRequestContext, TaskPollResult } from "./types";
 import { forwardOpenAICompatibleChat } from "./openai-chat";
+import { normalizeProviderModelInfo } from "./model-info";
 import { joinUrl, mapUpstreamError, readUpstreamError } from "./upstream";
 
 const MANIFEST: ProviderPluginManifest = {
@@ -504,6 +505,7 @@ function getPollUrl(context: ProviderRequestContext, providerTaskId: string): st
 /**
  * 拉取魔搭模型列表（管理后台「一键拉取模型」）。
  * 走 OpenAI 兼容的 `GET /v1/models`，与文本链路同一个服务根地址。
+ * 上游返回的额外字段（名称、描述、价格等，若存在）原样保留。
  */
 async function fetchModelScopeModels(context: ProviderRequestContext): Promise<ProviderModelInfo[]> {
   const apiKey = context.credential.api_key;
@@ -524,10 +526,12 @@ async function fetchModelScopeModels(context: ProviderRequestContext): Promise<P
     throw await mapUpstreamError(upstream, `ModelScope models list returned ${upstream.status}`);
   }
 
-  const body = (await upstream.json()) as { data?: Array<{ id?: unknown; owned_by?: unknown }> };
-  return (body.data ?? [])
-    .filter((item) => typeof item.id === "string" && item.id.length > 0)
-    .map((item) => ({ id: item.id as string, owned_by: typeof item.owned_by === "string" ? item.owned_by : undefined }));
+  const body = (await upstream.json()) as { data?: unknown };
+  const items = Array.isArray(body.data) ? body.data : [];
+  return items
+    .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object" && !Array.isArray(item))
+    .map((item) => normalizeProviderModelInfo(item))
+    .filter((item): item is ProviderModelInfo => Boolean(item));
 }
 
 /**

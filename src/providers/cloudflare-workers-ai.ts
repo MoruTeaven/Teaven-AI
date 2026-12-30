@@ -2,6 +2,7 @@ import { jsonResponse } from "../http/response";
 import { upstreamError } from "../http/errors";
 import type { ChatCompletionRequest, Env, ImageGenerationRequest } from "../types";
 import type { ProviderConfigField, ProviderModelInfo, ProviderPlugin, ProviderPluginManifest, ProviderRequestContext } from "./types";
+import { normalizeProviderModelInfo } from "./model-info";
 import { joinUrl, mapUpstreamError } from "./upstream";
 
 const CONFIG_SCHEMA: ProviderConfigField[] = [
@@ -206,8 +207,8 @@ function resolveAccountBase(context: ProviderRequestContext): string {
 
 /**
  * 拉取 Workers AI 模型列表（管理后台「一键拉取模型」）。
- * Cloudflare 官方 `GET .../ai/v1/models` 返回 `{ result: [{ id }] }`，
- * 与 OpenAI 的 `{ data: [...] }` 不同，解析在这里归一。
+ * Cloudflare 官方 `GET .../ai/v1/models` 返回 `{ result: [{ id, ... }] }`，
+ * 与 OpenAI 的 `{ data: [...] }` 不同，解析在这里归一；条目上的其他字段（名称、描述、价格等）原样保留。
  */
 async function fetchWorkersAIModels(context: ProviderRequestContext): Promise<ProviderModelInfo[]> {
   const apiToken = context.credential.api_key;
@@ -227,10 +228,12 @@ async function fetchWorkersAIModels(context: ProviderRequestContext): Promise<Pr
     throw await mapUpstreamError(upstream, `Cloudflare Workers AI models list returned ${upstream.status}`);
   }
 
-  const body = (await upstream.json()) as { result?: Array<{ id?: unknown }> };
-  return (body.result ?? [])
-    .filter((item) => typeof item.id === "string" && item.id.length > 0)
-    .map((item) => ({ id: item.id as string }));
+  const body = (await upstream.json()) as { result?: unknown; data?: unknown };
+  const items = Array.isArray(body.result) ? body.result : Array.isArray(body.data) ? body.data : [];
+  return items
+    .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object" && !Array.isArray(item))
+    .map((item) => normalizeProviderModelInfo(item))
+    .filter((item): item is ProviderModelInfo => Boolean(item));
 }
 
 function stringConfig(config: Record<string, unknown> | undefined, key: string): string | undefined {

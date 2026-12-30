@@ -129,8 +129,16 @@ export interface TaskPollResult {
 export interface ProviderModelInfo {
   /** 上游真实模型名（如 `@cf/meta/llama-3.1-8b-instruct`） */
   id: string;
+  /** 上游显示名称（如 OpenRouter 的 `name`），仅展示用 */
+  name?: string;
   /** 上游归属信息（OpenAI 的 owned_by 等），仅展示用 */
   owned_by?: string;
+  /** 上游模型描述，仅展示用 */
+  description?: string;
+  /** 上下文窗口长度（token），仅展示用 */
+  context_length?: number;
+  /** 上游返回的价格信息（结构因上游而异，如 OpenRouter 的 prompt/completion），仅展示用 */
+  pricing?: Record<string, unknown>;
   /** 上游返回的其他元数据，原样保留 */
   [key: string]: unknown;
 }

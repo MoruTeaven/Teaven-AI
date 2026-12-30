@@ -469,6 +469,7 @@ export function listModels(config: GatewayConfig): ModelConfig[] {
         existing.output_price = existing.output_price ?? prices.output_price ?? undefined;
         existing.cache_price = existing.cache_price ?? prices.cache_price ?? undefined;
         existing.price_unit = existing.price_unit ?? prices.price_unit ?? undefined;
+        existing.upstream_meta = existing.upstream_meta ?? upstreamModel.upstream_meta;
         if (existing.status === "hidden" && upstreamModel.status !== "hidden") {
           existing.status = upstreamModel.status || "active";
         }
@@ -491,6 +492,7 @@ export function listModels(config: GatewayConfig): ModelConfig[] {
           price_unit: prices.price_unit ?? undefined,
           custom_fields: upstreamModel.custom_fields,
           watermark: upstreamModel.watermark,
+          upstream_meta: upstreamModel.upstream_meta,
           routes: [route]
         });
       }
@@ -637,6 +639,7 @@ export function validateGatewayConfig(config: GatewayConfig): void {
       }
       validateModelPriceFields(`model ${model.alias}`, model);
       validateCustomFields(`model ${model.alias}`, model.custom_fields);
+      validateUpstreamModelMeta(`model ${model.alias}`, model.upstream_meta);
       if (model.watermark !== undefined && typeof model.watermark !== "boolean") {
         throw new Error(`model ${model.alias} 的 watermark 必须是布尔值`);
       }
@@ -665,6 +668,37 @@ function validateCustomFields(owner: string, value: unknown): void {
   }
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error(`${owner} 的 custom_fields 必须是对象`);
+  }
+}
+
+/**
+ * 拉取上游模型时带回的元数据校验（仅展示用，不参与路由与计费）。
+ * 允许缺省；存在时各字段必须是预期类型。
+ */
+function validateUpstreamModelMeta(owner: string, value: unknown): void {
+  if (value === undefined) {
+    return;
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`${owner} 的 upstream_meta 必须是对象`);
+  }
+  const meta = value as Record<string, unknown>;
+  for (const field of ["name", "owned_by", "description"] as const) {
+    if (meta[field] !== undefined && typeof meta[field] !== "string") {
+      throw new Error(`${owner} 的 upstream_meta.${field} 必须是字符串`);
+    }
+  }
+  if (
+    meta.context_length !== undefined &&
+    (typeof meta.context_length !== "number" || !Number.isFinite(meta.context_length) || meta.context_length <= 0)
+  ) {
+    throw new Error(`${owner} 的 upstream_meta.context_length 必须是正数`);
+  }
+  if (
+    meta.pricing !== undefined &&
+    (!meta.pricing || typeof meta.pricing !== "object" || Array.isArray(meta.pricing))
+  ) {
+    throw new Error(`${owner} 的 upstream_meta.pricing 必须是对象`);
   }
 }
 

@@ -3,6 +3,7 @@ import { upstreamError } from "../http/errors";
 import type { AudioSpeechRequest, AudioTranscriptionRequest, ChatCompletionRequest, EmbeddingRequest, Env, ImageEditRequest, ImageGenerationRequest, ImageVariationRequest } from "../types";
 import type { ProviderModelInfo, ProviderPlugin, ProviderPluginManifest, ProviderRequestContext } from "./types";
 import { forwardOpenAICompatibleChat } from "./openai-chat";
+import { normalizeProviderModelInfo } from "./model-info";
 import { joinUrl, mapUpstreamError } from "./upstream";
 
 const MANIFEST: ProviderPluginManifest = {
@@ -303,7 +304,9 @@ function numberParam(...values: unknown[]): number | undefined {
 
 /**
  * 拉取上游模型列表（管理后台「一键拉取模型」）。
- * OpenAI 兼容协议统一是 `GET {base}/models`，返回 `{ data: [{ id, owned_by }] }`。
+ * OpenAI 兼容协议统一是 `GET {base}/models`，标准返回 `{ data: [{ id, owned_by }] }`；
+ * 聚合网关（如 OpenRouter）还会带回 `name / description / context_length / pricing` 等字段，
+ * 这里原样保留，供后台展示与添加模型时落库。
  */
 async function fetchOpenAIModels(context: ProviderRequestContext): Promise<ProviderModelInfo[]> {
   const apiKey = context.credential.api_key;
@@ -324,10 +327,12 @@ async function fetchOpenAIModels(context: ProviderRequestContext): Promise<Provi
     throw await mapUpstreamError(upstream, `Provider models list returned ${upstream.status}`);
   }
 
-  const body = (await upstream.json()) as { data?: Array<{ id?: unknown; owned_by?: unknown }> };
-  return (body.data ?? [])
-    .filter((item) => typeof item.id === "string" && item.id.length > 0)
-    .map((item) => ({ id: item.id as string, owned_by: typeof item.owned_by === "string" ? item.owned_by : undefined }));
+  const body = (await upstream.json()) as { data?: unknown };
+  const items = Array.isArray(body.data) ? body.data : [];
+  return items
+    .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object" && !Array.isArray(item))
+    .map((item) => normalizeProviderModelInfo(item))
+    .filter((item): item is ProviderModelInfo => Boolean(item));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
