@@ -2761,6 +2761,9 @@ const ADMIN_APP_HTML = `<!doctype html>
     }
     textarea { min-height: 80px; resize: vertical; font-size: 13px; line-height: 1.6; }
     input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+    .upstream-model-filters { display: flex; gap: 10px; margin-bottom: 10px; }
+    .upstream-model-filters input { flex: 1; min-width: 0; }
+    .upstream-model-filters select { width: 170px; flex-shrink: 0; }
     a { color: inherit; text-decoration: none; }
     code, pre { font-size: 12px; }
 
@@ -3279,6 +3282,14 @@ const ADMIN_APP_HTML = `<!doctype html>
             <button id="fetch-upstream-models-btn" type="button">从上游拉取</button>
             <button id="select-all-models-btn" class="secondary compact" type="button" disabled>全选</button>
           </div>
+          <div class="upstream-model-filters">
+            <input id="upstream-models-search" type="search" placeholder="搜索模型名称 / 标识 / 上游类型" autocomplete="off" aria-label="搜索上游模型">
+            <select id="upstream-models-modality" aria-label="按模态筛选">
+              <option value="all">全部模态</option>
+              ${MODALITY_OPTIONS_HTML}
+              <option value="unknown">未识别模态</option>
+            </select>
+          </div>
           <div id="upstream-models-status" class="muted" style="font-size:12px; margin-bottom:10px;">点击「从上游拉取」获取该上游可用模型（名称、标识、类型、上游价格），勾选后一键添加。</div>
           <div id="upstream-models-list" class="models-check-list"></div>
         </div>
@@ -3438,7 +3449,7 @@ const ADMIN_APP_HTML = `<!doctype html>
   </div>
   <script>
     (function () {
-      var state = { overview: null, config: null, models: [], selectedModelAlias: null, editingModelAlias: null, modelGroups: [], editingGroupAlias: null, upstreamModelsModalId: null, upstreamModels: [], users: [], apiKeys: [], usage: null, tasks: [] };
+      var state = { overview: null, config: null, models: [], selectedModelAlias: null, editingModelAlias: null, modelGroups: [], editingGroupAlias: null, upstreamModelsModalId: null, upstreamModels: [], upstreamModelChecked: {}, users: [], apiKeys: [], usage: null, tasks: [] };
       var titles = { dashboard: '仪表盘', upstreams: '上游管理', 'model-groups': '模型组', 'aggregation-groups': '聚合组', users: '用户管理', usage: '模型用量', tasks: '任务管理', config: '配置工具', settings: '站点设置' };
       var MODALITY_LABELS = ${JSON.stringify(MODALITY_LABELS)};
       var MEDIA_TYPE_LABELS = ${JSON.stringify(MEDIA_TYPE_LABELS)};
@@ -3532,6 +3543,8 @@ const ADMIN_APP_HTML = `<!doctype html>
       document.getElementById('fetch-upstream-models-btn').addEventListener('click', fetchUpstreamModelsList);
       document.getElementById('select-all-models-btn').addEventListener('click', toggleSelectAllModels);
       document.getElementById('add-selected-models-btn').addEventListener('click', addSelectedModels);
+      document.getElementById('upstream-models-search').addEventListener('input', renderUpstreamModelList);
+      document.getElementById('upstream-models-modality').addEventListener('change', renderUpstreamModelList);
       document.getElementById('add-credential-btn').addEventListener('click', addCredential);
       document.getElementById('upstream-credentials-list').addEventListener('click', handleCredentialsListClick);
       document.getElementById('create-user').addEventListener('click', function () { runWrite(this, createUser); });
@@ -4801,6 +4814,9 @@ const ADMIN_APP_HTML = `<!doctype html>
       function openUpstreamModelsModal(id) {
         state.upstreamModelsModalId = id || null;
         state.upstreamModels = [];
+        state.upstreamModelChecked = {};
+        document.getElementById('upstream-models-search').value = '';
+        document.getElementById('upstream-models-modality').value = 'all';
         var upstream = id ? findOverviewUpstream(id) : null;
         document.getElementById('upstream-models-title').textContent = '拉取上游模型：' + (upstream ? (upstream.name || upstream.id) : '');
         document.getElementById('upstream-models-list').innerHTML = '';
@@ -4829,7 +4845,8 @@ const ADMIN_APP_HTML = `<!doctype html>
             return;
           }
           state.upstreamModels = data.models;
-          renderUpstreamModelList(data.models);          status.textContent = '共 ' + data.models.length + ' 个模型，已添加 ' + data.models.filter(function (m) { return m.already_added; }).length + ' 个。';
+          state.upstreamModelChecked = {};
+          renderUpstreamModelList();
         } catch (error) {
           status.textContent = '拉取失败：' + (error.message || String(error));
         } finally {
@@ -4837,59 +4854,99 @@ const ADMIN_APP_HTML = `<!doctype html>
         }
       }
 
-      function renderUpstreamModelList(models) {
+      function filterUpstreamModels() {
+        var models = state.upstreamModels || [];
+        var keyword = value('upstream-models-search').toLowerCase();
+        var modality = value('upstream-models-modality') || 'all';
+        return models.filter(function (model) {
+          if (modality !== 'all') {
+            var modelModality = model.modality || 'unknown';
+            if (modelModality !== modality) return false;
+          }
+          if (!keyword) return true;
+          var haystack = [model.id, model.name, model.alias, model.upstream_type, model.owned_by, model.description, model.modality ? modalityText(model.modality) : '']
+            .filter(Boolean).join(' ').toLowerCase();
+          return haystack.indexOf(keyword) !== -1;
+        });
+      }
+
+      function updateUpstreamModelsStatus() {
+        var status = document.getElementById('upstream-models-status');
+        var models = state.upstreamModels || [];
+        var visible = filterUpstreamModels().length;
+        var added = models.filter(function (m) { return m.already_added; }).length;
+        var text = '共 ' + models.length + ' 个模型，已添加 ' + added + ' 个';
+        if (visible !== models.length) text += '，筛选后 ' + visible + ' 个';
+        status.textContent = text + '。';
+      }
+
+      function renderUpstreamModelList() {
         var list = document.getElementById('upstream-models-list');
-        list.innerHTML = models.map(function (model) {
-          var title = model.name && model.name !== model.id ? '<strong>' + esc(model.name) + '</strong>' : '';
-          var modalityBadge = model.modality ? '<span class="badge">' + esc(modalityText(model.modality)) + '</span>' : '';
-          var subParts = [];
-          if (model.upstream_type) subParts.push('上游类型 ' + model.upstream_type);
-          if (model.owned_by) subParts.push('归属 ' + model.owned_by);
-          if (model.context_length) subParts.push('上下文 ' + model.context_length);
-          var priceText = upstreamPricingText(model.pricing);
-          if (priceText) subParts.push('上游价格 ' + priceText);
-          return '<label class="models-check-item">' +
-            '<input type="checkbox" data-model-id="' + esc(model.id) + '" data-model-alias="' + esc(model.alias || model.id) + '"' + (model.already_added ? ' disabled' : '') + '>' +
-            '<span class="models-check-body">' +
-              '<span class="models-check-head">' + title + '<code>' + esc(model.id) + '</code>' + modalityBadge + (model.already_added ? '<span class="badge ok">已添加</span>' : '') + '</span>' +
-              (subParts.length ? '<span class="models-check-sub">' + esc(subParts.join(' · ')) + '</span>' : '') +
-            '</span>' +
-            '</label>';
-        }).join('');
-        document.getElementById('select-all-models-btn').disabled = !models.some(function (m) { return !m.already_added; });
+        var models = filterUpstreamModels();
+        var checked = state.upstreamModelChecked || {};
+        if (!models.length) {
+          list.innerHTML = '<div class="empty">' + ((state.upstreamModels || []).length ? '没有符合筛选条件的模型。' : '点击「从上游拉取」获取该上游可用模型。') + '</div>';
+        } else {
+          list.innerHTML = models.map(function (model) {
+            var title = model.name && model.name !== model.id ? '<strong>' + esc(model.name) + '</strong>' : '';
+            var modalityBadge = model.modality ? '<span class="badge">' + esc(modalityText(model.modality)) + '</span>' : '';
+            var subParts = [];
+            if (model.upstream_type) subParts.push('上游类型 ' + model.upstream_type);
+            if (model.owned_by) subParts.push('归属 ' + model.owned_by);
+            if (model.context_length) subParts.push('上下文 ' + model.context_length);
+            var priceText = upstreamPricingText(model.pricing);
+            if (priceText) subParts.push('上游价格 ' + priceText);
+            return '<label class="models-check-item">' +
+              '<input type="checkbox" data-model-id="' + esc(model.id) + '" data-model-alias="' + esc(model.alias || model.id) + '"' + (checked[model.id] ? ' checked' : '') + (model.already_added ? ' disabled' : '') + '>' +
+              '<span class="models-check-body">' +
+                '<span class="models-check-head">' + title + '<code>' + esc(model.id) + '</code>' + modalityBadge + (model.already_added ? '<span class="badge ok">已添加</span>' : '') + '</span>' +
+                (subParts.length ? '<span class="models-check-sub">' + esc(subParts.join(' · ')) + '</span>' : '') +
+              '</span>' +
+              '</label>';
+          }).join('');
+        }
+        var selectable = models.filter(function (m) { return !m.already_added; });
+        document.getElementById('select-all-models-btn').disabled = !selectable.length;
         document.getElementById('select-all-models-btn').textContent = '全选';
-        document.getElementById('add-selected-models-btn').disabled = !models.some(function (m) { return !m.already_added; });
+        updateUpstreamModelsStatus();
+        refreshAddSelectedButton();
         list.onchange = function (event) {
-          if (event.target.matches('input[type="checkbox"][data-model-id]')) { refreshAddSelectedButton(); }
+          if (event.target.matches('input[type="checkbox"][data-model-id]')) {
+            var modelId = event.target.getAttribute('data-model-id');
+            if (event.target.checked) state.upstreamModelChecked[modelId] = true; else delete state.upstreamModelChecked[modelId];
+            refreshAddSelectedButton();
+          }
         };
       }
 
       function toggleSelectAllModels() {
         var boxes = Array.prototype.slice.call(document.querySelectorAll('#upstream-models-list input[type="checkbox"][data-model-id]:not([disabled])'));
         var allChecked = boxes.length > 0 && boxes.every(function (box) { return box.checked; });
-        boxes.forEach(function (box) { box.checked = !allChecked; });
+        boxes.forEach(function (box) {
+          box.checked = !allChecked;
+          var modelId = box.getAttribute('data-model-id');
+          if (box.checked) state.upstreamModelChecked[modelId] = true; else delete state.upstreamModelChecked[modelId];
+        });
         document.getElementById('select-all-models-btn').textContent = allChecked ? '全选' : '取消全选';
         refreshAddSelectedButton();
       }
 
       function refreshAddSelectedButton() {
-        var checked = document.querySelectorAll('#upstream-models-list input[type="checkbox"][data-model-id]:checked:not([disabled])');
-        document.getElementById('add-selected-models-btn').disabled = checked.length === 0;
+        document.getElementById('add-selected-models-btn').disabled = Object.keys(state.upstreamModelChecked || {}).length === 0;
       }
 
       async function addSelectedModels() {
         var id = state.upstreamModelsModalId;
         if (!id) return;
-        var checked = Array.prototype.slice.call(document.querySelectorAll('#upstream-models-list input[type="checkbox"][data-model-id]:checked:not([disabled])'));
-        if (!checked.length) return;
+        var checkedIds = Object.keys(state.upstreamModelChecked || {});
+        if (!checkedIds.length) return;
         var byId = {};
         (state.upstreamModels || []).forEach(function (model) { byId[model.id] = model; });
-        var models = checked.map(function (box) {
-          var modelId = box.getAttribute('data-model-id');
+        var models = checkedIds.map(function (modelId) {
           var fetched = byId[modelId] || {};
           return {
             id: modelId,
-            alias: box.getAttribute('data-model-alias') || modelId,
+            alias: fetched.alias || modelId,
             name: fetched.name || undefined,
             owned_by: fetched.owned_by || undefined,
             description: fetched.description || undefined,
@@ -4909,6 +4966,8 @@ const ADMIN_APP_HTML = `<!doctype html>
             body: JSON.stringify({ models: models })
           });
           setStatus('已添加 ' + data.added + ' 个模型到上游 ' + id, 'ok');
+          state.upstreamModels = [];
+          state.upstreamModelChecked = {};
           closeModal('upstream-models-modal');
           await loadAll();
         } catch (error) {
