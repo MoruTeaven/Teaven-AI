@@ -4567,6 +4567,9 @@ const ADMIN_APP_HTML = `<!doctype html>
         document.getElementById('upstream-admin-status').value = 'active';
         renderUpstreamDynamicFields();
         renderCredentialsList([]);
+        // 清空后表单回到「添加上游」状态（ID 已清空，保存会创建新上游）
+        var titleEl = document.getElementById('upstream-modal-title');
+        if (titleEl) titleEl.textContent = '添加上游';
       }
 
       // ── 多凭证池编辑器 ──
@@ -4869,6 +4872,8 @@ const ADMIN_APP_HTML = `<!doctype html>
 
       async function createUser() {
         var body = { email: value('user-email'), name: value('user-name'), nickname: value('user-nickname'), role: value('user-role') };
+        if (!body.email) { setStatus('请输入邮箱', 'error'); return; }
+        if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(body.email)) { setStatus('邮箱格式不正确', 'error'); return; }
         await api('/admin/api/users', { method: 'POST', body: JSON.stringify(body) });
         await loadAll(); setStatus('用户已创建：' + body.email, 'ok'); closeModal('user-modal'); resetUserForm();
       }
@@ -4908,7 +4913,22 @@ const ADMIN_APP_HTML = `<!doctype html>
         var params = new URLSearchParams(); params.set('limit', value('task-limit')); if (value('task-status')) params.set('status', value('task-status')); if (value('task-query')) params.set('q', value('task-query'));
         var data = await api('/admin/api/tasks?' + params.toString()); state.tasks = data.data || []; renderTasks(state.tasks); setStatus('任务已加载。', 'ok');
       }
-      async function validateConfig() { var data = await api('/admin/api/config/validate', { method: 'POST', body: JSON.stringify({ config_json: value('config-json') }) }); document.getElementById('config-output').textContent = JSON.stringify(data, null, 2); }
+      async function validateConfig() {
+        var btn = document.getElementById('validate-config');
+        var output = document.getElementById('config-output');
+        if (btn) btn.disabled = true;
+        output.textContent = '正在校验...';
+        try {
+          var data = await api('/admin/api/config/validate', { method: 'POST', body: JSON.stringify({ config_json: value('config-json') }) });
+          output.textContent = JSON.stringify(data, null, 2);
+          setStatus(data.valid ? '配置校验通过' : '配置校验未通过，请查看输出', data.valid ? 'ok' : 'error');
+        } catch (error) {
+          output.textContent = '校验失败：' + (error.message || String(error));
+          setStatus('校验失败：' + (error.message || String(error)), 'error');
+        } finally {
+          if (btn) btn.disabled = false;
+        }
+      }
       function fillCurrentConfig() { document.getElementById('config-json').value = state.config ? state.config.config_json : ''; }
 
       async function loadSettings() {
@@ -5040,7 +5060,7 @@ const ADMIN_APP_HTML = `<!doctype html>
       async function handleModelAction(event) {
         var view = event.target.closest('[data-model-view]'); var edit = event.target.closest('[data-model-edit]'); var del = event.target.closest('[data-model-delete]');
         if (view) { closeModal('upstream-view-modal'); viewModel(view.getAttribute('data-model-view')); return; }
-        if (edit) { closeModal('upstream-view-modal'); fillModelEditor(edit.getAttribute('data-model-edit'), true); openModal('model-modal', 'model-modal-title', '编辑模型'); }
+        if (edit) { closeModal('upstream-view-modal'); if (fillModelEditor(edit.getAttribute('data-model-edit'), true)) openModal('model-modal', 'model-modal-title', '编辑模型'); }
         if (del && confirm('确定删除模型 ' + del.getAttribute('data-model-delete') + '？')) { runWrite(del, async function () { await api('/admin/api/models/' + encodeURIComponent(del.getAttribute('data-model-delete')), { method: 'DELETE' }); await loadAll(); if (state.viewingUpstreamId) viewUpstream(state.viewingUpstreamId); }); }
       }
 
@@ -5081,7 +5101,7 @@ const ADMIN_APP_HTML = `<!doctype html>
         });
       }
 
-      function fillModelEditor(alias, editing) { var model = state.models.find(function (item) { return item.alias === alias; }); if (!model) return; state.editingModelAlias = editing ? alias : null; var route = model.routes && model.routes[0] ? model.routes[0] : {}; document.getElementById('model-json').value = JSON.stringify(toModelInput(model), null, 2); document.getElementById('model-alias').value = model.alias; document.getElementById('model-modality').value = model.modality; document.getElementById('model-type').value = model.model_type || 'ai'; document.getElementById('model-reasoning-type').value = model.reasoning_type || 'standard'; setModelMediaTypeChecks('model-input-types', Array.isArray(model.input_types) && model.input_types.length ? model.input_types : defaultInputTypesForModality(model.modality, model.image_mode)); setModelMediaTypeChecks('model-output-types', Array.isArray(model.output_types) && model.output_types.length ? model.output_types : defaultOutputTypesForModality(model.modality)); toggleImageModeField(model.modality); toggleImageSizesSection(model.modality); toggleStreamField(model.modality); document.getElementById('model-image-mode').value = model.image_mode || 'text-to-image'; document.getElementById('model-watermark').value = model.watermark === true ? 'true' : model.watermark === false ? 'false' : ''; document.getElementById('model-status').value = model.status; document.getElementById('model-stream').value = String(model.supports_stream !== false); var select = document.getElementById('model-upstream-select'); if (select.options.length > 1) { select.value = route.upstream_id || ''; } document.getElementById('route-provider-model').value = route.provider_model || ''; document.getElementById('route-priority').value = route.priority || 1; document.getElementById('model-input-price').value = model.input_price || ''; document.getElementById('model-output-price').value = model.output_price || ''; document.getElementById('model-cache-price').value = model.cache_price || ''; document.getElementById('model-price-unit').value = model.price_unit || 'per_1m_tokens'; document.getElementById('model-price-time-rules').value = Array.isArray(model.price_time_rules) && model.price_time_rules.length ? JSON.stringify(model.price_time_rules, null, 2) : ''; document.getElementById('model-price-tiers').value = Array.isArray(model.price_tiers) && model.price_tiers.length ? JSON.stringify(model.price_tiers, null, 2) : ''; document.getElementById('model-price-timezone').value = model.price_timezone || ''; document.getElementById('model-custom-fields').value = model.custom_fields ? JSON.stringify(model.custom_fields, null, 2) : ''; document.getElementById('image-sizes-list').innerHTML = ''; if (model.modality === 'image_generation' && model.supported_image_sizes) { model.supported_image_sizes.forEach(function (preset) { appendImageSizeRow(preset); }); } }
+      function fillModelEditor(alias, editing) { var model = state.models.find(function (item) { return item.alias === alias; }); if (!model) return false; state.editingModelAlias = editing ? alias : null; var route = model.routes && model.routes[0] ? model.routes[0] : {}; document.getElementById('model-json').value = JSON.stringify(toModelInput(model), null, 2); document.getElementById('model-alias').value = model.alias; document.getElementById('model-modality').value = model.modality; document.getElementById('model-type').value = model.model_type || 'ai'; document.getElementById('model-reasoning-type').value = model.reasoning_type || 'standard'; setModelMediaTypeChecks('model-input-types', Array.isArray(model.input_types) && model.input_types.length ? model.input_types : defaultInputTypesForModality(model.modality, model.image_mode)); setModelMediaTypeChecks('model-output-types', Array.isArray(model.output_types) && model.output_types.length ? model.output_types : defaultOutputTypesForModality(model.modality)); toggleImageModeField(model.modality); toggleImageSizesSection(model.modality); toggleStreamField(model.modality); document.getElementById('model-image-mode').value = model.image_mode || 'text-to-image'; document.getElementById('model-watermark').value = model.watermark === true ? 'true' : model.watermark === false ? 'false' : ''; document.getElementById('model-status').value = model.status; document.getElementById('model-stream').value = String(model.supports_stream !== false); var select = document.getElementById('model-upstream-select'); if (select.options.length > 1) { select.value = route.upstream_id || ''; } document.getElementById('route-provider-model').value = route.provider_model || ''; document.getElementById('route-priority').value = route.priority || 1; document.getElementById('model-input-price').value = model.input_price || ''; document.getElementById('model-output-price').value = model.output_price || ''; document.getElementById('model-cache-price').value = model.cache_price || ''; document.getElementById('model-price-unit').value = model.price_unit || 'per_1m_tokens'; document.getElementById('model-price-time-rules').value = Array.isArray(model.price_time_rules) && model.price_time_rules.length ? JSON.stringify(model.price_time_rules, null, 2) : ''; document.getElementById('model-price-tiers').value = Array.isArray(model.price_tiers) && model.price_tiers.length ? JSON.stringify(model.price_tiers, null, 2) : ''; document.getElementById('model-price-timezone').value = model.price_timezone || ''; document.getElementById('model-custom-fields').value = model.custom_fields ? JSON.stringify(model.custom_fields, null, 2) : ''; document.getElementById('image-sizes-list').innerHTML = ''; if (model.modality === 'image_generation' && model.supported_image_sizes) { model.supported_image_sizes.forEach(function (preset) { appendImageSizeRow(preset); }); } return true; }
       function viewModel(alias) {
         state.selectedModelAlias = alias;
         renderModelDetail();
@@ -5157,7 +5177,12 @@ const ADMIN_APP_HTML = `<!doctype html>
             return;
           }
           state.upstreamModels = data.models;
-          state.upstreamModelChecked = {};
+          // 重新拉取时保留仍然存在且尚未添加的勾选，避免刷新列表后丢失已选模型
+          var keptChecked = {};
+          (data.models || []).forEach(function (model) {
+            if (state.upstreamModelChecked && state.upstreamModelChecked[model.id] && !model.already_added) keptChecked[model.id] = true;
+          });
+          state.upstreamModelChecked = keptChecked;
           renderUpstreamModelList();
         } catch (error) {
           if (seq !== upstreamModelsSeq || state.upstreamModelsModalId !== id) return;
@@ -5323,14 +5348,16 @@ const ADMIN_APP_HTML = `<!doctype html>
             body: JSON.stringify({ models: added })
           });
           if (seq !== upstreamModelsSeq || state.upstreamModelsModalId !== id) return;
-          setStatus('已同步 ' + data.synced + ' 个已添加模型的上游信息', 'ok');
-          document.getElementById('upstream-models-status').textContent = '已同步 ' + data.synced + ' 个已添加模型的上游信息（价格、上下文长度、模态等）。';
           await loadAll();
+          if (seq !== upstreamModelsSeq || state.upstreamModelsModalId !== id) return;
+          // 同步完成后重新拉取列表，让价格/上下文等上游信息立即反映到弹窗里
+          await fetchUpstreamModelsList();
+          setStatus('已同步 ' + data.synced + ' 个已添加模型的上游信息', 'ok');
         } catch (error) {
           if (seq !== upstreamModelsSeq || state.upstreamModelsModalId !== id) return;
           setStatus('同步失败：' + (error.message || String(error)), 'error');
         } finally {
-          if (seq === upstreamModelsSeq && state.upstreamModelsModalId === id) syncBtn.disabled = false;
+          if (state.upstreamModelsModalId === id) syncBtn.disabled = false;
         }
       }
       function renderUpstreamDetail(upstream, raw) { var providers = (state.overview && state.overview.providers) || []; var plugin = findProvider(providers, upstream.plugin_id); var models = (raw && raw.models) || upstream.models || []; var modelRows = models.length ? models.map(function (model) { return '<tr><td><code>' + esc(model.alias) + '</code></td><td><code>' + esc(model.provider_model) + '</code>' + (model.upstream_meta && model.upstream_meta.name ? '<div class="muted" style="font-size:12px;">' + esc(model.upstream_meta.name) + '</div>' : '') + '</td><td>' + esc(modalityText(model.modality)) + '</td><td>' + (model.modality === 'image_generation' ? esc(imageModeText(model.image_mode)) : '-') + '</td><td><span class="badge ' + statusClass(model.status || 'active') + '">' + esc(statusText(model.status || 'active')) + '</span></td><td>' + (model.supports_stream !== false ? '支持' : '不支持') + '</td><td>' + esc(model.priority == null ? '未设置' : model.priority) + '</td><td>' + esc(model.weight == null ? '未设置' : model.weight) + '</td><td>' + priceTripletText(model.input_price, model.output_price, model.cache_price, model.price_unit) + priceExtrasText(model.price_time_rules, model.price_tiers) + '</td><td><div class="actions" style="gap:4px;"><button type="button" class="secondary compact" data-model-view="' + esc(model.alias) + '">查看</button><button type="button" class="secondary compact" data-model-edit="' + esc(model.alias) + '">编辑</button><button type="button" class="danger compact" data-model-delete="' + esc(model.alias) + '">删除</button></div></td></tr>'; }).join('') : '<tr><td colspan="10" class="empty">暂无模型。</td></tr>'; var credentials = upstream.credentials || []; var credRows = credentials.length ? credentials.map(function (cred) { var limits = Array.isArray(cred.limits) ? cred.limits : []; var limitText = limits.length ? limits.map(function (l) { return windowText(l.window) + '：' + (l.max_requests == null ? '∞ req' : (l.max_requests + ' req')) + ' / ' + (l.max_tokens == null ? '∞ tok' : (l.max_tokens + ' tok')); }).join('；') : '无限制'; return '<tr><td><code>' + esc(cred.id) + '</code>' + (cred.label ? '<br><span class="muted">' + esc(cred.label) + '</span>' : '') + '</td><td><code>' + esc(cred.credential_id || '未配置') + '</code><br><span class="badge ' + (cred.credential_configured ? 'ok' : 'danger') + '">' + (cred.credential_configured ? '已配置' : '缺少') + '</span></td><td>' + esc(cred.weight == null ? 1 : cred.weight) + '</td><td><span class="badge ' + statusClass(cred.status || 'active') + '">' + esc(statusText(cred.status || 'active')) + '</span></td><td style="font-size:12px;">' + esc(limitText) + '</td></tr>'; }).join('') : '<tr><td colspan="5" class="empty">未配置多凭证池，使用上方默认 API Key。</td></tr>'; return '<div class="entity-meta">' +
@@ -5414,6 +5441,10 @@ const ADMIN_APP_HTML = `<!doctype html>
         var breadcrumb = document.getElementById('breadcrumb-section'); if (breadcrumb) breadcrumb.textContent = titles[section];
         var changed = activeSection !== section;
         activeSection = section;
+        if (changed) {
+          document.title = titles[section] + ' · Teaven AI 管理后台';
+          if (window.scrollTo) window.scrollTo(0, 0);
+        }
         var historyMode = options.history || 'push';
         if (historyMode !== 'none') {
           var targetHash = '#' + section;
