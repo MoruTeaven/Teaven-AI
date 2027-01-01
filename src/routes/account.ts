@@ -1967,6 +1967,10 @@ Content-Type: application/json</code></pre></div>
     let activeTestTaskId = null;
     let testController = null;
     let lastFocused = null;
+    let taskDetailRequestSeq = 0;
+    let actionInFlight = false;
+    let profileDirty = false;
+    let activeSectionId = null;
     const $ = (selector) => document.querySelector(selector);
     const fmt = new Intl.NumberFormat('zh-CN');
     const pageTitles = { dashboard: '仪表盘', profile: '个人资料', 'api-keys': 'API Key', models: '可用模型', test: '测试体验', 'api-docs': '接口文档', usage: '用量统计', tasks: '任务管理' };
@@ -1993,6 +1997,21 @@ Content-Type: application/json</code></pre></div>
       return data;
     }
 
+    // 写操作统一包装：同一时间只允许一个写请求，按钮在请求期间禁用，失败时在状态栏提示。
+    async function runAction(button, fn) {
+      if (actionInFlight) return;
+      actionInFlight = true;
+      if (button) button.disabled = true;
+      try {
+        await fn();
+      } catch (error) {
+        $('#status').textContent = error && error.message ? error.message : String(error);
+      } finally {
+        actionInFlight = false;
+        if (button && document.contains(button)) button.disabled = false;
+      }
+    }
+
     async function load() {
       state = await api('/account/api/profile');
       render();
@@ -2003,6 +2022,7 @@ Content-Type: application/json</code></pre></div>
       // 用户正在表单里输入时跳过自动刷新，避免输入被重绘覆盖
       const active = document.activeElement;
       if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT')) return;
+      if (actionInFlight || document.querySelector('.modal.open')) return;
       const now = Date.now();
       if (now - lastAutoRefreshAt < 1000) return;
       lastAutoRefreshAt = now;
@@ -2014,10 +2034,13 @@ Content-Type: application/json</code></pre></div>
 
     function render() {
        const user = state.user;
-       $('#subtitle').textContent = user.name ? user.name + ' · ' + user.email : user.email;
-       $('#status').textContent = '数据已更新';
-        $('#profileName').value = user.name || '';
-        $('#profileEmail').value = user.email || '';
+        $('#subtitle').textContent = user.name ? user.name + ' · ' + user.email : user.email;
+        $('#status').textContent = '数据已更新';
+        // 未保存的昵称输入在自动刷新、密钥操作等触发的重绘中保留，避免被服务端旧值覆盖
+        if (!profileDirty) {
+          if (document.activeElement !== $('#profileName')) $('#profileName').value = user.name || '';
+          $('#profileEmail').value = user.email || '';
+        }
         $('#profileMeta').innerHTML = '<div class="entity-row"><span>用户 ID</span><code>' + escapeHtml(user.id) + '</code></div><div class="entity-row"><span>组织 ID</span><code>' + escapeHtml(user.organization_id) + '</code></div><div class="entity-row"><span>角色</span><span>' + escapeHtml(user.role) + '</span></div><div class="entity-row"><span>存储</span><span>' + escapeHtml(state.storage.source) + '</span></div>';
        $('#statKeys').textContent = fmt.format(state.api_keys.length);
        $('#statRequests').textContent = fmt.format(state.usage.total_requests);
@@ -2474,7 +2497,12 @@ Content-Type: application/json</code></pre></div>
           if (terminal) {
             activeTestTaskPoll = null;
             activeTestTaskId = null;
-            await load();
+            // 任务已完成，列表刷新失败不应把结果误报为测试失败
+            try {
+              await load();
+            } catch (error) {
+              $('#status').textContent = '任务已结束，但刷新页面数据失败：' + (error.message || String(error));
+            }
             return;
           }
           activeTestTaskPoll = setTimeout(() => pollTestTask(taskId, attempt + 1), 2000);
@@ -2745,6 +2773,7 @@ Content-Type: application/json</code></pre></div>
     }
 
     async function openTaskDetailModal(taskId) {
+      const requestSeq = ++taskDetailRequestSeq;
       taskModalTitle.textContent = '任务详情：' + taskId;
       taskModalBody.innerHTML = '<div class="notice" style="text-align:center;">正在加载任务详情...</div>';
       taskModal.classList.add('open');
@@ -2754,15 +2783,19 @@ Content-Type: application/json</code></pre></div>
 
       try {
         const data = await api('/account/api/tasks/' + encodeURIComponent(taskId));
+        // 快速切换任务时丢弃过期响应，避免旧任务内容覆盖新任务
+        if (requestSeq !== taskDetailRequestSeq) return;
         const task = data.task;
         taskModalTitle.textContent = '任务详情：' + task.id;
         taskModalBody.innerHTML = renderTaskDetailModalBody(task);
       } catch (error) {
+        if (requestSeq !== taskDetailRequestSeq) return;
         taskModalBody.innerHTML = '<div class="notice" style="color:var(--danger);">加载失败: ' + escapeHtml(error.message) + '</div>';
       }
     }
 
     function closeTaskDetailModal() {
+      taskDetailRequestSeq++;
       taskModal.classList.remove('open');
       taskModal.setAttribute('aria-hidden', 'true');
       document.body.classList.remove('modal-open');
@@ -2828,21 +2861,54 @@ Content-Type: application/json</code></pre></div>
       return html;
     }
 
-    function activateSection(sectionId) {
+    function activateSection(sectionId, options = {}) {
+      const target = pageTitles[sectionId] ? sectionId : 'dashboard';
       document.querySelectorAll('.section').forEach((el) => el.style.display = 'none');
       document.querySelectorAll('.nav a').forEach((el) => el.classList.remove('active'));
-      const section = $('#' + sectionId);
-      const navLink = document.querySelector('.nav a[data-section="' + sectionId + '"]');
+      const section = $('#' + target);
+      const navLink = document.querySelector('.nav a[data-section="' + target + '"]');
       if (section) section.style.display = 'block';
       if (navLink) navLink.classList.add('active');
-      $('#page-title').textContent = pageTitles[sectionId] || '仪表盘';
-      window.history.pushState({ section: sectionId }, '', '#' + sectionId);
+      $('#page-title').textContent = pageTitles[target] || '仪表盘';
+      const changed = activeSectionId !== target;
+      activeSectionId = target;
+      const historyMode = options.history || 'push';
+      if (historyMode !== 'none') {
+        const targetHash = '#' + target;
+        if (changed || window.location.hash !== targetHash) {
+          if (historyMode === 'replace' || window.location.hash === targetHash) {
+            window.history.replaceState({ section: target }, '', targetHash);
+          } else {
+            window.history.pushState({ section: target }, '', targetHash);
+          }
+        }
+      }
     }
+
+    window.addEventListener('popstate', () => {
+      activateSection(window.location.hash.slice(1), { history: 'none' });
+    });
+    window.addEventListener('hashchange', () => {
+      const hashSection = window.location.hash.slice(1) || 'dashboard';
+      if (hashSection !== activeSectionId) activateSection(hashSection, { history: 'none' });
+    });
+
+    $('#profileName').addEventListener('input', () => { profileDirty = true; });
 
     $('#profileForm').addEventListener('submit', async (event) => {
        event.preventDefault();
-       await api('/account/api/profile', { method: 'PATCH', body: JSON.stringify({ name: $('#profileName').value }) });
-       await load();
+       const submitBtn = event.target.querySelector('button[type="submit"]');
+       if (submitBtn) submitBtn.disabled = true;
+       try {
+         await api('/account/api/profile', { method: 'PATCH', body: JSON.stringify({ name: $('#profileName').value }) });
+         profileDirty = false;
+         await load();
+         $('#status').textContent = '个人资料已保存';
+       } catch (error) {
+         $('#status').textContent = '保存资料失败：' + (error && error.message ? error.message : String(error));
+       } finally {
+         if (submitBtn) submitBtn.disabled = false;
+       }
      });
 
       $('#testForm').addEventListener('submit', async (event) => {
@@ -2898,7 +2964,12 @@ Content-Type: application/json</code></pre></div>
             renderTestTaskPreview(result.task, selectedModel.modality === 'image_generation' ? '生图任务已创建，正在自动等待图片结果...' : '任务已创建，正在自动等待结果...');
             activeTestTaskId = result.task.id;
             activeTestTaskPoll = setTimeout(() => pollTestTask(result.task.id), 1200);
-            await load();
+            // 任务已创建，刷新列表失败只提示刷新失败，不改写为测试失败
+            try {
+              await load();
+            } catch (error) {
+              $('#status').textContent = '任务已创建，但刷新页面数据失败：' + (error.message || String(error));
+            }
           } else {
             const answer = testAnswerFromResult(result);
             const title = result.mode === 'stream' ? '流式测试完成' : '测试成功';
@@ -3050,10 +3121,12 @@ Content-Type: application/json</code></pre></div>
     if (mobileMenu) mobileMenu.addEventListener('click', openMobileNav);
     if (mobileBackdrop) mobileBackdrop.addEventListener('click', closeMobileNav);
 
-    $('#refresh').addEventListener('click', () => {
-      $('#status').textContent = '正在刷新...';
-      load().then(() => { $('#status').textContent = '已刷新'; });
-    });
+      $('#refresh').addEventListener('click', () => {
+        $('#status').textContent = '正在刷新...';
+        load()
+          .then(() => { $('#status').textContent = '已刷新'; })
+          .catch((error) => { $('#status').textContent = '刷新失败：' + (error && error.message ? error.message : String(error)); });
+      });
 
     document.querySelectorAll('.nav a').forEach((link) => {
       link.addEventListener('click', (event) => {
@@ -3090,14 +3163,17 @@ Content-Type: application/json</code></pre></div>
         if (!model) return;
         const nextEnabled = model.enabled === false;
         const enabledAliases = state.models.filter((m) => (m.id === alias ? nextEnabled : m.enabled !== false)).map((m) => m.id);
-        $('#modelSaveStatus').textContent = '正在保存...';
-        try {
-          await api('/account/api/profile', { method: 'PATCH', body: JSON.stringify({ enabled_models: enabledAliases }) });
-          await load();
-          $('#modelSaveStatus').textContent = '已保存：' + (nextEnabled ? '启用' : '弃用') + ' ' + alias;
-        } catch (err) {
-          $('#modelSaveStatus').textContent = '保存失败：' + (err && err.message ? err.message : '未知错误');
-        }
+        await runAction(modelToggle, async () => {
+          $('#modelSaveStatus').textContent = '正在保存...';
+          try {
+            await api('/account/api/profile', { method: 'PATCH', body: JSON.stringify({ enabled_models: enabledAliases }) });
+            await load();
+            $('#modelSaveStatus').textContent = '已保存：' + (nextEnabled ? '启用' : '弃用') + ' ' + alias;
+          } catch (err) {
+            $('#modelSaveStatus').textContent = '保存失败：' + (err && err.message ? err.message : '未知错误');
+            throw err;
+          }
+        });
         return;
       }
 
@@ -3116,15 +3192,23 @@ Content-Type: application/json</code></pre></div>
       const toggleKey = event.target.closest('[data-toggle-key]');
       if (toggleKey) {
         const key = state.api_keys.find((item) => item.id === toggleKey.dataset.toggleKey);
-        if (key) {
+        if (!key) return;
+        await runAction(toggleKey, async () => {
           await api('/account/api/api-keys/' + encodeURIComponent(key.id), { method: 'PATCH', body: JSON.stringify({ status: key.status === 'active' ? 'disabled' : 'active' }) });
           await load();
-        }
+          $('#status').textContent = key.status === 'active' ? '已禁用 API Key' : '已启用 API Key';
+        });
+        return;
       }
       const deleteKey = event.target.closest('[data-delete-key]');
-      if (deleteKey && confirm('确定删除这个 API Key？删除后不可恢复。')) {
-        await api('/account/api/api-keys/' + encodeURIComponent(deleteKey.dataset.deleteKey), { method: 'DELETE' });
-        await load();
+      if (deleteKey) {
+        if (!confirm('确定删除这个 API Key？删除后不可恢复。')) return;
+        await runAction(deleteKey, async () => {
+          await api('/account/api/api-keys/' + encodeURIComponent(deleteKey.dataset.deleteKey), { method: 'DELETE' });
+          await load();
+          $('#status').textContent = 'API Key 已删除';
+        });
+        return;
       }
       const revealKey = event.target.closest('[data-reveal-key]');
       if (revealKey) {
@@ -3135,8 +3219,14 @@ Content-Type: application/json</code></pre></div>
         box.style.display = 'block';
         box.innerHTML = '<label class="full">请输入访问口令以验证身份<input id="reveal-token-' + keyId + '" type="password" placeholder="用户中心访问口令" autocomplete="current-password"></label><button class="compact" id="reveal-confirm-' + keyId + '" type="button">验证并查看</button><div id="reveal-result-' + keyId + '"></div>';
         $('#reveal-confirm-' + keyId).addEventListener('click', async () => {
+          const confirmBtn = $('#reveal-confirm-' + keyId);
           const accessToken = $('#reveal-token-' + keyId).value;
-          if (!accessToken) return;
+          if (!accessToken) {
+            $('#reveal-result-' + keyId).innerHTML = '<p class="muted" style="color:var(--danger);">请输入访问口令。</p>';
+            return;
+          }
+          if (confirmBtn.disabled) return;
+          confirmBtn.disabled = true;
           try {
             const data = await api('/account/api/api-keys/' + encodeURIComponent(keyId) + '/reveal', { method: 'POST', body: JSON.stringify({ access_token: accessToken }) });
             $('#reveal-result-' + keyId).innerHTML = '<strong>密钥明文：</strong><p class="row"><code style="word-break:break-all;flex:1;">' + escapeHtml(data.token) + '</code><button class="compact" id="copy-reveal-' + keyId + '" type="button">复制</button></p><p class="muted">请妥善保管。</p>';
@@ -3144,13 +3234,20 @@ Content-Type: application/json</code></pre></div>
             $('#reveal-token-' + keyId).value = '';
           } catch (error) {
             $('#reveal-result-' + keyId).innerHTML = '<p class="muted" style="color:var(--danger);">' + escapeHtml(error.message) + '</p>';
+          } finally {
+            if (document.contains(confirmBtn)) confirmBtn.disabled = false;
           }
         });
       }
       const cancelTask = event.target.closest('[data-cancel-task]');
-      if (cancelTask && confirm('确定取消这个任务？')) {
-        await api('/account/api/tasks/' + encodeURIComponent(cancelTask.dataset.cancelTask) + '/cancel', { method: 'POST' });
-        await load();
+      if (cancelTask) {
+        if (!confirm('确定取消这个任务？')) return;
+        await runAction(cancelTask, async () => {
+          await api('/account/api/tasks/' + encodeURIComponent(cancelTask.dataset.cancelTask) + '/cancel', { method: 'POST' });
+          await load();
+          $('#status').textContent = '任务已取消';
+        });
+        return;
       }
       const viewTask = event.target.closest('[data-view-task]');
       if (viewTask) {
@@ -3238,7 +3335,7 @@ Content-Type: application/json</code></pre></div>
     if (initIcon) initIcon.className = savedTheme === 'dark' ? 'ri-sun-line' : 'ri-moon-line';
 
     const initialSection = window.location.hash.slice(1) || 'dashboard';
-    activateSection(initialSection);
+    activateSection(initialSection, { history: 'replace' });
 
     load().catch((error) => {
       document.body.innerHTML = '<div class="layout"><main class="content"><div class="card"><h1>载入失败</h1><p class="subtitle">' + escapeHtml(error.message) + '</p><p><a href="/account/login" style="color: var(--accent)">重新登录</a></p></div></main></div>';

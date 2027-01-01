@@ -3633,6 +3633,9 @@ const ADMIN_APP_HTML = `<!doctype html>
       var statusEl = document.getElementById('status');
       var lastAutoRefreshAt = Date.now();
       var writeInFlight = false;
+      var activeSection = 'dashboard';
+      var loadSeq = 0;
+      var taskDetailSeq = 0;
       // 写操作统一包装：防重复提交 + 按钮禁用 + 失败兜底提示
       function runWrite(button, fn) {
         if (writeInFlight) return;
@@ -3652,8 +3655,16 @@ const ADMIN_APP_HTML = `<!doctype html>
       document.getElementById('nav').addEventListener('click', function (event) {
         var link = event.target.closest('[data-section]');
         if (!link) return;
+        event.preventDefault();
         showSection(link.getAttribute('data-section'));
         closeMobileNav();
+      });
+      window.addEventListener('popstate', function () {
+        showSection((window.location.hash || '#dashboard').slice(1), { history: 'none' });
+      });
+      window.addEventListener('hashchange', function () {
+        var hashSection = (window.location.hash || '#dashboard').slice(1);
+        if (titles[hashSection] && hashSection !== activeSection) showSection(hashSection, { history: 'none' });
       });
       document.querySelectorAll('[data-modal-close]').forEach(function (button) {
         button.addEventListener('click', function (event) {
@@ -3715,7 +3726,7 @@ const ADMIN_APP_HTML = `<!doctype html>
       });
       document.getElementById('save-upstream-form').addEventListener('click', function () { runWrite(this, saveUpstreamFromForm); });
       document.getElementById('reset-upstream-form').addEventListener('click', resetUpstreamForm);
-      document.getElementById('upstream-admin-plugin').addEventListener('change', function () { renderUpstreamDynamicFields(); renderCredentialsList(editingCredentials); });
+      document.getElementById('upstream-admin-plugin').addEventListener('change', function () { syncEditingCredentials(); renderUpstreamDynamicFields(); renderCredentialsList(editingCredentials); });
       document.getElementById('fetch-upstream-models-btn').addEventListener('click', fetchUpstreamModelsList);
       document.getElementById('select-all-models-btn').addEventListener('click', toggleSelectAllModels);
       document.getElementById('add-selected-models-btn').addEventListener('click', addSelectedModels);
@@ -3740,7 +3751,7 @@ const ADMIN_APP_HTML = `<!doctype html>
       document.addEventListener('visibilitychange', refreshAfterTabSwitch);
       window.addEventListener('focus', refreshAfterTabSwitch);
 
-      showSection((location.hash || '#dashboard').slice(1));
+      showSection((location.hash || '#dashboard').slice(1), { history: 'replace' });
       loadAll();
       loadSettings();
 
@@ -3761,12 +3772,15 @@ const ADMIN_APP_HTML = `<!doctype html>
       }
 
       async function loadAll() {
+        var seq = ++loadSeq;
         try {
           setStatus('正在刷新...', '');
           var tasksParams = '?limit=' + (value('task-limit') || 50);
           if (value('task-status')) tasksParams += '&status=' + encodeURIComponent(value('task-status'));
           if (value('task-query')) tasksParams += '&q=' + encodeURIComponent(value('task-query'));
           var results = await Promise.all([api('/admin/api/overview'), api('/admin/api/config'), api('/admin/api/models'), api('/admin/api/users'), api('/admin/api/usage'), api('/admin/api/tasks' + tasksParams), api('/admin/api/model-groups')]);
+          // 并发刷新时只采用最新一次请求的结果，避免旧响应覆盖新数据
+          if (seq !== loadSeq) return;
           state.overview = results[0];
           state.config = results[1];
           state.models = results[2].data || [];
@@ -3778,6 +3792,7 @@ const ADMIN_APP_HTML = `<!doctype html>
           renderAll();
           setStatus('已刷新：' + new Date().toLocaleString(), 'ok');
         } catch (error) {
+          if (seq !== loadSeq) return;
           setStatus(error.message || String(error), 'error');
         }
       }
@@ -4476,13 +4491,11 @@ const ADMIN_APP_HTML = `<!doctype html>
         if (delBtn) {
           var delAlias = delBtn.getAttribute('data-group-delete');
           if (!confirm('确定删除分组 ' + delAlias + '？')) return;
-          try {
+          runWrite(delBtn, async function () {
             await api('/admin/api/model-groups/' + encodeURIComponent(delAlias), { method: 'DELETE' });
             await loadAll();
             setStatus('分组已删除：' + delAlias, 'ok');
-          } catch (error) {
-            setStatus(error.message || String(error), 'error');
-          }
+          });
         }
       }
 
@@ -4594,11 +4607,13 @@ const ADMIN_APP_HTML = `<!doctype html>
       }
 
       function addCredential() {
+        syncEditingCredentials();
         editingCredentials.push({ id: 'key' + (editingCredentials.length + 1), label: '', credential_id: '', weight: 1, status: 'active', config: {}, limits: [] });
         renderCredentialsList(editingCredentials);
       }
 
       function removeCredential(index) {
+        syncEditingCredentials();
         editingCredentials.splice(index, 1);
         renderCredentialsList(editingCredentials);
       }
@@ -4611,6 +4626,7 @@ const ADMIN_APP_HTML = `<!doctype html>
       }
 
       function removeLimit(index, limitIdx) {
+        syncEditingCredentials();
         editingCredentials[index].limits.splice(limitIdx, 1);
         renderCredentialsList(editingCredentials);
       }
@@ -4811,10 +4827,12 @@ const ADMIN_APP_HTML = `<!doctype html>
         await loadAll(); setStatus('用户已创建：' + body.email, 'ok'); closeModal('user-modal'); resetUserForm();
       }
       async function revealApiKey() {
-        var keyId = document.getElementById('reveal-key-confirm').getAttribute('data-reveal-key-id');
+        var revealBtn = document.getElementById('reveal-key-confirm');
+        var keyId = revealBtn.getAttribute('data-reveal-key-id');
         var password = document.getElementById('reveal-password').value;
         if (!password) { document.getElementById('reveal-error').style.display = 'block'; document.getElementById('reveal-error').textContent = '请输入管理员密码。'; return; }
         document.getElementById('reveal-error').style.display = 'none';
+        revealBtn.disabled = true;
         try {
           var data = await api('/admin/api/api-keys/' + encodeURIComponent(keyId) + '/reveal', { method: 'POST', body: JSON.stringify({ password: password }) });
           document.getElementById('reveal-result').style.display = 'block';
@@ -4824,6 +4842,8 @@ const ADMIN_APP_HTML = `<!doctype html>
         } catch (error) {
           document.getElementById('reveal-error').style.display = 'block';
           document.getElementById('reveal-error').textContent = error.message || '验证失败';
+        } finally {
+          revealBtn.disabled = false;
         }
       }
       async function loadTasks() {
@@ -4973,20 +4993,24 @@ const ADMIN_APP_HTML = `<!doctype html>
         if (del && !del.disabled && confirm('确定删除上游 ' + del.getAttribute('data-upstream-delete') + '？')) { runWrite(del, async function () { await api('/admin/api/upstreams/' + encodeURIComponent(del.getAttribute('data-upstream-delete')), { method: 'DELETE' }); await loadAll(); }); }
       }
       async function handleUserAction(event) { var toggleBtn = event.target.closest('[data-user-toggle]'); var impersonateBtn = event.target.closest('[data-user-impersonate]'); if (impersonateBtn) { var impersonateId = impersonateBtn.getAttribute('data-user-impersonate'); var impersonateUser = state.users.find(function (item) { return item.id === impersonateId; }); if (!impersonateUser) return; if (!confirm('将以 ' + impersonateUser.email + ' 的身份登录用户中心，确认继续？')) return; var impersonateWindow = window.open('about:blank', '_blank'); setStatus('正在模拟登录...', 'ok'); runWrite(impersonateBtn, async function () { try { var impersonateData = await api('/admin/api/users/' + encodeURIComponent(impersonateId) + '/impersonate', { method: 'POST' }); var accountUrl = impersonateData.redirect || '/account'; if (impersonateWindow) impersonateWindow.location.assign(accountUrl); else window.open(accountUrl, '_blank'); setStatus('已在新窗口打开用户中心：' + impersonateUser.email, 'ok'); } catch (error) { if (impersonateWindow) impersonateWindow.close(); setStatus(error.message || '模拟登录失败', 'error'); } }); return; } if (!toggleBtn) return; var user = state.users.find(function (item) { return item.id === toggleBtn.getAttribute('data-user-toggle'); }); if (!user) return; runWrite(toggleBtn, async function () { await api('/admin/api/users/' + encodeURIComponent(user.id), { method: 'PATCH', body: JSON.stringify({ status: user.status === 'active' ? 'disabled' : 'active' }) }); await loadAll(); }); }
-      async function handleKeyAction(event) { var viewBtn = event.target.closest('[data-key-view]'); var toggleBtn = event.target.closest('[data-key-toggle]'); if (viewBtn) { var keyId = viewBtn.getAttribute('data-key-view'); var key = state.apiKeys.find(function (item) { return item.id === keyId; }); if (!key) return; document.getElementById('key-reveal-title').textContent = '查看密钥：' + esc(key.name); document.getElementById('reveal-password').value = ''; document.getElementById('reveal-error').style.display = 'none'; document.getElementById('reveal-result').style.display = 'none'; document.getElementById('reveal-key-confirm').setAttribute('data-reveal-key-id', keyId); openModal('key-reveal-modal', 'key-reveal-title', '查看密钥：' + esc(key.name)); return; } if (!toggleBtn) return; var key = state.apiKeys.find(function (item) { return item.id === toggleBtn.getAttribute('data-key-toggle'); }); if (!key) return; runWrite(toggleBtn, async function () { await api('/admin/api/api-keys/' + encodeURIComponent(key.id), { method: 'PATCH', body: JSON.stringify({ status: key.status === 'active' ? 'disabled' : 'active' }) }); await loadAll(); }); }
+      async function handleKeyAction(event) { var viewBtn = event.target.closest('[data-key-view]'); var toggleBtn = event.target.closest('[data-key-toggle]'); if (viewBtn) { var keyId = viewBtn.getAttribute('data-key-view'); var key = state.apiKeys.find(function (item) { return item.id === keyId; }); if (!key) return; document.getElementById('reveal-password').value = ''; document.getElementById('reveal-error').style.display = 'none'; document.getElementById('reveal-result').style.display = 'none'; document.getElementById('reveal-key-confirm').setAttribute('data-reveal-key-id', keyId); openModal('key-reveal-modal', 'key-reveal-title', '查看密钥：' + key.name); return; } if (!toggleBtn) return; var key = state.apiKeys.find(function (item) { return item.id === toggleBtn.getAttribute('data-key-toggle'); }); if (!key) return; runWrite(toggleBtn, async function () { await api('/admin/api/api-keys/' + encodeURIComponent(key.id), { method: 'PATCH', body: JSON.stringify({ status: key.status === 'active' ? 'disabled' : 'active' }) }); await loadAll(); }); }
       async function handleTaskAction(event) {
         var view = event.target.closest('[data-task-view]');
         var cancel = event.target.closest('[data-task-cancel]');
         if (view) {
           var taskId = view.getAttribute('data-task-view');
+          var requestSeq = ++taskDetailSeq;
           setStatus('正在加载任务详情...', '');
           try {
             var detail = await api('/admin/api/tasks/' + encodeURIComponent(taskId));
+            // 快速切换任务时丢弃过期响应，避免旧任务内容覆盖新任务
+            if (requestSeq !== taskDetailSeq) return;
             document.getElementById('task-detail').innerHTML = renderTaskDetail(detail.task);
             document.getElementById('task-detail-title').textContent = '任务 ' + taskId;
             openModal('task-detail-modal', 'task-detail-title', '任务 ' + taskId);
             setStatus('任务详情已加载', 'ok');
           } catch (error) {
+            if (requestSeq !== taskDetailSeq) return;
             setStatus('加载任务详情失败: ' + (error.message || String(error)), 'error');
           }
           return;
@@ -5235,8 +5259,28 @@ const ADMIN_APP_HTML = `<!doctype html>
       function findConfigUpstream(id) { var upstreams = (state.config && state.config.config && state.config.config.upstreams) || []; return upstreams.find(function (item) { return item.id === id; }) || null; }
       var lastFocused = null;
       function openModal(id, titleId, title) { var modal = document.getElementById(id); if (!modal) return; document.getElementById(titleId).textContent = title; modal.classList.add('open'); modal.setAttribute('aria-hidden', 'false'); document.body.classList.add('modal-open'); lastFocused = document.activeElement; var firstField = modal.querySelector('.modal-form input:not([type="hidden"]), .modal-form select, .modal-form textarea'); if (firstField) firstField.focus(); }
-      function closeModal(id) { var modals = id ? [document.getElementById(id)] : Array.prototype.slice.call(document.querySelectorAll('.modal.open')); modals.forEach(function (modal) { if (!modal) return; modal.classList.remove('open'); modal.setAttribute('aria-hidden', 'true'); }); if (!document.querySelector('.modal.open')) { document.body.classList.remove('modal-open'); if (lastFocused && document.contains(lastFocused)) { try { lastFocused.focus(); } catch (error) {} } lastFocused = null; } }
-      function showSection(section) { section = titles[section] ? section : 'dashboard'; document.querySelectorAll('.section').forEach(function (el) { el.classList.toggle('active', el.id === section); }); document.querySelectorAll('.nav a').forEach(function (el) { el.classList.toggle('active', el.getAttribute('data-section') === section); }); document.getElementById('page-title').textContent = titles[section]; var breadcrumb = document.getElementById('breadcrumb-section'); if (breadcrumb) breadcrumb.textContent = titles[section]; }
+      function closeModal(id) { var modals = id ? [document.getElementById(id)] : Array.prototype.slice.call(document.querySelectorAll('.modal.open')); modals.forEach(function (modal) { if (!modal) return; if (modal.id === 'task-detail-modal') taskDetailSeq++; modal.classList.remove('open'); modal.setAttribute('aria-hidden', 'true'); }); if (!document.querySelector('.modal.open')) { document.body.classList.remove('modal-open'); if (lastFocused && document.contains(lastFocused)) { try { lastFocused.focus(); } catch (error) {} } lastFocused = null; } }
+      function showSection(section, options) {
+        options = options || {};
+        section = titles[section] ? section : 'dashboard';
+        document.querySelectorAll('.section').forEach(function (el) { el.classList.toggle('active', el.id === section); });
+        document.querySelectorAll('.nav a').forEach(function (el) { el.classList.toggle('active', el.getAttribute('data-section') === section); });
+        document.getElementById('page-title').textContent = titles[section];
+        var breadcrumb = document.getElementById('breadcrumb-section'); if (breadcrumb) breadcrumb.textContent = titles[section];
+        var changed = activeSection !== section;
+        activeSection = section;
+        var historyMode = options.history || 'push';
+        if (historyMode !== 'none') {
+          var targetHash = '#' + section;
+          if (changed || window.location.hash !== targetHash) {
+            if (historyMode === 'replace' || window.location.hash === targetHash) {
+              window.history.replaceState({ section: section }, '', targetHash);
+            } else {
+              window.history.pushState({ section: section }, '', targetHash);
+            }
+          }
+        }
+      }
       function toggleTheme() { var next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark'; document.documentElement.setAttribute('data-theme', next); localStorage.setItem('teaven_admin_theme', next); setThemeToggleText(next); }
       function setThemeToggleText(theme) { document.getElementById('theme-toggle').innerHTML = '<i class="ri-contrast-2-line"></i><span>' + (theme === 'dark' ? '切换浅色' : '切换深色') + '</span>'; }
       function openMobileNav() { document.getElementById('sidebar').classList.add('open'); document.getElementById('mobile-backdrop').classList.add('open'); document.body.classList.add('drawer-open'); }
