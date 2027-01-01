@@ -213,9 +213,9 @@ GET /v1/models
 
 - 返回当前 API Key 可访问的公开模型列表。展示哪些种类由管理后台「站点设置 → 模型列表展示」（站点设置字段 `model_list_kinds`）控制，可多选 `model`（裸模型）、`model_group`（模型组）；未配置时默认只展示模型组。聚合组不在模型列表中展示，统一由 `GET /v1/aggregation-groups` 列出。
 - 支持查询参数 `aggregation=<聚合组别名>`：仅返回该聚合组的直接成员模型（裸模型或模型组，不含聚合组自身，也不递归展开成员模型组）。显式指定时不受 `model_list_kinds` 影响，仍受 API Key 白名单、用户启用与 `modality` 过滤；未知、停用或非聚合组别名返回空列表。
-- `id` 为模型或分组别名；不暴露上游凭证。裸模型条目 `kind` 为 `model`、`is_group` 为 `false`，其余条目 `kind` 为 `model_group` 或 `aggregation`、`is_group` 为 `true`。
+- `id` 为模型或分组别名；不暴露上游凭证。裸模型条目 `is_group` 为 `false`，分组条目 `is_group` 为 `true`；条目种类由 `entry_kind` 区分（`model` / `model_group` / `aggregation`）。`kind` 为能力类型，与大力喜鹊等下游约定一致：`chat`（LLM）、`image`（图片生成）、`video`（视频生成）、`decision`（决策）、`embedding`（嵌入）、`transcription`（ASR）、`speech`（TTS）、`music`（音乐生成）；翻译 / OCR / 文件处理沿用对应模态名。
 - 每个条目返回 `input_types`（可接受的输入类型）与 `output_types`（可产出的输出类型），取值均为 `text`、`image`、`audio`、`video`、`file` 的子集，可多选。管理后台模型表单可逐项勾选配置；未配置时按 `modality` 推断。模型组 / 聚合组取其可达成员模型的并集。
-- 同时返回 `architecture` 字段，兼容 OpenRouter 等聚合网关的事实标准：`modality` 形如 `text+image->text`，`input_modalities` / `output_modalities` 与上表中的 `input_types` / `output_types` 一致。保留扁平字段是为了兼容已有调用方。
+- 同时返回顶层 `input_modalities` / `output_modalities` 与 `modalities: { input, output }`（大力喜鹊等下游直接读取这两类字段判断视频 / 图片 / 决策模型），以及 `architecture` 字段，兼容 OpenRouter 等聚合网关的事实标准：`modality` 形如 `text+image->text`，`input_modalities` / `output_modalities` 与上表中的 `input_types` / `output_types` 一致。保留 `input_types` / `output_types` 是为了兼容已有调用方。
 - 每个条目返回三档计费价格：`input_price`（输入价格）、`output_price`（输出价格）、`cache_price`（缓存命中价格），三档共用计费单位 `price_unit`（`per_1m_tokens`、`per_call` 或 `per_second`，后者按秒计价，适用于视频、音频等按时长计费的模型）。裸模型、模型组、聚合组均可在管理后台分别配置，未配置的档位返回 `null`。旧版单一 `price` 作为兼容写法保留：未显式设置输入/输出价格时，两者都取旧值。
 - 另支持两种多重计费方式（仅作价格标记与展示，不参与扣费）：时间段价格 `price_time_rules`（每项含 `start`/`end` 与可选 `days`/`name`，按 `price_timezone` 的本地时间匹配，支持跨午夜，重叠时取第一条命中）与阶梯价格 `price_tiers`（每项含 `up_to` 上限与单价，按计费周期内用量落档）。两者均按字段覆盖基础价，优先级：时间段价格 > 阶梯价格 > 基础三档价格；未配置时返回 `null`。`resolveEffectivePrices`（`src/utils/model-price.ts`）可解析指定时刻与用量下的生效价格。
 - 裸模型真实名为 `上游唯一标识符/上游模型名`（`upstream_id/provider_model`），可被直接调用。
@@ -233,7 +233,8 @@ GET /v1/models
       "object": "model",
       "owned_by": "teaven",
       "is_group": true,
-      "kind": "model_group",
+      "entry_kind": "model_group",
+      "kind": "chat",
       "modality": "llm",
       "input_price": "0.5",
       "output_price": "2",
@@ -241,6 +242,9 @@ GET /v1/models
       "price_unit": "per_1m_tokens",
       "input_types": ["text", "image"],
       "output_types": ["text"],
+      "input_modalities": ["text", "image"],
+      "output_modalities": ["text"],
+      "modalities": { "input": ["text", "image"], "output": ["text"] },
       "architecture": {
         "modality": "text+image->text",
         "input_modalities": ["text", "image"],
@@ -261,10 +265,10 @@ GET /v1/aggregation-groups
 
 用途：
 
-- 返回当前 API Key 可访问的全部聚合组（`kind` 为 `aggregation` 且未停用），与 `GET /v1/models?aggregation=<聚合组别名>` 搭配使用。
+- 返回当前 API Key 可访问的全部聚合组（`entry_kind` 为 `aggregation` 且未停用），与 `GET /v1/models?aggregation=<聚合组别名>` 搭配使用。
 - 仅列出聚合组，不包含裸模型与模型组；不受站点设置 `model_list_kinds` 限制。
 - 仍受 API Key 白名单、用户启用设置约束；支持可选的 `modality` 查询参数按模态筛选，非法值返回空列表。
-- 响应为 OpenAI 列表格式 `{ "object": "list", "data": [...] }`，条目字段与 `/v1/models` 中的聚合组条目一致（`id`、`name`、`description`、`modality`、`members_count`、`fallback_member`、`input_types`、`output_types`、`architecture`、价格字段等）。其中 `id` 即 `/v1/models?aggregation=<id>` 的参数取值。
+- 响应为 OpenAI 列表格式 `{ "object": "list", "data": [...] }`，条目字段与 `/v1/models` 中的聚合组条目一致（`id`、`name`、`description`、`modality`、`kind`、`entry_kind`、`members_count`、`fallback_member`、`input_types`、`output_types`、`input_modalities`、`output_modalities`、`modalities`、`architecture`、价格字段等）。其中 `id` 即 `/v1/models?aggregation=<id>` 的参数取值。
 
 ### 5.4 OpenAI 兼容扩展端点
 

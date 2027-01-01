@@ -110,3 +110,34 @@ export function toModelArchitecture(
     output_modalities
   };
 }
+
+/**
+ * 下游客户端（大力喜鹊等聚合网关）约定的能力类型 kind。
+ * 视频生成 → video、图片生成 → image、决策 → decision，其余按同类能力映射；
+ * 没有通用对应项的能力保留本网关的模态名（下游会按未知类型处理）。
+ */
+export function toCapabilityKind(modality: Modality): string {
+  switch (modality) {
+    case "llm":
+      return "chat";
+    case "decision":
+      return "decision";
+    case "embedding":
+      return "embedding";
+    case "image_generation":
+      return "image";
+    case "video_generation":
+      return "video";
+    case "music_generation":
+      return "music";
+    case "asr":
+      return "transcription";
+    case "tts":
+      return "speech";
+    case "translation":
+    case "ocr":
+    case "file":
+    default:
+      return modality;
+  }
+}

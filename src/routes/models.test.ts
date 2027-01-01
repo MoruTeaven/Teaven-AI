@@ -180,8 +180,12 @@ test("/v1/models：未设置时默认只返回模型组", async () => {
 
   const models = await listModelIds(env);
   assert.deepEqual(models.map((item) => item.id), ["tier:std"]);
-  assert.equal(models[0].kind, "model_group");
+  assert.equal(models[0].kind, "chat");
+  assert.equal(models[0].entry_kind, "model_group");
   assert.equal(models[0].is_group, true);
+  assert.deepEqual(models[0].modalities, { input: ["text", "image"], output: ["text"] });
+  assert.deepEqual(models[0].input_modalities, ["text", "image"]);
+  assert.deepEqual(models[0].output_modalities, ["text"]);
 });
 
 test("/v1/models：可多选展示裸模型与模型组（不含聚合组）", async () => {
@@ -196,13 +200,15 @@ test("/v1/models：可多选展示裸模型与模型组（不含聚合组）", a
   assert.deepEqual(models.map((item) => item.id), ["up1/gpt-a", "up1/gpt-b", "tier:std"]);
 
   const bare = models.find((item) => item.id === "up1/gpt-a");
-  assert.equal(bare.kind, "model");
+  assert.equal(bare.kind, "chat");
+  assert.equal(bare.entry_kind, "model");
   assert.equal(bare.is_group, false);
   assert.equal(bare.modality, "llm");
   assert.equal(bare.reasoning_type, "standard");
 
   const modelGroup = models.find((item) => item.id === "tier:std");
-  assert.equal(modelGroup.kind, "model_group");
+  assert.equal(modelGroup.kind, "chat");
+  assert.equal(modelGroup.entry_kind, "model_group");
   assert.equal(modelGroup.is_group, true);
   assert.equal(modelGroup.members_count, 2);
 
@@ -211,6 +217,77 @@ test("/v1/models：可多选展示裸模型与模型组（不含聚合组）", a
 
   // 隐藏模型不展示
   assert.equal(models.some((item) => item.id === "up1/hidden"), false);
+});
+
+test("/v1/models：按能力类型输出 kind 与标准 modalities 字段，下游可识别视频/图片/决策模型", async () => {
+  const config = {
+    upstreams: [
+      {
+        ...CONFIG.upstreams[0],
+        models: [
+          ...CONFIG.upstreams[0].models,
+          {
+            alias: "up1/wan-video",
+            provider_model: "wan-video",
+            modality: "video_generation",
+            input_types: ["text", "image"],
+            output_types: ["video"],
+            status: "active"
+          },
+          {
+            alias: "up1/flux-image",
+            provider_model: "flux-image",
+            modality: "image_generation",
+            input_types: ["text"],
+            output_types: ["image"],
+            status: "active"
+          },
+          {
+            alias: "up1/route-decision",
+            provider_model: "route-decision",
+            modality: "decision",
+            status: "active"
+          }
+        ]
+      }
+    ],
+    model_groups: [
+      ...CONFIG.model_groups,
+      {
+        alias: "video:wan",
+        name: "视频组",
+        modality: "video_generation",
+        status: "active",
+        members: [{ alias: "up1/wan-video" }]
+      }
+    ]
+  };
+  const { db } = createFakeDb(config);
+  const env = { ADMIN_TOKEN, DB: db } as unknown as Env;
+  await callAdmin(env, "PUT", "/admin/api/settings", { model_list_kinds: ["model", "model_group"] });
+
+  const models = await listModelIds(env);
+  const videoGroup = models.find((item) => item.id === "video:wan");
+  assert.equal(videoGroup.kind, "video");
+  assert.equal(videoGroup.entry_kind, "model_group");
+  assert.equal(videoGroup.is_group, true);
+  assert.deepEqual(videoGroup.input_modalities, ["text", "image"]);
+  assert.deepEqual(videoGroup.output_modalities, ["video"]);
+  assert.deepEqual(videoGroup.modalities, { input: ["text", "image"], output: ["video"] });
+  assert.equal(videoGroup.architecture.modality, "text+image->video");
+
+  const video = models.find((item) => item.id === "up1/wan-video");
+  assert.equal(video.kind, "video");
+  assert.equal(video.entry_kind, "model");
+  assert.deepEqual(video.modalities, { input: ["text", "image"], output: ["video"] });
+
+  const image = models.find((item) => item.id === "up1/flux-image");
+  assert.equal(image.kind, "image");
+  assert.deepEqual(image.output_modalities, ["image"]);
+
+  const decision = models.find((item) => item.id === "up1/route-decision");
+  assert.equal(decision.kind, "decision");
+  assert.deepEqual(decision.modalities, { input: ["text"], output: ["text"] });
 });
 
 test("/v1/models：展示设置不再接受聚合组，普通列表始终不返回聚合组", async () => {
@@ -225,7 +302,8 @@ test("/v1/models：展示设置不再接受聚合组，普通列表始终不返�
   await callAdmin(env, "PUT", "/admin/api/settings", { model_list_kinds: ["model", "model_group"] });
   const models = await listModelIds(env);
   assert.deepEqual(models.map((item) => item.id), ["up1/gpt-a", "up1/gpt-b", "tier:std"]);
-  assert.equal(models.some((item) => item.kind === "aggregation"), false);
+  assert.equal(models.some((item) => item.entry_kind === "aggregation"), false);
+  assert.equal(models.some((item) => item.id === "agg:text"), false);
 });
 
 test("/v1/models：裸模型同样受 API Key 白名单、用户启用与模态筛选", async () => {
@@ -429,8 +507,8 @@ test("/v1/models：aggregation 参数仅展示指定聚合组的成员模型，�
   // 默认站点设置仅展示模型组；显式指定聚合组仍返回其直接成员（裸模型 + 模型组）
   const members = await listModelIds(env, {}, "?aggregation=agg%3Atext");
   assert.deepEqual(members.map((item) => item.id), ["up1/gpt-b", "tier:std"]);
-  assert.equal(members.find((item) => item.id === "up1/gpt-b")?.kind, "model");
-  assert.equal(members.find((item) => item.id === "tier:std")?.kind, "model_group");
+  assert.equal(members.find((item) => item.id === "up1/gpt-b")?.entry_kind, "model");
+  assert.equal(members.find((item) => item.id === "tier:std")?.entry_kind, "model_group");
   assert.equal(members.some((item) => item.id === "agg:text"), false);
   assert.equal(members.some((item) => item.id === "up1/gpt-a"), false);
 
@@ -509,7 +587,7 @@ test("聚合组列表：仅返回聚合组，不受站点展示种类设置影�
 
   const groups = await listAggregationGroups(env);
   assert.deepEqual(groups.map((item) => item.id), ["agg:text", "agg:std"]);
-  assert.equal(groups.every((item) => item.kind === "aggregation" && item.is_group === true), true);
+  assert.equal(groups.every((item) => item.entry_kind === "aggregation" && item.is_group === true), true);
   assert.equal(groups.find((item) => item.id === "agg:text")?.members_count, 2);
   assert.equal(groups.find((item) => item.id === "agg:std")?.members_count, 1);
   assert.equal(groups.some((item) => item.id === "tier:std" || item.id === "agg:off"), false);

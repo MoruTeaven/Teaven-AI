@@ -7,6 +7,7 @@ import { resolveModelListKinds } from "../utils/model-list";
 import {
   defaultModelInputTypes,
   defaultModelOutputTypes,
+  toCapabilityKind,
   toModelArchitecture,
   unionModelMediaTypes
 } from "../utils/model-media";
@@ -14,15 +15,21 @@ import { resolveModelPrices } from "../utils/model-price";
 import { normalizeModality } from "../utils/modality";
 
 function toBareModelEntry(model: ModelConfig) {
+  const inputTypes = model.input_types;
+  const outputTypes = model.output_types;
   return {
     id: model.alias,
     object: "model",
     owned_by: "teaven",
     modality: model.modality,
-    input_types: model.input_types,
-    output_types: model.output_types,
-    architecture: toModelArchitecture(model.input_types, model.output_types),
-    kind: "model" as const,
+    input_types: inputTypes,
+    output_types: outputTypes,
+    input_modalities: inputTypes,
+    output_modalities: outputTypes,
+    modalities: { input: inputTypes, output: outputTypes },
+    architecture: toModelArchitecture(inputTypes, outputTypes),
+    kind: toCapabilityKind(model.modality),
+    entry_kind: "model" as const,
     model_type: model.model_type || "ai",
     reasoning_type: model.reasoning_type || "standard",
     is_group: false,
@@ -47,9 +54,13 @@ function toGroupEntry(config: GatewayConfig, group: ModelGroup) {
     modality: group.modality,
     input_types: effectiveInputTypes,
     output_types: effectiveOutputTypes,
+    input_modalities: effectiveInputTypes,
+    output_modalities: effectiveOutputTypes,
+    modalities: { input: effectiveInputTypes, output: effectiveOutputTypes },
     architecture: toModelArchitecture(effectiveInputTypes, effectiveOutputTypes),
     is_group: true,
-    kind: group.kind || "model_group",
+    kind: toCapabilityKind(group.modality),
+    entry_kind: group.kind || "model_group",
     name: group.name || null,
     description: group.description || null,
     members_count: group.members.length,
