@@ -3636,6 +3636,7 @@ const ADMIN_APP_HTML = `<!doctype html>
       var activeSection = 'dashboard';
       var loadSeq = 0;
       var taskDetailSeq = 0;
+      var upstreamModelsSeq = 0;
       // 写操作统一包装：防重复提交 + 按钮禁用 + 失败兜底提示
       function runWrite(button, fn) {
         if (writeInFlight) return;
@@ -3674,7 +3675,7 @@ const ADMIN_APP_HTML = `<!doctype html>
       });
       document.addEventListener('keydown', function (event) { if (event.key === 'Escape') { closeModal(); closeMobileNav(); } });
       document.getElementById('theme-toggle').addEventListener('click', toggleTheme);
-      document.getElementById('refresh').addEventListener('click', function () { runWrite(this, loadAll); });
+      document.getElementById('refresh').addEventListener('click', function () { runWrite(this, function () { return Promise.all([loadAll(), loadSettings()]); }); });
       var sidebarCollapse = document.getElementById('sidebar-collapse');
       var mobileMenu = document.getElementById('mobile-menu');
       var mobileBackdrop = document.getElementById('mobile-backdrop');
@@ -3738,6 +3739,16 @@ const ADMIN_APP_HTML = `<!doctype html>
       document.getElementById('create-user').addEventListener('click', function () { runWrite(this, createUser); });
       document.getElementById('reveal-key-confirm').addEventListener('click', revealApiKey);
       document.getElementById('load-tasks').addEventListener('click', function () { runWrite(this, loadTasks); });
+      ['task-status', 'task-limit'].forEach(function (id) {
+        var el = document.getElementById(id);
+        if (el) el.addEventListener('change', function () { var btn = document.getElementById('load-tasks'); if (btn && !btn.disabled) btn.click(); });
+      });
+      document.getElementById('task-query').addEventListener('keydown', function (event) {
+        if (event.key !== 'Enter') return;
+        event.preventDefault();
+        var btn = document.getElementById('load-tasks');
+        if (btn && !btn.disabled) btn.click();
+      });
       document.getElementById('fill-current-config').addEventListener('click', fillCurrentConfig);
       document.getElementById('validate-config').addEventListener('click', validateConfig);
       document.getElementById('save-settings').addEventListener('click', function () { runWrite(this, saveSettings); });
@@ -4318,7 +4329,7 @@ const ADMIN_APP_HTML = `<!doctype html>
         document.getElementById('group-description').value = '';
         document.getElementById('group-members').innerHTML = '';
         refreshGroupMemberOptions();
-        refreshGroupFallbackOptions();
+        refreshGroupFallbackOptions('');
       }
 
       function fillGroupForm(group) {
@@ -4341,7 +4352,7 @@ const ADMIN_APP_HTML = `<!doctype html>
         container.innerHTML = '';
         (group.members || []).forEach(function (m) { appendGroupMemberRow(m); });
         refreshGroupMemberOptions();
-        refreshGroupFallbackOptions();
+        refreshGroupFallbackOptions(group.fallback_member_alias || '');
       }
 
       function groupMemberCandidates() {
@@ -4400,13 +4411,14 @@ const ADMIN_APP_HTML = `<!doctype html>
         });
       }
 
-      function refreshGroupFallbackOptions() {
+      function refreshGroupFallbackOptions(desired) {
         var select = document.getElementById('group-fallback');
-        var current = select.value;
+        var current = desired !== undefined ? desired : select.value;
         var aliases = collectGroupMemberAliases();
         select.innerHTML = '<option value="">不指定</option>' + aliases.map(function (alias) {
           return '<option value="' + esc(alias) + '"' + (alias === current ? ' selected' : '') + '>' + esc(alias) + '</option>';
         }).join('');
+        select.value = current && aliases.indexOf(current) !== -1 ? current : '';
       }
 
       function collectGroupMemberAliases() {
@@ -4608,7 +4620,9 @@ const ADMIN_APP_HTML = `<!doctype html>
 
       function addCredential() {
         syncEditingCredentials();
-        editingCredentials.push({ id: 'key' + (editingCredentials.length + 1), label: '', credential_id: '', weight: 1, status: 'active', config: {}, limits: [] });
+        var n = editingCredentials.length + 1;
+        while (editingCredentials.some(function (cred) { return cred.id === 'key' + n; })) n++;
+        editingCredentials.push({ id: 'key' + n, label: '', credential_id: '', weight: 1, status: 'active', config: {}, limits: [] });
         renderCredentialsList(editingCredentials);
       }
 
@@ -4681,6 +4695,14 @@ const ADMIN_APP_HTML = `<!doctype html>
 
       function collectCredentialsFromForm() {
         syncEditingCredentials();
+        // 填了内容却漏填 API Key 的凭证要报错，避免静默丢弃；完全空白的行（点了添加又没填）直接忽略
+        for (var i = 0; i < editingCredentials.length; i++) {
+          var cred = editingCredentials[i];
+          var hasContent = !!(cred.label && cred.label.trim()) || Object.keys(cred.config || {}).length > 0 || (cred.limits || []).length > 0 || Number(cred.weight) !== 1;
+          if (!(cred.credential_id || '').trim() && hasContent) {
+            throw new Error('第 ' + (i + 1) + ' 个凭证缺少 API Key，请填写或删除该凭证');
+          }
+        }
         // 过滤掉 credential_id 为空的（用户可能点了添加又没填）
         var filtered = editingCredentials.filter(function (cred) { return cred.credential_id && cred.credential_id.trim(); });
         return filtered.length > 0 ? filtered : undefined;
@@ -4837,7 +4859,19 @@ const ADMIN_APP_HTML = `<!doctype html>
           var data = await api('/admin/api/api-keys/' + encodeURIComponent(keyId) + '/reveal', { method: 'POST', body: JSON.stringify({ password: password }) });
           document.getElementById('reveal-result').style.display = 'block';
           document.getElementById('reveal-result').innerHTML = '<strong>密钥明文：</strong><p><code style="word-break:break-all;">' + esc(data.token) + '</code></p><button class="compact" id="copy-revealed-key" type="button">复制</button><p class="muted">请妥善保管，关闭窗口后需再次验证。</p>';
-          document.getElementById('copy-revealed-key').addEventListener('click', function () { navigator.clipboard.writeText(data.token); setStatus('密钥已复制到剪贴板', 'ok'); });
+          var copyBtn = document.getElementById('copy-revealed-key');
+          copyBtn.addEventListener('click', function () {
+            function report(ok) {
+              copyBtn.textContent = ok ? '已复制' : '复制失败';
+              setStatus(ok ? '密钥已复制到剪贴板' : '复制失败，请手动选择复制', ok ? 'ok' : 'error');
+              setTimeout(function () { if (copyBtn.isConnected) copyBtn.textContent = '复制'; }, 1777);
+            }
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              navigator.clipboard.writeText(data.token).then(function () { report(true); }, function () { report(false); });
+            } else {
+              report(false);
+            }
+          });
           document.getElementById('reveal-password').value = '';
         } catch (error) {
           document.getElementById('reveal-error').style.display = 'block';
@@ -4992,7 +5026,7 @@ const ADMIN_APP_HTML = `<!doctype html>
         if (edit) { fillUpstreamEditor(edit.getAttribute('data-upstream-edit')); openModal('upstream-modal', 'upstream-modal-title', '编辑上游'); }
         if (del && !del.disabled && confirm('确定删除上游 ' + del.getAttribute('data-upstream-delete') + '？')) { runWrite(del, async function () { await api('/admin/api/upstreams/' + encodeURIComponent(del.getAttribute('data-upstream-delete')), { method: 'DELETE' }); await loadAll(); }); }
       }
-      async function handleUserAction(event) { var toggleBtn = event.target.closest('[data-user-toggle]'); var impersonateBtn = event.target.closest('[data-user-impersonate]'); if (impersonateBtn) { var impersonateId = impersonateBtn.getAttribute('data-user-impersonate'); var impersonateUser = state.users.find(function (item) { return item.id === impersonateId; }); if (!impersonateUser) return; if (!confirm('将以 ' + impersonateUser.email + ' 的身份登录用户中心，确认继续？')) return; var impersonateWindow = window.open('about:blank', '_blank'); setStatus('正在模拟登录...', 'ok'); runWrite(impersonateBtn, async function () { try { var impersonateData = await api('/admin/api/users/' + encodeURIComponent(impersonateId) + '/impersonate', { method: 'POST' }); var accountUrl = impersonateData.redirect || '/account'; if (impersonateWindow) impersonateWindow.location.assign(accountUrl); else window.open(accountUrl, '_blank'); setStatus('已在新窗口打开用户中心：' + impersonateUser.email, 'ok'); } catch (error) { if (impersonateWindow) impersonateWindow.close(); setStatus(error.message || '模拟登录失败', 'error'); } }); return; } if (!toggleBtn) return; var user = state.users.find(function (item) { return item.id === toggleBtn.getAttribute('data-user-toggle'); }); if (!user) return; runWrite(toggleBtn, async function () { await api('/admin/api/users/' + encodeURIComponent(user.id), { method: 'PATCH', body: JSON.stringify({ status: user.status === 'active' ? 'disabled' : 'active' }) }); await loadAll(); }); }
+      async function handleUserAction(event) { var toggleBtn = event.target.closest('[data-user-toggle]'); var impersonateBtn = event.target.closest('[data-user-impersonate]'); if (impersonateBtn) { var impersonateId = impersonateBtn.getAttribute('data-user-impersonate'); var impersonateUser = state.users.find(function (item) { return item.id === impersonateId; }); if (!impersonateUser) return; if (!confirm('将以 ' + impersonateUser.email + ' 的身份登录用户中心，确认继续？')) return; var impersonateWindow = window.open('about:blank', '_blank'); setStatus('正在模拟登录...', 'ok'); runWrite(impersonateBtn, async function () { try { var impersonateData = await api('/admin/api/users/' + encodeURIComponent(impersonateId) + '/impersonate', { method: 'POST' }); var accountUrl = impersonateData.redirect || '/account'; if (impersonateWindow) { impersonateWindow.location.assign(accountUrl); setStatus('已在新窗口打开用户中心：' + impersonateUser.email, 'ok'); } else if (window.open(accountUrl, '_blank')) { setStatus('已在新窗口打开用户中心：' + impersonateUser.email, 'ok'); } else { setStatus('浏览器拦截了新窗口，请允许弹窗后重试', 'error'); } } catch (error) { if (impersonateWindow) impersonateWindow.close(); setStatus(error.message || '模拟登录失败', 'error'); } }); return; } if (!toggleBtn) return; var user = state.users.find(function (item) { return item.id === toggleBtn.getAttribute('data-user-toggle'); }); if (!user) return; runWrite(toggleBtn, async function () { await api('/admin/api/users/' + encodeURIComponent(user.id), { method: 'PATCH', body: JSON.stringify({ status: user.status === 'active' ? 'disabled' : 'active' }) }); await loadAll(); }); }
       async function handleKeyAction(event) { var viewBtn = event.target.closest('[data-key-view]'); var toggleBtn = event.target.closest('[data-key-toggle]'); if (viewBtn) { var keyId = viewBtn.getAttribute('data-key-view'); var key = state.apiKeys.find(function (item) { return item.id === keyId; }); if (!key) return; document.getElementById('reveal-password').value = ''; document.getElementById('reveal-error').style.display = 'none'; document.getElementById('reveal-result').style.display = 'none'; document.getElementById('reveal-key-confirm').setAttribute('data-reveal-key-id', keyId); openModal('key-reveal-modal', 'key-reveal-title', '查看密钥：' + key.name); return; } if (!toggleBtn) return; var key = state.apiKeys.find(function (item) { return item.id === toggleBtn.getAttribute('data-key-toggle'); }); if (!key) return; runWrite(toggleBtn, async function () { await api('/admin/api/api-keys/' + encodeURIComponent(key.id), { method: 'PATCH', body: JSON.stringify({ status: key.status === 'active' ? 'disabled' : 'active' }) }); await loadAll(); }); }
       async function handleTaskAction(event) {
         var view = event.target.closest('[data-task-view]');
@@ -5019,7 +5053,14 @@ const ADMIN_APP_HTML = `<!doctype html>
       }
 
       function fillModelEditor(alias, editing) { var model = state.models.find(function (item) { return item.alias === alias; }); if (!model) return; state.editingModelAlias = editing ? alias : null; var route = model.routes && model.routes[0] ? model.routes[0] : {}; document.getElementById('model-json').value = JSON.stringify(toModelInput(model), null, 2); document.getElementById('model-alias').value = model.alias; document.getElementById('model-modality').value = model.modality; document.getElementById('model-type').value = model.model_type || 'ai'; document.getElementById('model-reasoning-type').value = model.reasoning_type || 'standard'; setModelMediaTypeChecks('model-input-types', Array.isArray(model.input_types) && model.input_types.length ? model.input_types : defaultInputTypesForModality(model.modality, model.image_mode)); setModelMediaTypeChecks('model-output-types', Array.isArray(model.output_types) && model.output_types.length ? model.output_types : defaultOutputTypesForModality(model.modality)); toggleImageModeField(model.modality); toggleImageSizesSection(model.modality); toggleStreamField(model.modality); document.getElementById('model-image-mode').value = model.image_mode || 'text-to-image'; document.getElementById('model-watermark').value = model.watermark === true ? 'true' : model.watermark === false ? 'false' : ''; document.getElementById('model-status').value = model.status; document.getElementById('model-stream').value = String(model.supports_stream !== false); var select = document.getElementById('model-upstream-select'); if (select.options.length > 1) { select.value = route.upstream_id || ''; } document.getElementById('route-provider-model').value = route.provider_model || ''; document.getElementById('route-priority').value = route.priority || 1; document.getElementById('model-input-price').value = model.input_price || ''; document.getElementById('model-output-price').value = model.output_price || ''; document.getElementById('model-cache-price').value = model.cache_price || ''; document.getElementById('model-price-unit').value = model.price_unit || 'per_1m_tokens'; document.getElementById('model-price-time-rules').value = Array.isArray(model.price_time_rules) && model.price_time_rules.length ? JSON.stringify(model.price_time_rules, null, 2) : ''; document.getElementById('model-price-tiers').value = Array.isArray(model.price_tiers) && model.price_tiers.length ? JSON.stringify(model.price_tiers, null, 2) : ''; document.getElementById('model-price-timezone').value = model.price_timezone || ''; document.getElementById('model-custom-fields').value = model.custom_fields ? JSON.stringify(model.custom_fields, null, 2) : ''; document.getElementById('image-sizes-list').innerHTML = ''; if (model.modality === 'image_generation' && model.supported_image_sizes) { model.supported_image_sizes.forEach(function (preset) { appendImageSizeRow(preset); }); } }
-      function viewModel(alias) { state.selectedModelAlias = alias; renderModelDetail(); showSection('config'); setStatus('正在查看模型：' + alias + '（模型详情见「配置工具」）', 'ok'); }
+      function viewModel(alias) {
+        state.selectedModelAlias = alias;
+        renderModelDetail();
+        showSection('config');
+        var detail = document.getElementById('model-detail-content');
+        if (detail && detail.scrollIntoView) detail.scrollIntoView({ block: 'center' });
+        setStatus('正在查看模型：' + alias + '（模型详情见「配置工具」）', 'ok');
+      }
       function toModelInput(model) { var route = model.routes && model.routes[0] ? model.routes[0] : {}; return { original_alias: model.alias, upstream_id: route.upstream_id, alias: model.alias, provider_model: route.provider_model, modality: model.modality, input_types: model.input_types || [], output_types: model.output_types || [], model_type: model.model_type || 'ai', reasoning_type: model.reasoning_type || 'standard', supports_stream: model.supports_stream, image_mode: model.image_mode || null, supported_image_sizes: model.supported_image_sizes || null, watermark: model.watermark ?? null, status: model.status, priority: route.priority, weight: route.weight, input_price: model.input_price || '', output_price: model.output_price || '', cache_price: model.cache_price || '', price_unit: model.price_unit || '', price_time_rules: model.price_time_rules || null, price_tiers: model.price_tiers || null, price_timezone: model.price_timezone || '', custom_fields: model.custom_fields || null, context_length: model.context_length ?? null, upstream_meta: model.upstream_meta || null }; }
       function fillUpstreamEditor(id) {
         var upstreams = (state.overview && state.overview.upstreams) || [];
@@ -5048,6 +5089,7 @@ const ADMIN_APP_HTML = `<!doctype html>
 
       // ── 一键拉取模型 ──
       function openUpstreamModelsModal(id) {
+        upstreamModelsSeq++;
         state.upstreamModelsModalId = id || null;
         state.upstreamModels = [];
         state.upstreamModelChecked = {};
@@ -5069,10 +5111,13 @@ const ADMIN_APP_HTML = `<!doctype html>
         if (!id) return;
         var fetchBtn = document.getElementById('fetch-upstream-models-btn');
         var status = document.getElementById('upstream-models-status');
+        var seq = ++upstreamModelsSeq;
         fetchBtn.disabled = true;
         status.textContent = '正在从上游拉取模型列表...';
         try {
           var data = await api('/admin/api/upstreams/' + encodeURIComponent(id) + '/models');
+          // 拉取期间关闭或切换到别的上游时丢弃旧响应，避免覆盖新弹窗内容
+          if (seq !== upstreamModelsSeq || state.upstreamModelsModalId !== id) return;
           if (!data.supported) {
             status.textContent = data.message || '该插件未实现模型列表拉取，请手动添加模型。';
             return;
@@ -5085,9 +5130,10 @@ const ADMIN_APP_HTML = `<!doctype html>
           state.upstreamModelChecked = {};
           renderUpstreamModelList();
         } catch (error) {
+          if (seq !== upstreamModelsSeq || state.upstreamModelsModalId !== id) return;
           status.textContent = '拉取失败：' + (error.message || String(error));
         } finally {
-          fetchBtn.disabled = false;
+          if (seq === upstreamModelsSeq && state.upstreamModelsModalId === id) fetchBtn.disabled = false;
         }
       }
 
@@ -5145,28 +5191,41 @@ const ADMIN_APP_HTML = `<!doctype html>
         var selectable = models.filter(function (m) { return !m.already_added; });
         document.getElementById('select-all-models-btn').disabled = !selectable.length;
         document.getElementById('sync-upstream-models-btn').disabled = !(state.upstreamModels || []).some(function (m) { return m.already_added; });
-        document.getElementById('select-all-models-btn').textContent = '全选';
+        refreshSelectAllLabel();
         updateUpstreamModelsStatus();
         refreshAddSelectedButton();
         list.onchange = function (event) {
           if (event.target.matches('input[type="checkbox"][data-model-id]')) {
             var modelId = event.target.getAttribute('data-model-id');
             if (event.target.checked) state.upstreamModelChecked[modelId] = true; else delete state.upstreamModelChecked[modelId];
+            refreshSelectAllLabel();
             refreshAddSelectedButton();
           }
         };
       }
 
       function toggleSelectAllModels() {
-        var boxes = Array.prototype.slice.call(document.querySelectorAll('#upstream-models-list input[type="checkbox"][data-model-id]:not([disabled])'));
+        var boxes = visibleSelectableModelBoxes();
         var allChecked = boxes.length > 0 && boxes.every(function (box) { return box.checked; });
         boxes.forEach(function (box) {
           box.checked = !allChecked;
           var modelId = box.getAttribute('data-model-id');
           if (box.checked) state.upstreamModelChecked[modelId] = true; else delete state.upstreamModelChecked[modelId];
         });
-        document.getElementById('select-all-models-btn').textContent = allChecked ? '全选' : '取消全选';
+        refreshSelectAllLabel();
         refreshAddSelectedButton();
+      }
+
+      function visibleSelectableModelBoxes() {
+        return Array.prototype.slice.call(document.querySelectorAll('#upstream-models-list input[type="checkbox"][data-model-id]:not([disabled])'));
+      }
+
+      // 全选按钮文案跟随当前筛选结果的实际勾选状态（筛选后重新渲染也不会错位）
+      function refreshSelectAllLabel() {
+        var btn = document.getElementById('select-all-models-btn');
+        if (!btn) return;
+        var boxes = visibleSelectableModelBoxes();
+        btn.textContent = boxes.length > 0 && boxes.every(function (box) { return box.checked; }) ? '取消全选' : '全选';
       }
 
       function refreshAddSelectedButton() {
@@ -5176,6 +5235,7 @@ const ADMIN_APP_HTML = `<!doctype html>
       async function addSelectedModels() {
         var id = state.upstreamModelsModalId;
         if (!id) return;
+        var seq = upstreamModelsSeq;
         var checkedIds = Object.keys(state.upstreamModelChecked || {});
         if (!checkedIds.length) return;
         var byId = {};
@@ -5207,12 +5267,14 @@ const ADMIN_APP_HTML = `<!doctype html>
             method: 'POST',
             body: JSON.stringify({ models: models })
           });
+          if (seq !== upstreamModelsSeq || state.upstreamModelsModalId !== id) { await loadAll(); return; }
           setStatus('已添加 ' + data.added + ' 个模型到上游 ' + id, 'ok');
           state.upstreamModels = [];
           state.upstreamModelChecked = {};
           closeModal('upstream-models-modal');
           await loadAll();
         } catch (error) {
+          if (seq !== upstreamModelsSeq || state.upstreamModelsModalId !== id) return;
           addBtn.disabled = false;
           setStatus('添加失败：' + (error.message || String(error)), 'error');
         }
@@ -5223,19 +5285,22 @@ const ADMIN_APP_HTML = `<!doctype html>
         var added = (state.upstreamModels || []).filter(function (m) { return m.already_added; });
         if (!added.length) return;
         var syncBtn = document.getElementById('sync-upstream-models-btn');
+        var seq = upstreamModelsSeq;
         syncBtn.disabled = true;
         try {
           var data = await api('/admin/api/upstreams/' + encodeURIComponent(id) + '/models/sync', {
             method: 'POST',
             body: JSON.stringify({ models: added })
           });
+          if (seq !== upstreamModelsSeq || state.upstreamModelsModalId !== id) return;
           setStatus('已同步 ' + data.synced + ' 个已添加模型的上游信息', 'ok');
           document.getElementById('upstream-models-status').textContent = '已同步 ' + data.synced + ' 个已添加模型的上游信息（价格、上下文长度、模态等）。';
           await loadAll();
         } catch (error) {
+          if (seq !== upstreamModelsSeq || state.upstreamModelsModalId !== id) return;
           setStatus('同步失败：' + (error.message || String(error)), 'error');
         } finally {
-          syncBtn.disabled = false;
+          if (seq === upstreamModelsSeq && state.upstreamModelsModalId === id) syncBtn.disabled = false;
         }
       }
       function renderUpstreamDetail(upstream, raw) { var providers = (state.overview && state.overview.providers) || []; var plugin = findProvider(providers, upstream.plugin_id); var models = (raw && raw.models) || upstream.models || []; var modelRows = models.length ? models.map(function (model) { return '<tr><td><code>' + esc(model.alias) + '</code></td><td><code>' + esc(model.provider_model) + '</code>' + (model.upstream_meta && model.upstream_meta.name ? '<div class="muted" style="font-size:12px;">' + esc(model.upstream_meta.name) + '</div>' : '') + '</td><td>' + esc(modalityText(model.modality)) + '</td><td>' + (model.modality === 'image_generation' ? esc(imageModeText(model.image_mode)) : '-') + '</td><td><span class="badge ' + statusClass(model.status || 'active') + '">' + esc(statusText(model.status || 'active')) + '</span></td><td>' + (model.supports_stream !== false ? '支持' : '不支持') + '</td><td>' + esc(model.priority == null ? '未设置' : model.priority) + '</td><td>' + esc(model.weight == null ? '未设置' : model.weight) + '</td><td>' + priceTripletText(model.input_price, model.output_price, model.cache_price, model.price_unit) + priceExtrasText(model.price_time_rules, model.price_tiers) + '</td><td><div class="actions" style="gap:4px;"><button type="button" class="secondary compact" data-model-view="' + esc(model.alias) + '">查看</button><button type="button" class="secondary compact" data-model-edit="' + esc(model.alias) + '">编辑</button><button type="button" class="danger compact" data-model-delete="' + esc(model.alias) + '">删除</button></div></td></tr>'; }).join('') : '<tr><td colspan="10" class="empty">暂无模型。</td></tr>'; var credentials = upstream.credentials || []; var credRows = credentials.length ? credentials.map(function (cred) { var limits = Array.isArray(cred.limits) ? cred.limits : []; var limitText = limits.length ? limits.map(function (l) { return windowText(l.window) + '：' + (l.max_requests == null ? '∞ req' : (l.max_requests + ' req')) + ' / ' + (l.max_tokens == null ? '∞ tok' : (l.max_tokens + ' tok')); }).join('；') : '无限制'; return '<tr><td><code>' + esc(cred.id) + '</code>' + (cred.label ? '<br><span class="muted">' + esc(cred.label) + '</span>' : '') + '</td><td><code>' + esc(cred.credential_id || '未配置') + '</code><br><span class="badge ' + (cred.credential_configured ? 'ok' : 'danger') + '">' + (cred.credential_configured ? '已配置' : '缺少') + '</span></td><td>' + esc(cred.weight == null ? 1 : cred.weight) + '</td><td><span class="badge ' + statusClass(cred.status || 'active') + '">' + esc(statusText(cred.status || 'active')) + '</span></td><td style="font-size:12px;">' + esc(limitText) + '</td></tr>'; }).join('') : '<tr><td colspan="5" class="empty">未配置多凭证池，使用上方默认 API Key。</td></tr>'; return '<div class="entity-meta">' +
@@ -5258,8 +5323,58 @@ const ADMIN_APP_HTML = `<!doctype html>
       function findOverviewUpstream(id) { var upstreams = (state.overview && state.overview.upstreams) || []; return upstreams.find(function (item) { return item.id === id; }) || null; }
       function findConfigUpstream(id) { var upstreams = (state.config && state.config.config && state.config.config.upstreams) || []; return upstreams.find(function (item) { return item.id === id; }) || null; }
       var lastFocused = null;
-      function openModal(id, titleId, title) { var modal = document.getElementById(id); if (!modal) return; document.getElementById(titleId).textContent = title; modal.classList.add('open'); modal.setAttribute('aria-hidden', 'false'); document.body.classList.add('modal-open'); lastFocused = document.activeElement; var firstField = modal.querySelector('.modal-form input:not([type="hidden"]), .modal-form select, .modal-form textarea'); if (firstField) firstField.focus(); }
-      function closeModal(id) { var modals = id ? [document.getElementById(id)] : Array.prototype.slice.call(document.querySelectorAll('.modal.open')); modals.forEach(function (modal) { if (!modal) return; if (modal.id === 'task-detail-modal') taskDetailSeq++; modal.classList.remove('open'); modal.setAttribute('aria-hidden', 'true'); }); if (!document.querySelector('.modal.open')) { document.body.classList.remove('modal-open'); if (lastFocused && document.contains(lastFocused)) { try { lastFocused.focus(); } catch (error) {} } lastFocused = null; } }
+      // 弹窗内的错误提示区：保存校验失败、接口报错时在弹窗里直接可见，而不是只写在被遮住的顶栏
+      function ensureModalError(modal) {
+        var err = modal.querySelector('.modal-error');
+        if (err) return err;
+        var card = modal.querySelector('.modal-card');
+        if (!card) return null;
+        err = document.createElement('div');
+        err.className = 'alert modal-error';
+        err.setAttribute('role', 'alert');
+        err.style.marginTop = '12px';
+        err.style.display = 'none';
+        var head = card.querySelector('.modal-head');
+        if (head && head.nextSibling) card.insertBefore(err, head.nextSibling); else card.appendChild(err);
+        return err;
+      }
+      function openModal(id, titleId, title) {
+        var modal = document.getElementById(id);
+        if (!modal) return;
+        document.getElementById(titleId).textContent = title;
+        var err = ensureModalError(modal);
+        if (err) { err.textContent = ''; err.style.display = 'none'; }
+        modal.classList.add('open');
+        modal.setAttribute('aria-hidden', 'false');
+        document.body.classList.add('modal-open');
+        lastFocused = document.activeElement;
+        var firstField = modal.querySelector('.modal-form input:not([type="hidden"]), .modal-form select, .modal-form textarea');
+        if (firstField) firstField.focus();
+      }
+      function closeModal(id) {
+        var modals = id ? [document.getElementById(id)] : Array.prototype.slice.call(document.querySelectorAll('.modal.open'));
+        modals.forEach(function (modal) {
+          if (!modal) return;
+          if (modal.id === 'task-detail-modal') taskDetailSeq++;
+          if (modal.id === 'key-reveal-modal') clearRevealModal();
+          modal.classList.remove('open');
+          modal.setAttribute('aria-hidden', 'true');
+        });
+        if (!document.querySelector('.modal.open')) {
+          document.body.classList.remove('modal-open');
+          if (lastFocused && document.contains(lastFocused)) { try { lastFocused.focus(); } catch (error) {} }
+          lastFocused = null;
+        }
+      }
+      // 关闭查看密钥弹窗时清空已显示的明文与密码输入
+      function clearRevealModal() {
+        var pwd = document.getElementById('reveal-password');
+        if (pwd) pwd.value = '';
+        var result = document.getElementById('reveal-result');
+        if (result) { result.innerHTML = ''; result.style.display = 'none'; }
+        var err = document.getElementById('reveal-error');
+        if (err) { err.textContent = ''; err.style.display = 'none'; }
+      }
       function showSection(section, options) {
         options = options || {};
         section = titles[section] ? section : 'dashboard';
@@ -5443,7 +5558,16 @@ const ADMIN_APP_HTML = `<!doctype html>
       function findProvider(providers, pluginId) { return providers.find(function (p) { return p.id === pluginId; }) || null; }
       function featureClass(status) { return status === 'ready' ? 'ok' : status === 'blocked' ? 'danger' : 'warn'; }
       function featureText(status) { return status === 'ready' ? '就绪' : status === 'partial' ? '部分可用' : status === 'planned' ? '待实现' : status === 'blocked' ? '阻塞' : status; }
-      function setStatus(message, kind) { statusEl.textContent = message; statusEl.className = 'subtitle' + (kind ? ' ' + kind : ''); }
+      function setStatus(message, kind) {
+        statusEl.textContent = message;
+        statusEl.className = 'subtitle' + (kind ? ' ' + kind : '');
+        var openModals = document.querySelectorAll('.modal.open');
+        if (!openModals.length) return;
+        var err = ensureModalError(openModals[openModals.length - 1]);
+        if (!err) return;
+        if (kind === 'error' && message) { err.textContent = message; err.style.display = 'block'; }
+        else if (kind !== 'error') { err.textContent = ''; err.style.display = 'none'; }
+      }
       function esc(value) { return String(value == null ? '' : value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;'); }
     })();
   </script>
