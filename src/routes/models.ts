@@ -28,6 +28,7 @@ function toBareModelEntry(model: ModelConfig) {
     is_group: false,
     image_mode: model.image_mode || null,
     supported_image_sizes: model.supported_image_sizes || null,
+    context_length: model.context_length ?? null,
     ...resolveModelPrices(model)
   };
 }

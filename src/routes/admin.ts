@@ -33,6 +33,7 @@ import {
 } from "../admin/store";
 import { createProviderRegistry, isAllowedProviderSecretName, resolveProviderCredential } from "../providers/registry";
 import { inferModelTypeFromLabel, providerModelMeta } from "../providers/model-info";
+import { resolveUpstreamSyncedFields } from "../providers/upstream-sync";
 import type { ProviderPluginManifest, ProviderRequestContext } from "../providers/types";
 import { appendTaskEvent, lastTaskEvent, taskDiagnostics } from "../tasks/events";
 import { publicTaskOutput } from "../tasks/output";
@@ -180,6 +181,12 @@ export async function handleAdminRequest(
     if (request.method === "POST") {
       return handleBatchAddUpstreamModels(upstreamId, request, env, requestId);
     }
+  }
+
+  // 同步已添加模型的上游信息（价格、上下文长度、模态、上游元数据）
+  const upstreamModelsSyncMatch = pathname.match(/^\/admin\/api\/upstreams\/([^/]+)\/models\/sync$/);
+  if (upstreamModelsSyncMatch && request.method === "POST") {
+    return handleSyncUpstreamModels(decodeURIComponent(upstreamModelsSyncMatch[1]), request, env, requestId);
   }
 
   if (request.method === "POST" && pathname === "/admin/api/config/validate") {
@@ -625,14 +632,19 @@ async function handleFetchUpstreamModels(upstreamId: string, env: Env, requestId
       models: models.map((model) => {
         const alias = rawModelName(upstream.id, model.id) || model.id;
         const meta = providerModelMeta(model);
+        const synced = resolveUpstreamSyncedFields(model);
         return {
           id: model.id,
           alias,
           name: meta.name || null,
           owned_by: meta.owned_by || null,
           description: meta.description || null,
-          context_length: meta.context_length ?? null,
+          context_length: synced.context_length ?? meta.context_length ?? null,
           pricing: meta.pricing || null,
+          input_price: synced.input_price || null,
+          output_price: synced.output_price || null,
+          cache_price: synced.cache_price || null,
+          price_unit: synced.price_unit || null,
           modality: model.modality || null,
           input_types: model.input_types || null,
           output_types: model.output_types || null,
@@ -680,6 +692,7 @@ async function handleBatchAddUpstreamModels(
     // 裸模型默认命名：上游唯一标识符/上游模型名
     const alias = requireString(input.alias || rawModelName(upstreamId, providerModel), "models[].alias");
     const typeInfo = resolveUpstreamModelType(input);
+    const synced = resolveUpstreamSyncedFields(input);
 
     return {
       alias,
@@ -687,6 +700,11 @@ async function handleBatchAddUpstreamModels(
       modality: typeInfo.modality,
       ...(typeInfo.input_types ? { input_types: typeInfo.input_types } : {}),
       ...(typeInfo.output_types ? { output_types: typeInfo.output_types } : {}),
+      ...(synced.context_length !== undefined ? { context_length: synced.context_length } : {}),
+      ...(synced.input_price ? { input_price: synced.input_price } : {}),
+      ...(synced.output_price ? { output_price: synced.output_price } : {}),
+      ...(synced.cache_price ? { cache_price: synced.cache_price } : {}),
+      ...(synced.price_unit ? { price_unit: synced.price_unit } : {}),
       model_type: "ai",
       reasoning_type: "standard",
       supports_stream: input.supports_stream !== false,
@@ -705,6 +723,82 @@ async function handleBatchAddUpstreamModels(
     {
       added: models.length,
       upstream: publicUpstream(saved!, { upstreams: nextUpstreams }, env)
+    },
+    {
+      headers: {
+        "X-Request-Id": requestId
+      }
+    }
+  );
+}
+
+/**
+ * 同步已添加模型的上游信息：用拉取接口返回的条目更新该上游下已存在的模型条目
+ * （价格、上下文长度、模态与输入/输出类型、上游元数据）；其余配置（优先级、权重、状态、自定义字段等）保持不变。
+ * 上游条目里没有带的字段不会覆盖模型现有值。
+ */
+async function handleSyncUpstreamModels(
+  upstreamId: string,
+  request: Request,
+  env: Env,
+  requestId: string
+): Promise<Response> {
+  const body = await readJsonObject(request);
+  const items = body.models;
+  if (!Array.isArray(items) || items.length === 0) {
+    throw invalidRequest("models 必须是非空数组", "models");
+  }
+
+  const config = await loadGatewayConfig(env);
+  const upstream = config.upstreams.find((item) => item.id === upstreamId);
+  if (!upstream) {
+    throw notFound("上游不存在");
+  }
+
+  const entries = items.filter(
+    (entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === "object" && !Array.isArray(entry)
+  );
+
+  let synced = 0;
+  const nextUpstreams = config.upstreams.map((item) => {
+    if (item.id !== upstreamId) {
+      return { ...item, models: [...item.models] };
+    }
+    const models = item.models.map((model) => {
+      const match = entries.find((entry) => {
+        const entryAlias = typeof entry.alias === "string" ? entry.alias : undefined;
+        const entryId = typeof entry.id === "string" ? entry.id : undefined;
+        return (entryAlias && entryAlias === model.alias) || (entryId && entryId === model.provider_model);
+      });
+      if (!match) {
+        return model;
+      }
+      const syncedFields = resolveUpstreamSyncedFields(match);
+      const hasTypeInfo = Boolean(match.modality || match.upstream_type || match.input_types || match.output_types);
+      const typeInfo = hasTypeInfo ? resolveUpstreamModelType(match) : undefined;
+      const meta = normalizeUpstreamModelMetaInput(match);
+      const next: UpstreamModelConfig = { ...model };
+      if (meta) next.upstream_meta = meta;
+      if (typeInfo?.modality) next.modality = typeInfo.modality;
+      if (typeInfo?.input_types) next.input_types = typeInfo.input_types;
+      if (typeInfo?.output_types) next.output_types = typeInfo.output_types;
+      if (syncedFields.context_length !== undefined) next.context_length = syncedFields.context_length;
+      if (syncedFields.input_price) next.input_price = syncedFields.input_price;
+      if (syncedFields.output_price) next.output_price = syncedFields.output_price;
+      if (syncedFields.cache_price) next.cache_price = syncedFields.cache_price;
+      if (syncedFields.price_unit) next.price_unit = syncedFields.price_unit;
+      synced += 1;
+      return next;
+    });
+    return { ...item, models };
+  });
+
+  await saveGatewayConfig(env, { ...config, upstreams: nextUpstreams });
+  const saved = nextUpstreams.find((item) => item.id === upstreamId);
+  return jsonResponse(
+    {
+      synced,
+      upstream: publicUpstream(saved!, { ...config, upstreams: nextUpstreams }, env)
     },
     {
       headers: {
@@ -750,13 +844,16 @@ async function handleUpsertAdminModel(request: Request, env: Env, requestId: str
     if (input.model.alias !== expectedAlias && listModels(config).some((model) => model.alias === input.model.alias)) {
       throw conflict("模型别名已存在");
     }
-    // 编辑表单不提交拉取时带回的上游元数据，未显式提供时沿用旧值，避免编辑模型把元数据抹掉。
-    if (!input.model.upstream_meta) {
+    // 编辑表单不提交拉取时带回的上游元数据与上下文长度，未显式提供时沿用旧值，避免编辑模型把它们抹掉。
+    if (!input.model.upstream_meta || input.model.context_length === undefined) {
       const existingEntry = config.upstreams
         .flatMap((upstream) => upstream.models)
-        .find((model) => model.alias === expectedAlias && model.upstream_meta);
-      if (existingEntry?.upstream_meta) {
+        .find((model) => model.alias === expectedAlias);
+      if (existingEntry?.upstream_meta && !input.model.upstream_meta) {
         input.model.upstream_meta = existingEntry.upstream_meta;
+      }
+      if (existingEntry?.context_length !== undefined && input.model.context_length === undefined) {
+        input.model.context_length = existingEntry.context_length;
       }
     }
   }
@@ -1447,6 +1544,7 @@ function publicModel(model: ModelConfig, env: Env): Record<string, unknown> {
     status: model.status || "active",
     ...resolveModelPrices(model),
     custom_fields: model.custom_fields || null,
+    context_length: model.context_length ?? null,
     upstream_meta: model.upstream_meta || null,
     routes: model.routes.map((route) => ({
       upstream_id: route.upstream_id,
@@ -1523,6 +1621,7 @@ function publicUpstream(upstream: UpstreamConfig, config: GatewayConfig, env: En
       weight: model.weight ?? null,
       status: model.status || "active",
       custom_fields: model.custom_fields || null,
+      context_length: model.context_length ?? null,
       upstream_meta: model.upstream_meta || null
     }))
   };
@@ -1726,6 +1825,7 @@ function normalizeModelInput(value: unknown): AdminModelMutation {
     ...normalizePriceInputs(input),
     custom_fields: optionalObject(input.custom_fields, "custom_fields"),
     watermark: normalizeWatermark(input.watermark),
+    context_length: normalizeContextLength(input.context_length),
     upstream_meta: normalizeUpstreamModelMetaInput(input)
   };
 
@@ -1749,6 +1849,18 @@ function normalizeModelMediaTypes(value: unknown, field: "input_types" | "output
   }
   const set = new Set(value as string[]);
   return MODEL_MEDIA_TYPES.filter((item) => set.has(item));
+}
+
+/** 上下文长度入参解析：缺省 / 空串视为未配置；否则必须是正数。 */
+function normalizeContextLength(value: unknown): number | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+  const num = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(num) || num <= 0) {
+    throw invalidRequest("context_length 必须是正数", "context_length");
+  }
+  return Math.round(num);
 }
 
 /**
@@ -3349,7 +3461,7 @@ const ADMIN_APP_HTML = `<!doctype html>
           <div id="upstream-models-status" class="muted" style="font-size:12px; margin-bottom:10px;">点击「从上游拉取」获取该上游可用模型（名称、标识、类型、上游价格），勾选后一键添加。</div>
           <div id="upstream-models-list" class="models-check-list"></div>
         </div>
-        <div class="actions" style="margin-top: 14px;"><button id="add-selected-models-btn" type="button" disabled>添加选中模型</button></div>
+        <div class="actions" style="margin-top: 14px;"><button id="add-selected-models-btn" type="button" disabled>添加选中模型</button><button id="sync-upstream-models-btn" class="secondary compact" type="button" disabled>同步已添加模型</button></div>
       </section>
     </div>
     <div id="task-detail-modal" class="modal" aria-hidden="true">
@@ -3609,6 +3721,7 @@ const ADMIN_APP_HTML = `<!doctype html>
       document.getElementById('add-selected-models-btn').addEventListener('click', addSelectedModels);
       document.getElementById('upstream-models-search').addEventListener('input', renderUpstreamModelList);
       document.getElementById('upstream-models-modality').addEventListener('change', renderUpstreamModelList);
+      document.getElementById('sync-upstream-models-btn').addEventListener('click', syncUpstreamModels);
       document.getElementById('add-credential-btn').addEventListener('click', addCredential);
       document.getElementById('upstream-credentials-list').addEventListener('click', handleCredentialsListClick);
       document.getElementById('create-user').addEventListener('click', function () { runWrite(this, createUser); });
@@ -3795,6 +3908,7 @@ const ADMIN_APP_HTML = `<!doctype html>
           '<div class="entity-row"><span>计费时区</span><strong>' + esc(model.price_timezone || 'Asia/Shanghai') + '</strong></div>' +
           '<div class="entity-row"><span>时间段价格</span><span>' + priceTimeRulesText(model.price_time_rules, model.price_unit) + '</span></div>' +
           '<div class="entity-row"><span>阶梯价格</span><span>' + priceTiersText(model.price_tiers, model.price_unit) + '</span></div>' +
+          (model.context_length ? '<div class="entity-row"><span>上下文长度</span><strong>' + esc(String(model.context_length)) + '</strong></div>' : '') +
           upstreamMetaRowsHtml(model) +
           '<div class="entity-row"><span>自定义字段</span><pre class="json-view" style="margin:0;">' + esc(JSON.stringify(model.custom_fields || {}, null, 2)) + '</pre></div>' +
           '<div class="entity-row"><span>路由数</span><strong>' + esc((model.routes || []).length) + '</strong></div>' +
@@ -4882,7 +4996,7 @@ const ADMIN_APP_HTML = `<!doctype html>
 
       function fillModelEditor(alias, editing) { var model = state.models.find(function (item) { return item.alias === alias; }); if (!model) return; state.editingModelAlias = editing ? alias : null; var route = model.routes && model.routes[0] ? model.routes[0] : {}; document.getElementById('model-json').value = JSON.stringify(toModelInput(model), null, 2); document.getElementById('model-alias').value = model.alias; document.getElementById('model-modality').value = model.modality; document.getElementById('model-type').value = model.model_type || 'ai'; document.getElementById('model-reasoning-type').value = model.reasoning_type || 'standard'; setModelMediaTypeChecks('model-input-types', Array.isArray(model.input_types) && model.input_types.length ? model.input_types : defaultInputTypesForModality(model.modality, model.image_mode)); setModelMediaTypeChecks('model-output-types', Array.isArray(model.output_types) && model.output_types.length ? model.output_types : defaultOutputTypesForModality(model.modality)); toggleImageModeField(model.modality); toggleImageSizesSection(model.modality); toggleStreamField(model.modality); document.getElementById('model-image-mode').value = model.image_mode || 'text-to-image'; document.getElementById('model-watermark').value = model.watermark === true ? 'true' : model.watermark === false ? 'false' : ''; document.getElementById('model-status').value = model.status; document.getElementById('model-stream').value = String(model.supports_stream !== false); var select = document.getElementById('model-upstream-select'); if (select.options.length > 1) { select.value = route.upstream_id || ''; } document.getElementById('route-provider-model').value = route.provider_model || ''; document.getElementById('route-priority').value = route.priority || 1; document.getElementById('model-input-price').value = model.input_price || ''; document.getElementById('model-output-price').value = model.output_price || ''; document.getElementById('model-cache-price').value = model.cache_price || ''; document.getElementById('model-price-unit').value = model.price_unit || 'per_1m_tokens'; document.getElementById('model-price-time-rules').value = Array.isArray(model.price_time_rules) && model.price_time_rules.length ? JSON.stringify(model.price_time_rules, null, 2) : ''; document.getElementById('model-price-tiers').value = Array.isArray(model.price_tiers) && model.price_tiers.length ? JSON.stringify(model.price_tiers, null, 2) : ''; document.getElementById('model-price-timezone').value = model.price_timezone || ''; document.getElementById('model-custom-fields').value = model.custom_fields ? JSON.stringify(model.custom_fields, null, 2) : ''; document.getElementById('image-sizes-list').innerHTML = ''; if (model.modality === 'image_generation' && model.supported_image_sizes) { model.supported_image_sizes.forEach(function (preset) { appendImageSizeRow(preset); }); } }
       function viewModel(alias) { state.selectedModelAlias = alias; renderModelDetail(); showSection('config'); setStatus('正在查看模型：' + alias + '（模型详情见「配置工具」）', 'ok'); }
-      function toModelInput(model) { var route = model.routes && model.routes[0] ? model.routes[0] : {}; return { original_alias: model.alias, upstream_id: route.upstream_id, alias: model.alias, provider_model: route.provider_model, modality: model.modality, input_types: model.input_types || [], output_types: model.output_types || [], model_type: model.model_type || 'ai', reasoning_type: model.reasoning_type || 'standard', supports_stream: model.supports_stream, image_mode: model.image_mode || null, supported_image_sizes: model.supported_image_sizes || null, watermark: model.watermark ?? null, status: model.status, priority: route.priority, weight: route.weight, input_price: model.input_price || '', output_price: model.output_price || '', cache_price: model.cache_price || '', price_unit: model.price_unit || '', price_time_rules: model.price_time_rules || null, price_tiers: model.price_tiers || null, price_timezone: model.price_timezone || '', custom_fields: model.custom_fields || null, upstream_meta: model.upstream_meta || null }; }
+      function toModelInput(model) { var route = model.routes && model.routes[0] ? model.routes[0] : {}; return { original_alias: model.alias, upstream_id: route.upstream_id, alias: model.alias, provider_model: route.provider_model, modality: model.modality, input_types: model.input_types || [], output_types: model.output_types || [], model_type: model.model_type || 'ai', reasoning_type: model.reasoning_type || 'standard', supports_stream: model.supports_stream, image_mode: model.image_mode || null, supported_image_sizes: model.supported_image_sizes || null, watermark: model.watermark ?? null, status: model.status, priority: route.priority, weight: route.weight, input_price: model.input_price || '', output_price: model.output_price || '', cache_price: model.cache_price || '', price_unit: model.price_unit || '', price_time_rules: model.price_time_rules || null, price_tiers: model.price_tiers || null, price_timezone: model.price_timezone || '', custom_fields: model.custom_fields || null, context_length: model.context_length ?? null, upstream_meta: model.upstream_meta || null }; }
       function fillUpstreamEditor(id) {
         var upstreams = (state.overview && state.overview.upstreams) || [];
         var upstream = upstreams.find(function (item) { return item.id === id; });
@@ -4920,6 +5034,7 @@ const ADMIN_APP_HTML = `<!doctype html>
         document.getElementById('upstream-models-list').innerHTML = '';
         document.getElementById('upstream-models-status').textContent = '点击「从上游拉取」获取该上游可用模型（名称、标识、类型、上游价格），勾选后一键添加。';
         document.getElementById('select-all-models-btn').disabled = true;
+        document.getElementById('sync-upstream-models-btn').disabled = true;
         document.getElementById('add-selected-models-btn').disabled = true;
         document.getElementById('fetch-upstream-models-btn').disabled = !id;
         openModal('upstream-models-modal', 'upstream-models-title', '拉取上游模型：' + (upstream ? (upstream.name || upstream.id) : ''));
@@ -5005,6 +5120,7 @@ const ADMIN_APP_HTML = `<!doctype html>
         }
         var selectable = models.filter(function (m) { return !m.already_added; });
         document.getElementById('select-all-models-btn').disabled = !selectable.length;
+        document.getElementById('sync-upstream-models-btn').disabled = !(state.upstreamModels || []).some(function (m) { return m.already_added; });
         document.getElementById('select-all-models-btn').textContent = '全选';
         updateUpstreamModelsStatus();
         refreshAddSelectedButton();
@@ -5050,6 +5166,10 @@ const ADMIN_APP_HTML = `<!doctype html>
             description: fetched.description || undefined,
             context_length: fetched.context_length == null ? undefined : fetched.context_length,
             pricing: fetched.pricing || undefined,
+            input_price: fetched.input_price || undefined,
+            output_price: fetched.output_price || undefined,
+            cache_price: fetched.cache_price || undefined,
+            price_unit: fetched.price_unit || undefined,
             modality: fetched.modality || undefined,
             input_types: fetched.input_types || undefined,
             output_types: fetched.output_types || undefined,
@@ -5071,6 +5191,27 @@ const ADMIN_APP_HTML = `<!doctype html>
         } catch (error) {
           addBtn.disabled = false;
           setStatus('添加失败：' + (error.message || String(error)), 'error');
+        }
+      }
+      async function syncUpstreamModels() {
+        var id = state.upstreamModelsModalId;
+        if (!id) return;
+        var added = (state.upstreamModels || []).filter(function (m) { return m.already_added; });
+        if (!added.length) return;
+        var syncBtn = document.getElementById('sync-upstream-models-btn');
+        syncBtn.disabled = true;
+        try {
+          var data = await api('/admin/api/upstreams/' + encodeURIComponent(id) + '/models/sync', {
+            method: 'POST',
+            body: JSON.stringify({ models: added })
+          });
+          setStatus('已同步 ' + data.synced + ' 个已添加模型的上游信息', 'ok');
+          document.getElementById('upstream-models-status').textContent = '已同步 ' + data.synced + ' 个已添加模型的上游信息（价格、上下文长度、模态等）。';
+          await loadAll();
+        } catch (error) {
+          setStatus('同步失败：' + (error.message || String(error)), 'error');
+        } finally {
+          syncBtn.disabled = false;
         }
       }
       function renderUpstreamDetail(upstream, raw) { var providers = (state.overview && state.overview.providers) || []; var plugin = findProvider(providers, upstream.plugin_id); var models = (raw && raw.models) || upstream.models || []; var modelRows = models.length ? models.map(function (model) { return '<tr><td><code>' + esc(model.alias) + '</code></td><td><code>' + esc(model.provider_model) + '</code>' + (model.upstream_meta && model.upstream_meta.name ? '<div class="muted" style="font-size:12px;">' + esc(model.upstream_meta.name) + '</div>' : '') + '</td><td>' + esc(modalityText(model.modality)) + '</td><td>' + (model.modality === 'image_generation' ? esc(imageModeText(model.image_mode)) : '-') + '</td><td><span class="badge ' + statusClass(model.status || 'active') + '">' + esc(statusText(model.status || 'active')) + '</span></td><td>' + (model.supports_stream !== false ? '支持' : '不支持') + '</td><td>' + esc(model.priority == null ? '未设置' : model.priority) + '</td><td>' + esc(model.weight == null ? '未设置' : model.weight) + '</td><td>' + priceTripletText(model.input_price, model.output_price, model.cache_price, model.price_unit) + priceExtrasText(model.price_time_rules, model.price_tiers) + '</td><td><div class="actions" style="gap:4px;"><button type="button" class="secondary compact" data-model-view="' + esc(model.alias) + '">查看</button><button type="button" class="secondary compact" data-model-edit="' + esc(model.alias) + '">编辑</button><button type="button" class="danger compact" data-model-delete="' + esc(model.alias) + '">删除</button></div></td></tr>'; }).join('') : '<tr><td colspan="10" class="empty">暂无模型。</td></tr>'; var credentials = upstream.credentials || []; var credRows = credentials.length ? credentials.map(function (cred) { var limits = Array.isArray(cred.limits) ? cred.limits : []; var limitText = limits.length ? limits.map(function (l) { return windowText(l.window) + '：' + (l.max_requests == null ? '∞ req' : (l.max_requests + ' req')) + ' / ' + (l.max_tokens == null ? '∞ tok' : (l.max_tokens + ' tok')); }).join('；') : '无限制'; return '<tr><td><code>' + esc(cred.id) + '</code>' + (cred.label ? '<br><span class="muted">' + esc(cred.label) + '</span>' : '') + '</td><td><code>' + esc(cred.credential_id || '未配置') + '</code><br><span class="badge ' + (cred.credential_configured ? 'ok' : 'danger') + '">' + (cred.credential_configured ? '已配置' : '缺少') + '</span></td><td>' + esc(cred.weight == null ? 1 : cred.weight) + '</td><td><span class="badge ' + statusClass(cred.status || 'active') + '">' + esc(statusText(cred.status || 'active')) + '</span></td><td style="font-size:12px;">' + esc(limitText) + '</td></tr>'; }).join('') : '<tr><td colspan="5" class="empty">未配置多凭证池，使用上方默认 API Key。</td></tr>'; return '<div class="entity-meta">' +

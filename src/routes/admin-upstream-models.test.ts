@@ -226,3 +226,120 @@ test("拉取上游模型带回类型，添加时按上游类型推断模态与�
     globalThis.fetch = originalFetch;
   }
 });
+
+test("拉取上游模型时同步价格与上下文长度，并可同步已添加模型", async () => {
+  const { db, getStored } = createFakeDb();
+  const env = { ADMIN_TOKEN, DB: db, TEST_API_KEY: "test-key" } as unknown as Env;
+
+  await callOk(env, "POST", "/admin/api/upstreams", {
+    upstream: {
+      id: "up3",
+      name: "U3",
+      plugin_id: "openai-compatible",
+      base_url: "https://example.com/v1",
+      credential_id: "env:TEST_API_KEY"
+    }
+  });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response(
+      JSON.stringify({
+        data: [
+          {
+            id: "openai/gpt-4o",
+            name: "GPT-4o",
+            context_length: 128000,
+            architecture: { modality: "text+image->text", input_modalities: ["text", "image"], output_modalities: ["text"] },
+            pricing: { prompt: "0.0000025", completion: "0.00001", input_cache_read: "0.00000125" }
+          }
+        ]
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    )) as typeof fetch;
+
+  try {
+    const fetched = await callOk(env, "GET", "/admin/api/upstreams/up3/models");
+    const model = fetched.models[0];
+    assert.equal(model.context_length, 128000);
+    assert.equal(model.input_price, "2.5");
+    assert.equal(model.output_price, "10");
+    assert.equal(model.cache_price, "1.25");
+    assert.equal(model.price_unit, "per_1m_tokens");
+    assert.equal(model.modality, "llm");
+    assert.deepEqual(model.input_types, ["text", "image"]);
+
+    await callOk(env, "POST", "/admin/api/upstreams/up3/models", {
+      models: [
+        {
+          id: model.id,
+          alias: model.alias,
+          context_length: model.context_length,
+          pricing: model.pricing,
+          modality: model.modality,
+          input_types: model.input_types,
+          output_types: model.output_types,
+          upstream_type: model.upstream_type
+        }
+      ]
+    });
+
+    const findModel = (config: any) =>
+      config.upstreams.find((item: any) => item.id === "up3").models.find((item: any) => item.alias === model.alias);
+
+    let stored = JSON.parse(getStored() || "{}");
+    let entry = findModel(stored);
+    assert.equal(entry.context_length, 128000);
+    assert.equal(entry.input_price, "2.5");
+    assert.equal(entry.output_price, "10");
+    assert.equal(entry.cache_price, "1.25");
+    assert.equal(entry.price_unit, "per_1m_tokens");
+    assert.equal(entry.modality, "llm");
+    assert.deepEqual(entry.input_types, ["text", "image"]);
+
+    // 编辑模型（表单不提交 context_length）后仍保留上下文长度
+    await callOk(env, "PUT", "/admin/api/models/" + encodeURIComponent(model.alias), {
+      model: {
+        upstream_id: "up3",
+        alias: model.alias,
+        provider_model: model.id,
+        modality: "llm",
+        supports_stream: true,
+        status: "active",
+        priority: 3
+      }
+    });
+
+    stored = JSON.parse(getStored() || "{}");
+    entry = findModel(stored);
+    assert.equal(entry.context_length, 128000);
+
+    // 同步接口：用上游最新条目更新已添加模型（价格/上下文/元数据），其余配置保持不变
+    const sync = await callOk(env, "POST", "/admin/api/upstreams/up3/models/sync", {
+      models: [
+        {
+          id: model.id,
+          alias: model.alias,
+          name: "GPT-4o",
+          context_length: 256000,
+          pricing: { prompt: "0.000005", completion: "0.00002" },
+          upstream_type: "text->text",
+          modality: "llm",
+          input_types: ["text"],
+          output_types: ["text"]
+        }
+      ]
+    });
+    assert.equal(sync.synced, 1);
+
+    stored = JSON.parse(getStored() || "{}");
+    entry = findModel(stored);
+    assert.equal(entry.context_length, 256000);
+    assert.equal(entry.input_price, "5");
+    assert.equal(entry.output_price, "20");
+    assert.equal(entry.priority, 3);
+    assert.equal(entry.upstream_meta.name, "GPT-4o");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

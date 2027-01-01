@@ -487,6 +487,7 @@ export function listModels(config: GatewayConfig): ModelConfig[] {
         existing.price_time_rules = existing.price_time_rules ?? prices.price_time_rules ?? undefined;
         existing.price_tiers = existing.price_tiers ?? prices.price_tiers ?? undefined;
         existing.price_timezone = existing.price_timezone ?? prices.price_timezone ?? undefined;
+        existing.context_length = existing.context_length ?? upstreamModel.context_length;
         existing.upstream_meta = existing.upstream_meta ?? upstreamModel.upstream_meta;
         if (existing.status === "hidden" && upstreamModel.status !== "hidden") {
           existing.status = upstreamModel.status || "active";
@@ -513,6 +514,7 @@ export function listModels(config: GatewayConfig): ModelConfig[] {
           price_timezone: prices.price_timezone ?? undefined,
           custom_fields: upstreamModel.custom_fields,
           watermark: upstreamModel.watermark,
+          context_length: upstreamModel.context_length,
           upstream_meta: upstreamModel.upstream_meta,
           routes: [route]
         });
@@ -704,6 +706,12 @@ export function validateGatewayConfig(config: GatewayConfig): void {
       validateModelPriceFields(`model ${model.alias}`, model);
       validateCustomFields(`model ${model.alias}`, model.custom_fields);
       validateUpstreamModelMeta(`model ${model.alias}`, model.upstream_meta);
+      if (
+        model.context_length !== undefined &&
+        (typeof model.context_length !== "number" || !Number.isFinite(model.context_length) || model.context_length <= 0)
+      ) {
+        throw new Error(`model ${model.alias} 的 context_length 必须是正数`);
+      }
       if (model.watermark !== undefined && typeof model.watermark !== "boolean") {
         throw new Error(`model ${model.alias} 的 watermark 必须是布尔值`);
       }

@@ -359,7 +359,8 @@ PROVIDER_SECRET_ALLOWLIST=OPENAI_COMPATIBLE_API_KEY,CLOUDFLARE_API_TOKEN
 | `price` | upstream model | 旧版单一价格（已弃用）。读取时视为输入与输出同价，保存时自动展开为 `input_price` / `output_price`。 |
 | `custom_fields` | upstream model | 模型级自定义字段（JSON 对象），转发时注入请求体，优先于上游级。详见「自定义字段注入」。 |
 | `watermark` | upstream model | 图片模型的水印开关：`true` 开启、`false` 关闭、不设置则默认关闭。生图请求注入 `watermark` 字段，用户显式传入的同名字段优先级更高。 |
-| `upstream_meta` | upstream model | 拉取上游模型列表时带回的元数据（可选，仅展示/参考，不参与路由与计费）：`name`（上游显示名）、`owned_by`（归属）、`description`（描述）、`context_length`（上下文长度）、`pricing`（上游原始价格，结构因上游而异，原样保留）、`upstream_type`（上游原始类型描述，如 `text+image->text`、`Text-to-Image`）。 |
+| `context_length` | upstream model | 上下文窗口长度（token），可由上游模型列表同步；未提供时为 `null`（对外 `/v1/models`）。 |
+| `upstream_meta` | upstream model | 拉取上游模型列表时带回的元数据（可选，仅展示/参考，不参与路由与计费）：`name`（上游显示名）、`owned_by`（归属）、`description`（描述）、`context_length`（上下文长度）、`pricing`（上游原始价格，结构因上游而异，原样保留）、`upstream_type`（上游原始类型描述，如 `text+image->text`、`Text-to-Image`）。价格与上下文长度会同时同步到模型条目的 `input_price` / `output_price` / `cache_price` / `price_unit` / `context_length`。 |
 
 示例：对外暴露 `fast-chat`，实际调用上游 `gpt-4o-mini`：
 
