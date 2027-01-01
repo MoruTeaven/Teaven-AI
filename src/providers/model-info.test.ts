@@ -67,6 +67,11 @@ test("inferModelTypeFromLabel：嵌入/翻译/OCR/音乐生成识别为新模态
     input_types: ["text"],
     output_types: ["audio"]
   });
+  assert.deepEqual(inferModelTypeFromLabel("System One decision model"), {
+    modality: "decision",
+    input_types: ["text"],
+    output_types: ["text"]
+  });
   assert.deepEqual(inferModelTypeFromLabel("text->audio"), {
     modality: "tts",
     input_types: ["text"],

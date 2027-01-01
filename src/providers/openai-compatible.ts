@@ -1,6 +1,6 @@
 import { jsonResponse } from "../http/response";
 import { upstreamError } from "../http/errors";
-import type { AsyncTaskRecord, AudioSpeechRequest, AudioTranscriptionRequest, ChatCompletionRequest, EmbeddingRequest, Env, ImageEditRequest, ImageGenerationRequest, ImageVariationRequest, MusicGenerationRequest, OcrRequest, TranslationRequest, VideoGenerationRequest } from "../types";
+import type { AsyncTaskRecord, AudioSpeechRequest, AudioTranscriptionRequest, ChatCompletionRequest, DecisionRequest, EmbeddingRequest, Env, ImageEditRequest, ImageGenerationRequest, ImageVariationRequest, MusicGenerationRequest, OcrRequest, SystemOneRequest, TranslationRequest, VideoGenerationRequest } from "../types";
 import type { ProviderModelInfo, ProviderPlugin, ProviderPluginManifest, ProviderRequestContext, TaskPollResult } from "./types";
 import { forwardOpenAICompatibleChat } from "./openai-chat";
 import { normalizeProviderModelInfo } from "./model-info";
@@ -100,6 +100,9 @@ const MANIFEST: ProviderPluginManifest = {
       execution_mode: "async_polling",
       result_delivery: "polling",
       poll_interval_seconds: 5
+    },
+    "decision": {
+      execution_mode: "sync"
     }
   },
   uses_base_url: true,
@@ -155,6 +158,12 @@ export function createOpenAICompatiblePlugin(_env: Env): ProviderPlugin {
         },
         async videoContent(providerTaskId: string, _taskRecord: AsyncTaskRecord, context: ProviderRequestContext): Promise<Response> {
           return forwardVideoContent(providerTaskId, context);
+        },
+        async decisions(request: DecisionRequest, context: ProviderRequestContext): Promise<Response> {
+          return forwardDecisionRequest(request, context, "/decisions");
+        },
+        async systemOne(request: SystemOneRequest, context: ProviderRequestContext): Promise<Response> {
+          return forwardDecisionRequest(request, context, "/systemone");
         },
         async listModels(context: ProviderRequestContext): Promise<ProviderModelInfo[]> {
           return fetchOpenAIModels(context);
@@ -814,4 +823,37 @@ async function forwardVideoContent(providerTaskId: string, context: ProviderRequ
     headers.set("Content-Length", contentLength);
   }
   return new Response(upstream.body, { status: 200, headers });
+}
+
+async function forwardDecisionRequest(
+  request: DecisionRequest | SystemOneRequest,
+  context: ProviderRequestContext,
+  pathSuffix: "/decisions" | "/systemone"
+): Promise<Response> {
+  const apiKey = context.credential.api_key;
+  if (!apiKey) {
+    throw upstreamError("Provider API key is missing", 503, "provider_unavailable");
+  }
+  const baseUrl = providerBaseUrl(context, "https://api.openai.com/v1");
+  const upstreamRequest = {
+    ...objectParam(request.provider_params),
+    ...request,
+    model: context.route.provider_model
+  };
+  delete upstreamRequest.provider_params;
+  const upstream = await fetch(joinUrl(baseUrl, pathSuffix), {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+      "X-Request-Id": context.request_id
+    },
+    body: JSON.stringify(upstreamRequest),
+    signal: context.signal
+  });
+  if (!upstream.ok) {
+    throw await mapUpstreamError(upstream);
+  }
+  const data = (await upstream.json()) as Record<string, unknown>;
+  return jsonResponse(data, { status: 200, headers: { "X-Request-Id": context.request_id } });
 }

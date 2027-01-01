@@ -60,6 +60,7 @@ export function defaultModelOutputTypes(modality: Modality): ModelMediaType[] {
     case "ocr":
     case "translation":
     case "embedding":
+    case "decision":
     case "llm":
       return ["text"];
     case "file":

@@ -108,6 +108,8 @@ Adapter 建议实现以下能力：
 | `ocr` | 可选 | OCR，契约兼容 Mistral `POST /v1/ocr`。 |
 | `musicGenerations` | 可选 | 音乐生成，契约兼容 ElevenLabs `POST /v1/music`。 |
 | `videoGenerations` / `videoContent` | 可选 | 视频任务创建与内容读取，契约兼容 OpenAI Videos / Azure OpenAI v1。 |
+| `decisions` | 可选 | 决策模型，契约兼容 OpenAI Decisions API。 |
+| `systemOne` | 可选 | 决策模型，契约兼容 TypeSafe System One / Jev。 |
 
 ## 6. 执行模式
 

@@ -32,7 +32,9 @@ export interface PassthroughOptions {
     | "imageVariations"
     | "translate"
     | "ocr"
-    | "musicGenerations";
+    | "musicGenerations"
+    | "decisions"
+    | "systemOne";
   /** 把已校验的请求体转成 adapter 入参 */
   buildRequest: (body: Record<string, unknown>) => unknown;
 }

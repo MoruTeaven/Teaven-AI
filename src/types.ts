@@ -66,6 +66,7 @@ export interface GatewayFile {
  */
 export const MODEL_MODALITIES = [
   "llm",
+  "decision",
   "embedding",
   "translation",
   "ocr",
@@ -245,6 +246,8 @@ export interface UpstreamModelConfig {
    * 生图请求中会注入 watermark 字段，用户请求中的同名字段优先级更高。
    */
   watermark?: boolean;
+  /** 上下文窗口长度（token），可由上游模型列表同步 */
+  context_length?: number;
   /**
    * 拉取上游模型时带回的元数据（显示名、归属、描述、上下文长度、上游原始价格），仅展示用。
    */
@@ -334,6 +337,8 @@ export interface ModelConfig {
   custom_fields?: Record<string, unknown>;
   /** 图片模型的水印开关（与首个路由保持一致，便于后台展示） */
   watermark?: boolean;
+  /** 上下文窗口长度（token），与首个路由保持一致 */
+  context_length?: number;
   /** 拉取上游模型时带回的元数据（与首个路由保持一致，便于后台展示） */
   upstream_meta?: UpstreamModelMeta;
   routes: ProviderRouteConfig[];
@@ -673,6 +678,119 @@ export interface VideoJob {
   size?: string;
   seconds?: string;
   error?: unknown;
+  [key: string]: unknown;
+}
+
+/**
+ * 决策模型请求（/v1/decisions）。
+ * 请求/响应兼容 OpenAI Decisions API `POST /v1/decisions`：
+ * `input` + `questions[]`（predicate / choice / score）→ `answers[]`。
+ */
+export type DecisionQuestion =
+  | {
+      type: "predicate";
+      instructions: string | unknown[];
+      name?: string;
+    }
+  | {
+      type: "choice";
+      instructions: string | unknown[];
+      name?: string;
+      choices: Array<{ value: string | boolean; description?: string }>;
+    }
+  | {
+      type: "score";
+      instructions: string | unknown[];
+      name?: string;
+      levels: Array<{ label: string; description?: string }>;
+    };
+
+export interface DecisionRequest {
+  model: string;
+  input: unknown;
+  questions: DecisionQuestion[];
+  prompt_cache_key?: string | null;
+  prompt_cache_options?: Record<string, unknown> | null;
+  safety_identifier?: string | null;
+  provider_params?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export type DecisionAnswer =
+  | { type: "predicate"; name: string | null; probability: number }
+  | {
+      type: "choice";
+      name: string | null;
+      choice: string | boolean;
+      confidence: number;
+      probabilities: Array<{ value: string | boolean; probability: number }>;
+    }
+  | {
+      type: "score";
+      name: string | null;
+      score: number;
+      confidence: number;
+      probabilities: Array<{ label: string; probability: number; value: number }>;
+    }
+  | { type: "refusal"; name: string | null };
+
+export interface DecisionResponse {
+  answers: DecisionAnswer[];
+  model: string;
+  usage?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+/**
+ * TypeSafe System One 请求（/v1/systemone）。
+ * 请求/响应兼容 Jev System One API `POST /v1/systemone`：
+ * `state` + `questions`（noul / choice / score）→ `answers`。
+ */
+export type SystemOneQuestion =
+  | {
+      type: "noul";
+      instructions?: unknown;
+      criteria?: { true?: unknown; false?: unknown };
+    }
+  | {
+      type: "choice";
+      instructions?: unknown;
+      criteria: Record<string, unknown>;
+    }
+  | {
+      type: "score";
+      instructions?: unknown;
+      criteria: unknown[];
+    };
+
+export interface SystemOneRequest {
+  model: string;
+  state: unknown;
+  questions: Record<string, SystemOneQuestion>;
+  provider_params?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export type SystemOneAnswer =
+  | { type: "noul"; noul: number }
+  | {
+      type: "choice";
+      choice: string;
+      confidence?: number;
+      probabilities?: Record<string, number>;
+    }
+  | {
+      type: "score";
+      score: number;
+      confidence?: number;
+      legend?: Record<string, string>;
+      probabilities?: Record<string, number>;
+    };
+
+export interface SystemOneResponse {
+  model?: string;
+  answers: Record<string, SystemOneAnswer>;
+  usage?: Record<string, unknown>;
   [key: string]: unknown;
 }
 

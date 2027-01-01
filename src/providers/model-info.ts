@@ -90,6 +90,9 @@ function modalityFromTypes(input: ModelMediaType[], output: ModelMediaType[], la
   if (/embedding|embeddings|向量|嵌入/.test(hint)) {
     return "embedding";
   }
+  if (/decision|decisions|system[\s_-]*one|\bjev\b/.test(hint)) {
+    return "decision";
+  }
   if (/translation|translate|翻译/.test(hint)) {
     return "translation";
   }
@@ -173,6 +176,9 @@ export function inferModelTypeFromLabel(raw: string): InferredModelType | undefi
   }
   if (/embedding|embeddings|vector/.test(label)) {
     return { modality: "embedding", input_types: ["text"], output_types: ["text"] };
+  }
+  if (/decision|decisions|system[\s_-]*one|\bjev\b/.test(label)) {
+    return { modality: "decision", input_types: ["text"], output_types: ["text"] };
   }
   if (/video/.test(label)) {
     return { modality: "video_generation", input_types: ["text"], output_types: ["video"] };

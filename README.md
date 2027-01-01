@@ -59,6 +59,8 @@ Teaven AI Gateway 是一个多租户 AI 基础设施项目。它面向平台用�
 - `POST /v1/audio/speech`：语音合成，返回音频二进制。
 - `POST /v1/images/edits`、`POST /v1/images/variations`：图生图与图像变体（multipart）。
 - `POST /v1/translate`：文本翻译，请求/响应字段兼容 DeepL API v2。
+- `POST /v1/decisions`：决策模型，兼容 OpenAI Decisions API（`input` + `questions[]` → `answers[]`）。
+- `POST /v1/systemone`：决策模型，兼容 TypeSafe System One / Jev（`state` + `questions{}` → `answers{}`）。
 - `POST /v1/ocr`：OCR，兼容 Mistral OCR API `POST /v1/ocr`。
 - `POST /v1/music`：音乐生成，兼容 ElevenLabs Music API `POST /v1/music`，返回音频二进制。
 - `POST /v1/videos`、`GET /v1/videos/{id}`、`GET /v1/videos/{id}/content`、`DELETE /v1/videos/{id}`：视频生成，兼容 OpenAI Videos / Azure OpenAI v1 视频契约（底层走统一异步任务）。

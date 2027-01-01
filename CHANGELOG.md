@@ -12,9 +12,11 @@
 - 新增 拉取上游模型时自动识别上游类型（文本对话、文生图、文生视频、语音识别/合成等），添加模型时自动填好模态与输入/输出类型，无需手动选择；上游原始类型名称也会保存供参考。
 - 调整 模型的「模态」改为能力分类：LLM、嵌入（向量）、翻译、OCR、图片生成、视频生成、音乐生成、ASR、TTS、文件处理；旧版文本/图片/视频/音频模态会自动迁移，模型列表、分组与测试同步使用新分类。
 - 新增 各模态标准接口：`POST /v1/translate`（DeepL 兼容）、`POST /v1/ocr`（Mistral OCR 兼容）、`POST /v1/music`（ElevenLabs Music 兼容）、`POST/GET/DELETE /v1/videos`（OpenAI Videos / Azure OpenAI v1 兼容，异步任务）。
+- 新增 决策模型接口：`POST /v1/decisions`（OpenAI Decisions API 兼容）与 `POST /v1/systemone`（TypeSafe System One / Jev 兼容），支持 predicate/noul、choice、score 类型化问题与概率/评分响应。
 - 新增 管理后台「拉取上游模型」弹窗新增搜索框与模态下拉筛选，可按名称/标识/上游类型搜索、按模态分类查看，切换筛选时已勾选的模型保持不变。
 
 - 新增 模型与模型组的价格计费单位新增「元 / 秒」，视频、音频等按时长计费的模型可按秒计价，管理后台、`/v1/models` 与用户中心同步展示。
+
 ## 0.1.1-dev.2 — 2026-12-19
 
 - 新增 OpenAI 通用接口适配：`POST /v1/embeddings`（文本向量化）、`POST /v1/audio/transcriptions` 与 `/v1/audio/translations`（语音转写与翻译）、`POST /v1/audio/speech`（语音合成）、`POST /v1/images/edits` 与 `/v1/images/variations`（图生图与图像变体）、Files API（`/v1/files` 上传、列表、元数据、下载、删除）。调用方换 base_url 即可直接用 OpenAI 官方 SDK。

@@ -7,6 +7,7 @@
 | 模态 | 对外接口 | 标准来源 | 备注 |
 | --- | --- | --- | --- |
 | `llm` | `POST /v1/chat/completions` | OpenAI Chat Completions | 已有接口 |
+| `decision` | `POST /v1/decisions`、`POST /v1/systemone` | OpenAI Decisions API / TypeSafe System One（Jev） | 两种契约都支持；返回类型化概率/选项/评分 |
 | `embedding` | `POST /v1/embeddings` | OpenAI Embeddings | 已有接口 |
 | `image_generation` | `POST /v1/images/generations`、`/v1/images/edits`、`/v1/images/variations` | OpenAI Images API | 异步扩展 `POST /v1/async/images/generations` 为网关自有 |
 | `video_generation` | `POST /v1/videos`、`GET /v1/videos/{id}`、`GET /v1/videos/{id}/content`、`DELETE /v1/videos/{id}` | OpenAI Videos API / Azure OpenAI v1 视频契约 | 底层走统一异步任务，任务类型 `video` |
@@ -22,6 +23,45 @@
 ### LLM / Embedding / ASR / TTS / 图片生成
 
 沿用 OpenAI 公开契约，不新增字段。模型解析统一使用请求体里的 `model` 字段；模型别名必须对应相应模态。
+
+### 决策模型 `POST /v1/decisions`、`POST /v1/systemone`
+
+决策模型不是文本生成模型：它针对输入回答一组类型化问题，返回概率、选项或评分。当前有两套事实标准，网关都支持：
+
+1. **OpenAI Decisions API**：`POST /v1/decisions`，请求 `{ model, input, questions[] }`，问题类型 `predicate`（是/否概率）、`choice`（从选项中选择）、`score`（有序档位评分）；响应 `answers[]` 按问题顺序返回。
+2. **TypeSafe System One（Jev）**：`POST /v1/systemone`，请求 `{ model, state, questions{} }`，问题类型 `noul`（是/否概率）、`choice`（选项概率分布）、`score`（档位评分）；响应 `answers{}` 按问题名返回。
+
+OpenAI Decisions 请求示例：
+
+```json
+{
+  "model": "decision-alias",
+  "input": "客户要求退款",
+  "questions": [
+    { "type": "predicate", "name": "is_refund", "instructions": "是否要求退款？" },
+    { "type": "choice", "name": "team", "instructions": "由哪个团队处理？", "choices": [{ "value": "billing" }, { "value": "technical" }] }
+  ]
+}
+```
+
+System One / Jev 请求示例：
+
+```json
+{
+  "model": "decision-alias",
+  "state": { "message": "I was charged twice." },
+  "questions": {
+    "is_urgent": { "type": "noul", "instructions": "Is this urgent?" },
+    "tone": { "type": "choice", "instructions": "Customer tone?", "criteria": { "calm": null, "frustrated": null, "angry": null } }
+  }
+}
+```
+
+上游配置：
+
+- TypeSafe / Jev：`plugin_id: "openai-compatible"`，`base_url: "https://api.typesafe.ai/v1"`，适配器转发到 `/systemone`。
+- OpenRouter：`plugin_id: "openai-compatible"`，`base_url: "https://openrouter.ai/api/v1"`，转发到 `/systemone` 或 `/decisions`。
+- 其他兼容 OpenAI Decisions API 的上游：转发到 `/decisions`。
 
 ### 翻译 `POST /v1/translate`
 

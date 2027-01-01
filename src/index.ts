@@ -13,6 +13,7 @@ import { handleImageGenerations } from "./routes/image-generations";
 import { handleAsyncImageGenerations } from "./routes/async-image-generations";
 import { handleImageEdits, handleImageVariations } from "./routes/image-edits";
 import { handleMusicGeneration } from "./routes/music";
+import { handleDecisions, handleSystemOne } from "./routes/decisions";
 import { handleListAggregationGroups, handleListModels } from "./routes/models";
 import { handleOcr } from "./routes/ocr";
 import { handleCancelTask, handleCreateTask, handleGetTask, handleListTasks } from "./routes/tasks";
@@ -98,6 +99,8 @@ export async function routeRequest(request: Request, env: Env, requestId: string
           audio_translations: "/v1/audio/translations",
           audio_speech: "/v1/audio/speech",
           translate: "/v1/translate",
+          decisions: "/v1/decisions",
+          systemone: "/v1/systemone",
           ocr: "/v1/ocr",
           music: "/v1/music",
           videos: "/v1/videos",
@@ -187,6 +190,14 @@ export async function routeRequest(request: Request, env: Env, requestId: string
 
   if (request.method === "POST" && pathname === "/v1/translate") {
     return handleTranslate(request, env, auth, requestId);
+  }
+
+  if (request.method === "POST" && pathname === "/v1/decisions") {
+    return handleDecisions(request, env, auth, requestId);
+  }
+
+  if (request.method === "POST" && pathname === "/v1/systemone") {
+    return handleSystemOne(request, env, auth, requestId);
   }
 
   if (request.method === "POST" && pathname === "/v1/ocr") {

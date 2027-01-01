@@ -1,4 +1,4 @@
-import type { AsyncTaskOutputItem, AsyncTaskRecord, AsyncTaskStatus, AudioSpeechRequest, AudioTranscriptionRequest, ChatCompletionRequest, EmbeddingRequest, Env, ImageEditRequest, ImageGenerationRequest, ImageVariationRequest, ImageSizePreset, Modality, ModelMediaType, MusicGenerationRequest, OcrRequest, ProviderRouteConfig, TranslationRequest, VideoGenerationRequest } from "../types";
+import type { AsyncTaskOutputItem, AsyncTaskRecord, AsyncTaskStatus, AudioSpeechRequest, AudioTranscriptionRequest, ChatCompletionRequest, DecisionRequest, EmbeddingRequest, Env, ImageEditRequest, ImageGenerationRequest, ImageVariationRequest, ImageSizePreset, Modality, ModelMediaType, MusicGenerationRequest, OcrRequest, ProviderRouteConfig, SystemOneRequest, TranslationRequest, VideoGenerationRequest } from "../types";
 
 export type ExecutionMode = "sync" | "stream" | "stream_or_sync" | "async_polling" | "async_webhook";
 
@@ -177,6 +177,10 @@ export interface ProviderAdapter {
   videoGenerations?: (request: VideoGenerationRequest, context: ProviderRequestContext) => Promise<Response>;
   /** 读取已完成视频任务的内容（返回视频二进制） */
   videoContent?: (providerTaskId: string, taskRecord: AsyncTaskRecord, context: ProviderRequestContext) => Promise<Response>;
+  /** 决策模型（OpenAI Decisions API `POST /v1/decisions` 兼容契约） */
+  decisions?: (request: DecisionRequest, context: ProviderRequestContext) => Promise<Response>;
+  /** 决策模型（TypeSafe System One API `POST /v1/systemone` 兼容契约） */
+  systemOne?: (request: SystemOneRequest, context: ProviderRequestContext) => Promise<Response>;
   healthCheck?: (context: ProviderRequestContext) => Promise<void>;
   /**
    * 从上游拉取可用模型列表（管理后台「一键拉取模型」用）。

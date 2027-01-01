@@ -36,6 +36,8 @@ test("模态能力判断：chat 与异步任务分组", () => {
 test("默认输入/输出媒体类型按能力模态推断", () => {
   assert.deepEqual(defaultModelInputTypes("llm"), ["text"]);
   assert.deepEqual(defaultModelOutputTypes("llm"), ["text"]);
+  assert.deepEqual(defaultModelInputTypes("decision"), ["text"]);
+  assert.deepEqual(defaultModelOutputTypes("decision"), ["text"]);
   assert.deepEqual(defaultModelInputTypes("embedding"), ["text"]);
   assert.deepEqual(defaultModelOutputTypes("embedding"), ["text"]);
   assert.deepEqual(defaultModelInputTypes("translation"), ["text"]);

@@ -21,6 +21,7 @@ const CONFIG = {
       credential_id: "env:TEST_API_KEY",
       status: "active",
       models: [
+        { alias: "decision-model", provider_model: "gpt-6-luna", modality: "decision", status: "active" },
         { alias: "tr-model", provider_model: "deepl-model", modality: "translation", status: "active" },
         { alias: "ocr-model", provider_model: "mistral-ocr-latest", modality: "ocr", status: "active" },
         { alias: "music-model", provider_model: "music_v1", modality: "music_generation", status: "active" },
@@ -124,6 +125,72 @@ test("POST /v1/translate：DeepL 兼容请求与响应", async () => {
     assert.equal(data.translations[0].detected_source_language, "EN");
     assert.deepEqual(upstreamBody?.text, ["hello"]);
     assert.equal(upstreamBody?.target_lang, "ZH");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("POST /v1/decisions：OpenAI Decisions 兼容请求与响应", async () => {
+  const originalFetch = globalThis.fetch;
+  let upstreamBody: Record<string, unknown> | undefined;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith("/decisions")) {
+      upstreamBody = JSON.parse(String(init?.body || "{}"));
+      return new Response(JSON.stringify({
+        model: "gpt-6-luna",
+        answers: [{ type: "predicate", name: "is_urgent", probability: 0.9 }],
+        usage: { input_tokens: 10, output_tokens: 2, total_tokens: 12 }
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    throw new Error("unexpected fetch: " + url);
+  }) as typeof fetch;
+  try {
+    const env = createEnv();
+    const response = await call(env, "POST", "/v1/decisions", {
+      model: "decision-model",
+      input: "客户要求退款",
+      questions: [{ type: "predicate", instructions: "是否要求退款？", name: "is_urgent" }]
+    });
+    assert.equal(response.status, 200);
+    const data = await response.json() as any;
+    assert.equal(data.answers[0].type, "predicate");
+    assert.equal(data.answers[0].probability, 0.9);
+    assert.equal(upstreamBody?.model, "gpt-6-luna");
+    assert.equal(upstreamBody?.input, "客户要求退款");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("POST /v1/systemone：TypeSafe System One / Jev 兼容请求与响应", async () => {
+  const originalFetch = globalThis.fetch;
+  let upstreamBody: Record<string, unknown> | undefined;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith("/systemone")) {
+      upstreamBody = JSON.parse(String(init?.body || "{}"));
+      return new Response(JSON.stringify({
+        model: "jev-1.13.0",
+        answers: { is_urgent: { type: "noul", noul: 0.95 } },
+        usage: { input_tokens: 12, output_tokens: 1 }
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    throw new Error("unexpected fetch: " + url);
+  }) as typeof fetch;
+  try {
+    const env = createEnv();
+    const response = await call(env, "POST", "/v1/systemone", {
+      model: "decision-model",
+      state: { message: "I was charged twice." },
+      questions: { is_urgent: { type: "noul", instructions: "Is this urgent?" } }
+    });
+    assert.equal(response.status, 200);
+    const data = await response.json() as any;
+    assert.equal(data.answers.is_urgent.type, "noul");
+    assert.equal(data.answers.is_urgent.noul, 0.95);
+    assert.equal(upstreamBody?.model, "gpt-6-luna");
+    assert.deepEqual(upstreamBody?.state, { message: "I was charged twice." });
   } finally {
     globalThis.fetch = originalFetch;
   }

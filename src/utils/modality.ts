@@ -3,6 +3,7 @@ import { MODEL_MODALITIES } from "../types";
 
 export const MODALITY_LABELS: Record<Modality, string> = {
   llm: "LLM 模型",
+  decision: "决策模型",
   embedding: "嵌入模型（向量模型）",
   translation: "翻译模型",
   ocr: "OCR 模型",
