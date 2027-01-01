@@ -89,14 +89,20 @@ test("用户中心模型列表：只展示勾选的种类并跳过隐藏/停用�
     input_price: "0.02",
     output_price: "0.02",
     cache_price: null,
-    price_unit: "per_call"
+    price_unit: "per_call",
+    price_timezone: null,
+    price_time_rules: null,
+    price_tiers: null
   });
   // 未配置价格的模型三档均为 null
   assert.deepEqual(bareReasoning?.prices, {
     input_price: null,
     output_price: null,
     cache_price: null,
-    price_unit: null
+    price_unit: null,
+    price_timezone: null,
+    price_time_rules: null,
+    price_tiers: null
   });
 
   const modelGroup = all.find((item) => item.id === "tier:std");
@@ -104,7 +110,10 @@ test("用户中心模型列表：只展示勾选的种类并跳过隐藏/停用�
     input_price: "1.5",
     output_price: "6",
     cache_price: null,
-    price_unit: null
+    price_unit: null,
+    price_timezone: null,
+    price_time_rules: null,
+    price_tiers: null
   });
 
   // 聚合组不再出现在模型列表中

@@ -73,7 +73,15 @@ import {
   resolveModelOutputTypes,
   toModelArchitecture
 } from "../utils/model-media";
-import { isPriceUnit, isValidPriceText, normalizePriceText, resolveModelPrices } from "../utils/model-price";
+import {
+  isPriceUnit,
+  isValidPriceText,
+  normalizePriceText,
+  normalizePriceTiers,
+  normalizePriceTimeRules,
+  normalizePriceTimezone,
+  resolveModelPrices
+} from "../utils/model-price";
 
 const DEFAULT_TASK_LIMIT = 50;
 const MAX_TASK_LIMIT = 100;
@@ -1811,13 +1819,18 @@ function resolveUpstreamModelType(
 }
 
 /**
- * 三档价格（输入 / 输出 / 缓存）入参解析。
+ * 三档价格（输入 / 输出 / 缓存）与多重计费方式入参解析。
  * - 空串 / null 视为未配置，不写入；
- * - 兼容旧版 `price`：未显式提供 input_price / output_price 时，两者都取旧值。
+ * - 兼容旧版 `price`：未显式提供 input_price / output_price 时，两者都取旧值；
+ * - `price_time_rules` / `price_tiers` 可传数组或 JSON 字符串，按时间段规则 / 阶梯档位校验并规范化；
+ * - `price_timezone` 为 IANA 时区名。
  */
 function normalizePriceInputs(
   input: Record<string, unknown>
-): Pick<UpstreamModelConfig, "input_price" | "output_price" | "cache_price" | "price_unit"> {
+): Pick<
+  UpstreamModelConfig,
+  "input_price" | "output_price" | "cache_price" | "price_unit" | "price_time_rules" | "price_tiers" | "price_timezone"
+> {
   const read = (field: "price" | "input_price" | "output_price" | "cache_price"): string | undefined => {
     const raw = input[field];
     if (raw === undefined || raw === null || raw === "") {
@@ -1836,12 +1849,56 @@ function normalizePriceInputs(
     return text;
   };
 
+  const readJsonField = (field: string): unknown => {
+    const raw = input[field];
+    if (raw === undefined || raw === null || raw === "") {
+      return undefined;
+    }
+    if (typeof raw !== "string") {
+      return raw;
+    }
+    const text = raw.trim();
+    if (!text) {
+      return undefined;
+    }
+    try {
+      return JSON.parse(text);
+    } catch {
+      throw invalidRequest(`${field} 不是合法 JSON`, field);
+    }
+  };
+
+  const readExtras = <T>(field: string, normalize: (owner: string, value: unknown) => T | undefined): T | undefined => {
+    const value = readJsonField(field);
+    try {
+      return normalize("模型", value);
+    } catch (error) {
+      throw invalidRequest(error instanceof Error ? error.message : `${field} 无效`, field);
+    }
+  };
+
+  // 时区是普通字符串字段（不是 JSON），按原文校验
+  const readTimezone = (): string | undefined => {
+    const raw = input.price_timezone;
+    if (raw === undefined || raw === null || raw === "") {
+      return undefined;
+    }
+    try {
+      return normalizePriceTimezone("模型", raw);
+    } catch (error) {
+      throw invalidRequest(error instanceof Error ? error.message : "price_timezone 无效", "price_timezone");
+    }
+  };
+
   const legacy = read("price");
   return {
     input_price: read("input_price") ?? legacy,
     output_price: read("output_price") ?? legacy,
     cache_price: read("cache_price"),
-    price_unit: isPriceUnit(input.price_unit) ? input.price_unit : undefined
+    price_unit: isPriceUnit(input.price_unit) ? input.price_unit : undefined,
+    price_time_rules: readExtras("price_time_rules", normalizePriceTimeRules),
+    price_tiers: readExtras("price_tiers", normalizePriceTiers),
+    price_timezone: readTimezone()
   };
 }
 
@@ -3357,6 +3414,9 @@ const ADMIN_APP_HTML = `<!doctype html>
           <label>缓存价格<input id="model-cache-price" placeholder="例如: 0.5"></label>
           <label>计费单位<select id="model-price-unit"><option value="per_1m_tokens">元 / 1M Token</option><option value="per_call">元 / 次</option><option value="per_second">元 / 秒</option></select></label>
           <span class="muted" style="font-size:11px; grid-column: 1 / -1;">视频、音频等按时长计费的模型可选「元 / 秒」：输出价格即每秒生成内容的价格，输入价格即每秒输入内容的价格。</span>
+          <label style="grid-column: 1 / -1;">时间段价格（JSON 数组，可选）<textarea id="model-price-time-rules" rows="3" placeholder='[{"name":"夜间优惠","start":"22:00","end":"06:00","output_price":"0.3"}]' style="width:100%;font-family:monospace;resize:vertical;"></textarea><span class="muted" style="font-size:11px;">命中时段的调用按该时段单价标记价格；days 可填 1~7（1=周一 … 7=周日），不填表示每天；跨午夜如 22:00–06:00 直接填写；多条重叠时按顺序取第一条。</span></label>
+          <label style="grid-column: 1 / -1;">阶梯价格（JSON 数组，可选）<textarea id="model-price-tiers" rows="3" placeholder='[{"up_to":"1000","output_price":"0.5"},{"output_price":"0.3"}]' style="width:100%;font-family:monospace;resize:vertical;"></textarea><span class="muted" style="font-size:11px;">按计费周期内用量（单位同计费单位）落档取价：up_to 为含上限，按升序填写；最后一档不填 up_to 表示以上不封顶。与时间段价格同时配置时，时间段价格优先。</span></label>
+          <label>计费时区<input id="model-price-timezone" placeholder="Asia/Shanghai"></label>
           <label>所属上游<select id="model-upstream-select"></select></label>
           <label style="grid-column: 1 / -1;">自定义字段（JSON 对象，仅作用于该模型）<textarea id="model-custom-fields" rows="4" placeholder='{"enable_thinking":true}' style="width:100%;font-family:monospace;resize:vertical;"></textarea><span class="muted" style="font-size:11px;">注入到上游请求体；优先于上游级自定义字段，用户请求同名字段优先级最高。model / messages / stream 不可覆盖。</span></label>
         </div>
@@ -3393,6 +3453,9 @@ const ADMIN_APP_HTML = `<!doctype html>
           <label>缓存价格<input id="group-cache-price" placeholder="例如: 0.5"></label>
           <label>计费单位<select id="group-price-unit"><option value="per_1m_tokens">元 / 1M Token</option><option value="per_call">元 / 次</option><option value="per_second">元 / 秒</option></select></label>
           <span class="muted" style="font-size:11px; grid-column: 1 / -1;">视频、音频等按时长计费的模型可选「元 / 秒」：输出价格即每秒生成内容的价格，输入价格即每秒输入内容的价格。</span>
+          <label style="grid-column: 1 / -1;">时间段价格（JSON 数组，可选）<textarea id="group-price-time-rules" rows="3" placeholder='[{"name":"夜间优惠","start":"22:00","end":"06:00","output_price":"0.3"}]' style="width:100%;font-family:monospace;resize:vertical;"></textarea><span class="muted" style="font-size:11px;">命中时段的调用按该时段单价标记价格；days 可填 1~7（1=周一 … 7=周日），不填表示每天；跨午夜如 22:00–06:00 直接填写；多条重叠时按顺序取第一条。</span></label>
+          <label style="grid-column: 1 / -1;">阶梯价格（JSON 数组，可选）<textarea id="group-price-tiers" rows="3" placeholder='[{"up_to":"1000","output_price":"0.5"},{"output_price":"0.3"}]' style="width:100%;font-family:monospace;resize:vertical;"></textarea><span class="muted" style="font-size:11px;">按计费周期内用量（单位同计费单位）落档取价：up_to 为含上限，按升序填写；最后一档不填 up_to 表示以上不封顶。与时间段价格同时配置时，时间段价格优先。</span></label>
+          <label>计费时区<input id="group-price-timezone" placeholder="Asia/Shanghai"></label>
           <label>回退成员<select id="group-fallback"><option value="">不指定</option></select></label>
         </div>
         <div style="margin-top: 14px;">
@@ -3729,6 +3792,9 @@ const ADMIN_APP_HTML = `<!doctype html>
           '<div class="entity-row"><span>输入价格</span><strong>' + priceText(model.input_price, model.price_unit) + '</strong></div>' +
           '<div class="entity-row"><span>输出价格</span><strong>' + priceText(model.output_price, model.price_unit) + '</strong></div>' +
           '<div class="entity-row"><span>缓存价格</span><strong>' + priceText(model.cache_price, model.price_unit) + '</strong></div>' +
+          '<div class="entity-row"><span>计费时区</span><strong>' + esc(model.price_timezone || 'Asia/Shanghai') + '</strong></div>' +
+          '<div class="entity-row"><span>时间段价格</span><span>' + priceTimeRulesText(model.price_time_rules, model.price_unit) + '</span></div>' +
+          '<div class="entity-row"><span>阶梯价格</span><span>' + priceTiersText(model.price_tiers, model.price_unit) + '</span></div>' +
           upstreamMetaRowsHtml(model) +
           '<div class="entity-row"><span>自定义字段</span><pre class="json-view" style="margin:0;">' + esc(JSON.stringify(model.custom_fields || {}, null, 2)) + '</pre></div>' +
           '<div class="entity-row"><span>路由数</span><strong>' + esc((model.routes || []).length) + '</strong></div>' +
@@ -4037,8 +4103,12 @@ const ADMIN_APP_HTML = `<!doctype html>
       async function saveModelFromForm() {
         var upstream_id = document.getElementById('model-upstream-select').value;
         if (!upstream_id) { setStatus('请先选择所属上游', 'error'); return; }
-        var customFields;
-        try { customFields = parseCustomFields('model-custom-fields', '自定义字段'); }
+        var customFields, priceTimeRules, priceTiers;
+        try {
+          customFields = parseCustomFields('model-custom-fields', '自定义字段');
+          priceTimeRules = parsePriceJsonField('model-price-time-rules', '时间段价格');
+          priceTiers = parsePriceJsonField('model-price-tiers', '阶梯价格');
+        }
         catch (error) { setStatus(error.message, 'error'); return; }
         var modality = value('model-modality');
         var watermarkValue = value('model-watermark');
@@ -4046,7 +4116,7 @@ const ADMIN_APP_HTML = `<!doctype html>
         var outputTypes = collectModelMediaTypes('model-output-types');
         if (!inputTypes.length) { setStatus('请至少选择一种输入类型', 'error'); return; }
         if (!outputTypes.length) { setStatus('请至少选择一种输出类型', 'error'); return; }
-        var model = { upstream_id: upstream_id, alias: value('model-alias'), provider_model: value('route-provider-model'), modality: modality, input_types: inputTypes, output_types: outputTypes, model_type: value('model-type'), reasoning_type: value('model-reasoning-type'), supports_stream: CHAT_MODALITIES.indexOf(modality) === -1 ? false : value('model-stream') === 'true', image_mode: modality === 'image_generation' ? value('model-image-mode') : undefined, watermark: modality === 'image_generation' ? watermarkValue : undefined, status: value('model-status'), priority: Number(value('route-priority') || 1), weight: 100, price: undefined, input_price: value('model-input-price'), output_price: value('model-output-price'), cache_price: value('model-cache-price'), price_unit: value('model-price-unit'), custom_fields: customFields };
+        var model = { upstream_id: upstream_id, alias: value('model-alias'), provider_model: value('route-provider-model'), modality: modality, input_types: inputTypes, output_types: outputTypes, model_type: value('model-type'), reasoning_type: value('model-reasoning-type'), supports_stream: CHAT_MODALITIES.indexOf(modality) === -1 ? false : value('model-stream') === 'true', image_mode: modality === 'image_generation' ? value('model-image-mode') : undefined, watermark: modality === 'image_generation' ? watermarkValue : undefined, status: value('model-status'), priority: Number(value('route-priority') || 1), weight: 100, price: undefined, input_price: value('model-input-price'), output_price: value('model-output-price'), cache_price: value('model-cache-price'), price_unit: value('model-price-unit'), price_time_rules: priceTimeRules, price_tiers: priceTiers, price_timezone: value('model-price-timezone').trim() || undefined, custom_fields: customFields };
         if (modality === 'image_generation') {
           var imageSizes = collectImageSizes();
           if (imageSizes.length > 0) {
@@ -4093,7 +4163,7 @@ const ADMIN_APP_HTML = `<!doctype html>
             '<div class="meta-row">' +
               '<span class="badge">' + esc(modalityText(group.modality)) + '</span>' +
               '<span class="badge ' + (group.status === 'active' ? 'ok' : 'muted') + '">' + (group.status === 'active' ? '启用' : '停用') + '</span>' +
-              '<span class="muted-label">价格 ' + priceTripletText(group.input_price, group.output_price, group.cache_price, group.price_unit) + '</span>' +
+              '<span class="muted-label">价格 ' + priceTripletText(group.input_price, group.output_price, group.cache_price, group.price_unit) + priceExtrasText(group.price_time_rules, group.price_tiers) + '</span>' +
               '<span class="muted-label">成员 ' + group.members_count + ' · ' + fallbackText + '</span>' +
             '</div>' +
             '<div class="meta-row">' + (memberBadges || '<span class="muted-label">无成员</span>') + '</div>' +
@@ -4113,6 +4183,9 @@ const ADMIN_APP_HTML = `<!doctype html>
         document.getElementById('group-output-price').value = '';
         document.getElementById('group-cache-price').value = '';
         document.getElementById('group-price-unit').value = 'per_1m_tokens';
+        document.getElementById('group-price-time-rules').value = '';
+        document.getElementById('group-price-tiers').value = '';
+        document.getElementById('group-price-timezone').value = '';
         document.getElementById('group-description').value = '';
         document.getElementById('group-members').innerHTML = '';
         refreshGroupMemberOptions();
@@ -4131,6 +4204,9 @@ const ADMIN_APP_HTML = `<!doctype html>
         document.getElementById('group-output-price').value = group.output_price || '';
         document.getElementById('group-cache-price').value = group.cache_price || '';
         document.getElementById('group-price-unit').value = group.price_unit || 'per_1m_tokens';
+        document.getElementById('group-price-time-rules').value = Array.isArray(group.price_time_rules) && group.price_time_rules.length ? JSON.stringify(group.price_time_rules, null, 2) : '';
+        document.getElementById('group-price-tiers').value = Array.isArray(group.price_tiers) && group.price_tiers.length ? JSON.stringify(group.price_tiers, null, 2) : '';
+        document.getElementById('group-price-timezone').value = group.price_timezone || '';
         document.getElementById('group-description').value = group.description || '';
         var container = document.getElementById('group-members');
         container.innerHTML = '';
@@ -4224,6 +4300,11 @@ const ADMIN_APP_HTML = `<!doctype html>
       async function saveGroupFromForm() {
         var alias = document.getElementById('group-alias').value.trim();
         if (!alias) { setStatus('组别名不能为空', 'error'); return; }
+        var priceTimeRules, priceTiers;
+        try {
+          priceTimeRules = parsePriceJsonField('group-price-time-rules', '时间段价格');
+          priceTiers = parsePriceJsonField('group-price-tiers', '阶梯价格');
+        } catch (error) { setStatus(error.message, 'error'); return; }
         var group = {
           alias: alias,
           name: document.getElementById('group-name').value.trim() || undefined,
@@ -4234,6 +4315,9 @@ const ADMIN_APP_HTML = `<!doctype html>
           output_price: document.getElementById('group-output-price').value.trim() || undefined,
           cache_price: document.getElementById('group-cache-price').value.trim() || undefined,
           price_unit: document.getElementById('group-price-unit').value,
+          price_time_rules: priceTimeRules,
+          price_tiers: priceTiers,
+          price_timezone: document.getElementById('group-price-timezone').value.trim() || undefined,
           description: document.getElementById('group-description').value.trim() || undefined,
           fallback_member_alias: document.getElementById('group-fallback').value || undefined,
           members: collectGroupMembers()
@@ -4554,6 +4638,9 @@ const ADMIN_APP_HTML = `<!doctype html>
         document.getElementById('model-output-price').value = '';
         document.getElementById('model-cache-price').value = '';
         document.getElementById('model-price-unit').value = 'per_1m_tokens';
+        document.getElementById('model-price-time-rules').value = '';
+        document.getElementById('model-price-tiers').value = '';
+        document.getElementById('model-price-timezone').value = '';
         document.getElementById('model-custom-fields').value = '';
         populateUpstreamSelect();
         document.getElementById('model-upstream-select').value = '';
@@ -4793,9 +4880,9 @@ const ADMIN_APP_HTML = `<!doctype html>
         if (cancel && confirm('确定取消任务？')) { runWrite(cancel, async function () { await api('/admin/api/tasks/' + encodeURIComponent(cancel.getAttribute('data-task-cancel')) + '/cancel', { method: 'POST' }); await loadTasks(); }); }
       }
 
-      function fillModelEditor(alias, editing) { var model = state.models.find(function (item) { return item.alias === alias; }); if (!model) return; state.editingModelAlias = editing ? alias : null; var route = model.routes && model.routes[0] ? model.routes[0] : {}; document.getElementById('model-json').value = JSON.stringify(toModelInput(model), null, 2); document.getElementById('model-alias').value = model.alias; document.getElementById('model-modality').value = model.modality; document.getElementById('model-type').value = model.model_type || 'ai'; document.getElementById('model-reasoning-type').value = model.reasoning_type || 'standard'; setModelMediaTypeChecks('model-input-types', Array.isArray(model.input_types) && model.input_types.length ? model.input_types : defaultInputTypesForModality(model.modality, model.image_mode)); setModelMediaTypeChecks('model-output-types', Array.isArray(model.output_types) && model.output_types.length ? model.output_types : defaultOutputTypesForModality(model.modality)); toggleImageModeField(model.modality); toggleImageSizesSection(model.modality); toggleStreamField(model.modality); document.getElementById('model-image-mode').value = model.image_mode || 'text-to-image'; document.getElementById('model-watermark').value = model.watermark === true ? 'true' : model.watermark === false ? 'false' : ''; document.getElementById('model-status').value = model.status; document.getElementById('model-stream').value = String(model.supports_stream !== false); var select = document.getElementById('model-upstream-select'); if (select.options.length > 1) { select.value = route.upstream_id || ''; } document.getElementById('route-provider-model').value = route.provider_model || ''; document.getElementById('route-priority').value = route.priority || 1; document.getElementById('model-input-price').value = model.input_price || ''; document.getElementById('model-output-price').value = model.output_price || ''; document.getElementById('model-cache-price').value = model.cache_price || ''; document.getElementById('model-price-unit').value = model.price_unit || 'per_1m_tokens'; document.getElementById('model-custom-fields').value = model.custom_fields ? JSON.stringify(model.custom_fields, null, 2) : ''; document.getElementById('image-sizes-list').innerHTML = ''; if (model.modality === 'image_generation' && model.supported_image_sizes) { model.supported_image_sizes.forEach(function (preset) { appendImageSizeRow(preset); }); } }
+      function fillModelEditor(alias, editing) { var model = state.models.find(function (item) { return item.alias === alias; }); if (!model) return; state.editingModelAlias = editing ? alias : null; var route = model.routes && model.routes[0] ? model.routes[0] : {}; document.getElementById('model-json').value = JSON.stringify(toModelInput(model), null, 2); document.getElementById('model-alias').value = model.alias; document.getElementById('model-modality').value = model.modality; document.getElementById('model-type').value = model.model_type || 'ai'; document.getElementById('model-reasoning-type').value = model.reasoning_type || 'standard'; setModelMediaTypeChecks('model-input-types', Array.isArray(model.input_types) && model.input_types.length ? model.input_types : defaultInputTypesForModality(model.modality, model.image_mode)); setModelMediaTypeChecks('model-output-types', Array.isArray(model.output_types) && model.output_types.length ? model.output_types : defaultOutputTypesForModality(model.modality)); toggleImageModeField(model.modality); toggleImageSizesSection(model.modality); toggleStreamField(model.modality); document.getElementById('model-image-mode').value = model.image_mode || 'text-to-image'; document.getElementById('model-watermark').value = model.watermark === true ? 'true' : model.watermark === false ? 'false' : ''; document.getElementById('model-status').value = model.status; document.getElementById('model-stream').value = String(model.supports_stream !== false); var select = document.getElementById('model-upstream-select'); if (select.options.length > 1) { select.value = route.upstream_id || ''; } document.getElementById('route-provider-model').value = route.provider_model || ''; document.getElementById('route-priority').value = route.priority || 1; document.getElementById('model-input-price').value = model.input_price || ''; document.getElementById('model-output-price').value = model.output_price || ''; document.getElementById('model-cache-price').value = model.cache_price || ''; document.getElementById('model-price-unit').value = model.price_unit || 'per_1m_tokens'; document.getElementById('model-price-time-rules').value = Array.isArray(model.price_time_rules) && model.price_time_rules.length ? JSON.stringify(model.price_time_rules, null, 2) : ''; document.getElementById('model-price-tiers').value = Array.isArray(model.price_tiers) && model.price_tiers.length ? JSON.stringify(model.price_tiers, null, 2) : ''; document.getElementById('model-price-timezone').value = model.price_timezone || ''; document.getElementById('model-custom-fields').value = model.custom_fields ? JSON.stringify(model.custom_fields, null, 2) : ''; document.getElementById('image-sizes-list').innerHTML = ''; if (model.modality === 'image_generation' && model.supported_image_sizes) { model.supported_image_sizes.forEach(function (preset) { appendImageSizeRow(preset); }); } }
       function viewModel(alias) { state.selectedModelAlias = alias; renderModelDetail(); showSection('config'); setStatus('正在查看模型：' + alias + '（模型详情见「配置工具」）', 'ok'); }
-      function toModelInput(model) { var route = model.routes && model.routes[0] ? model.routes[0] : {}; return { original_alias: model.alias, upstream_id: route.upstream_id, alias: model.alias, provider_model: route.provider_model, modality: model.modality, input_types: model.input_types || [], output_types: model.output_types || [], model_type: model.model_type || 'ai', reasoning_type: model.reasoning_type || 'standard', supports_stream: model.supports_stream, image_mode: model.image_mode || null, supported_image_sizes: model.supported_image_sizes || null, watermark: model.watermark ?? null, status: model.status, priority: route.priority, weight: route.weight, input_price: model.input_price || '', output_price: model.output_price || '', cache_price: model.cache_price || '', price_unit: model.price_unit || '', custom_fields: model.custom_fields || null, upstream_meta: model.upstream_meta || null }; }
+      function toModelInput(model) { var route = model.routes && model.routes[0] ? model.routes[0] : {}; return { original_alias: model.alias, upstream_id: route.upstream_id, alias: model.alias, provider_model: route.provider_model, modality: model.modality, input_types: model.input_types || [], output_types: model.output_types || [], model_type: model.model_type || 'ai', reasoning_type: model.reasoning_type || 'standard', supports_stream: model.supports_stream, image_mode: model.image_mode || null, supported_image_sizes: model.supported_image_sizes || null, watermark: model.watermark ?? null, status: model.status, priority: route.priority, weight: route.weight, input_price: model.input_price || '', output_price: model.output_price || '', cache_price: model.cache_price || '', price_unit: model.price_unit || '', price_time_rules: model.price_time_rules || null, price_tiers: model.price_tiers || null, price_timezone: model.price_timezone || '', custom_fields: model.custom_fields || null, upstream_meta: model.upstream_meta || null }; }
       function fillUpstreamEditor(id) {
         var upstreams = (state.overview && state.overview.upstreams) || [];
         var upstream = upstreams.find(function (item) { return item.id === id; });
@@ -4986,7 +5073,7 @@ const ADMIN_APP_HTML = `<!doctype html>
           setStatus('添加失败：' + (error.message || String(error)), 'error');
         }
       }
-      function renderUpstreamDetail(upstream, raw) { var providers = (state.overview && state.overview.providers) || []; var plugin = findProvider(providers, upstream.plugin_id); var models = (raw && raw.models) || upstream.models || []; var modelRows = models.length ? models.map(function (model) { return '<tr><td><code>' + esc(model.alias) + '</code></td><td><code>' + esc(model.provider_model) + '</code>' + (model.upstream_meta && model.upstream_meta.name ? '<div class="muted" style="font-size:12px;">' + esc(model.upstream_meta.name) + '</div>' : '') + '</td><td>' + esc(modalityText(model.modality)) + '</td><td>' + (model.modality === 'image_generation' ? esc(imageModeText(model.image_mode)) : '-') + '</td><td><span class="badge ' + statusClass(model.status || 'active') + '">' + esc(statusText(model.status || 'active')) + '</span></td><td>' + (model.supports_stream !== false ? '支持' : '不支持') + '</td><td>' + esc(model.priority == null ? '未设置' : model.priority) + '</td><td>' + esc(model.weight == null ? '未设置' : model.weight) + '</td><td>' + priceTripletText(model.input_price, model.output_price, model.cache_price, model.price_unit) + '</td><td><div class="actions" style="gap:4px;"><button type="button" class="secondary compact" data-model-view="' + esc(model.alias) + '">查看</button><button type="button" class="secondary compact" data-model-edit="' + esc(model.alias) + '">编辑</button><button type="button" class="danger compact" data-model-delete="' + esc(model.alias) + '">删除</button></div></td></tr>'; }).join('') : '<tr><td colspan="10" class="empty">暂无模型。</td></tr>'; var credentials = upstream.credentials || []; var credRows = credentials.length ? credentials.map(function (cred) { var limits = Array.isArray(cred.limits) ? cred.limits : []; var limitText = limits.length ? limits.map(function (l) { return windowText(l.window) + '：' + (l.max_requests == null ? '∞ req' : (l.max_requests + ' req')) + ' / ' + (l.max_tokens == null ? '∞ tok' : (l.max_tokens + ' tok')); }).join('；') : '无限制'; return '<tr><td><code>' + esc(cred.id) + '</code>' + (cred.label ? '<br><span class="muted">' + esc(cred.label) + '</span>' : '') + '</td><td><code>' + esc(cred.credential_id || '未配置') + '</code><br><span class="badge ' + (cred.credential_configured ? 'ok' : 'danger') + '">' + (cred.credential_configured ? '已配置' : '缺少') + '</span></td><td>' + esc(cred.weight == null ? 1 : cred.weight) + '</td><td><span class="badge ' + statusClass(cred.status || 'active') + '">' + esc(statusText(cred.status || 'active')) + '</span></td><td style="font-size:12px;">' + esc(limitText) + '</td></tr>'; }).join('') : '<tr><td colspan="5" class="empty">未配置多凭证池，使用上方默认 API Key。</td></tr>'; return '<div class="entity-meta">' +
+      function renderUpstreamDetail(upstream, raw) { var providers = (state.overview && state.overview.providers) || []; var plugin = findProvider(providers, upstream.plugin_id); var models = (raw && raw.models) || upstream.models || []; var modelRows = models.length ? models.map(function (model) { return '<tr><td><code>' + esc(model.alias) + '</code></td><td><code>' + esc(model.provider_model) + '</code>' + (model.upstream_meta && model.upstream_meta.name ? '<div class="muted" style="font-size:12px;">' + esc(model.upstream_meta.name) + '</div>' : '') + '</td><td>' + esc(modalityText(model.modality)) + '</td><td>' + (model.modality === 'image_generation' ? esc(imageModeText(model.image_mode)) : '-') + '</td><td><span class="badge ' + statusClass(model.status || 'active') + '">' + esc(statusText(model.status || 'active')) + '</span></td><td>' + (model.supports_stream !== false ? '支持' : '不支持') + '</td><td>' + esc(model.priority == null ? '未设置' : model.priority) + '</td><td>' + esc(model.weight == null ? '未设置' : model.weight) + '</td><td>' + priceTripletText(model.input_price, model.output_price, model.cache_price, model.price_unit) + priceExtrasText(model.price_time_rules, model.price_tiers) + '</td><td><div class="actions" style="gap:4px;"><button type="button" class="secondary compact" data-model-view="' + esc(model.alias) + '">查看</button><button type="button" class="secondary compact" data-model-edit="' + esc(model.alias) + '">编辑</button><button type="button" class="danger compact" data-model-delete="' + esc(model.alias) + '">删除</button></div></td></tr>'; }).join('') : '<tr><td colspan="10" class="empty">暂无模型。</td></tr>'; var credentials = upstream.credentials || []; var credRows = credentials.length ? credentials.map(function (cred) { var limits = Array.isArray(cred.limits) ? cred.limits : []; var limitText = limits.length ? limits.map(function (l) { return windowText(l.window) + '：' + (l.max_requests == null ? '∞ req' : (l.max_requests + ' req')) + ' / ' + (l.max_tokens == null ? '∞ tok' : (l.max_tokens + ' tok')); }).join('；') : '无限制'; return '<tr><td><code>' + esc(cred.id) + '</code>' + (cred.label ? '<br><span class="muted">' + esc(cred.label) + '</span>' : '') + '</td><td><code>' + esc(cred.credential_id || '未配置') + '</code><br><span class="badge ' + (cred.credential_configured ? 'ok' : 'danger') + '">' + (cred.credential_configured ? '已配置' : '缺少') + '</span></td><td>' + esc(cred.weight == null ? 1 : cred.weight) + '</td><td><span class="badge ' + statusClass(cred.status || 'active') + '">' + esc(statusText(cred.status || 'active')) + '</span></td><td style="font-size:12px;">' + esc(limitText) + '</td></tr>'; }).join('') : '<tr><td colspan="5" class="empty">未配置多凭证池，使用上方默认 API Key。</td></tr>'; return '<div class="entity-meta">' +
           '<div class="entity-row"><span>ID</span><code>' + esc(upstream.id) + '</code></div>' +
           '<div class="entity-row"><span>名称</span><strong>' + esc(upstream.name || upstream.id) + '</strong></div>' +
           '<div class="entity-row"><span>类型</span><strong>' + esc(plugin ? plugin.name : upstream.plugin_id) + '</strong></div>' +
@@ -5113,6 +5200,33 @@ const ADMIN_APP_HTML = `<!doctype html>
         if (cachePrice) parts.push('缓存 ' + esc(cachePrice));
         if (!parts.length) return '未设置';
         return parts.join(' / ') + priceUnitSuffix(unit);
+      }
+      function parsePriceJsonField(id, label) {
+        var text = document.getElementById(id).value.trim();
+        if (!text) return undefined;
+        try { return JSON.parse(text); }
+        catch (error) { throw new Error(label + ' JSON 不合法：' + error.message); }
+      }
+      function priceTimeRulesText(rules, unit) {
+        if (!Array.isArray(rules) || !rules.length) return '未设置';
+        return rules.map(function (rule) {
+          var days = Array.isArray(rule.days) && rule.days.length ? '周' + rule.days.join('/') + ' ' : '每天 ';
+          var scope = (rule.name ? esc(rule.name) + ' ' : '') + days + esc(rule.start) + '–' + esc(rule.end);
+          return scope + '：' + priceTripletText(rule.input_price, rule.output_price, rule.cache_price, unit);
+        }).join('；');
+      }
+      function priceTiersText(tiers, unit) {
+        if (!Array.isArray(tiers) || !tiers.length) return '未设置';
+        return tiers.map(function (tier) {
+          var range = tier.up_to ? '≤ ' + esc(tier.up_to) : '以上';
+          return range + '：' + priceTripletText(tier.input_price, tier.output_price, tier.cache_price, unit);
+        }).join('；');
+      }
+      function priceExtrasText(timeRules, tiers) {
+        var parts = [];
+        if (Array.isArray(timeRules) && timeRules.length) parts.push('时间段 ' + timeRules.length + ' 条');
+        if (Array.isArray(tiers) && tiers.length) parts.push('阶梯 ' + tiers.length + ' 档');
+        return parts.length ? ' · ' + parts.join(' / ') : '';
       }
       function upstreamPricingText(pricing) {
         if (!pricing || typeof pricing !== 'object' || Array.isArray(pricing)) return '';

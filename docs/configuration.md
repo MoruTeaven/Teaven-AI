@@ -353,6 +353,9 @@ PROVIDER_SECRET_ALLOWLIST=OPENAI_COMPATIBLE_API_KEY,CLOUDFLARE_API_TOKEN
 | `output_price` | upstream model | 输出价格（生成内容 / 输出 Token），非负数字字符串，可选。 |
 | `cache_price` | upstream model | 缓存命中价格（缓存输入 Token），非负数字字符串，可选。 |
 | `price_unit` | upstream model | 三档价格共用的计费单位：`per_1m_tokens`（元 / 1M Token，默认）、`per_call`（元 / 次）或 `per_second`（元 / 秒，适用于视频、音频等按时长计费的模型）。 |
+| `price_time_rules` | upstream model | 时间段价格规则（可选）：数组，每项含 `start` / `end`（`HH:MM`，`end` 可取 `24:00`，`end` 小于 `start` 表示跨午夜）、可选 `name` 与 `days`（1~7，1=周一，不填表示每天），以及该时段的 `input_price` / `output_price` / `cache_price`（至少一项）。多条重叠时取配置顺序中第一条命中的；仅作价格标记。 |
+| `price_tiers` | upstream model | 阶梯价格档位（可选）：数组，每项含 `up_to`（含上限，正数，按升序严格递增，仅最后一档可不填表示以上不封顶）与该档的 `input_price` / `output_price` / `cache_price`（至少一项）；按计费周期内用量落档取价。 |
+| `price_timezone` | upstream model | 时间段规则的计费时区（IANA 时区名，可选，默认 `Asia/Shanghai`）。 |
 | `price` | upstream model | 旧版单一价格（已弃用）。读取时视为输入与输出同价，保存时自动展开为 `input_price` / `output_price`。 |
 | `custom_fields` | upstream model | 模型级自定义字段（JSON 对象），转发时注入请求体，优先于上游级。详见「自定义字段注入」。 |
 | `watermark` | upstream model | 图片模型的水印开关：`true` 开启、`false` 关闭、不设置则默认关闭。生图请求注入 `watermark` 字段，用户显式传入的同名字段优先级更高。 |
@@ -518,6 +521,9 @@ PROVIDER_SECRET_ALLOWLIST=OPENAI_COMPATIBLE_API_KEY,CLOUDFLARE_API_TOKEN
 | `output_price` | 组输出价格（可选）。 |
 | `cache_price` | 组缓存命中价格（可选）。 |
 | `price_unit` | 组三档价格共用的计费单位：`per_1m_tokens`（元 / 1M Token）、`per_call`（元 / 次）或 `per_second`（元 / 秒）。 |
+| `price_time_rules` | 组时间段价格规则（可选），格式同上游模型。 |
+| `price_tiers` | 组阶梯价格档位（可选），格式同上游模型。 |
+| `price_timezone` | 组时间段规则的计费时区（IANA 时区名，可选，默认 `Asia/Shanghai`）。 |
 | `price` | 旧版组单一价格（已弃用），读取时视为输入与输出同价。 |
 | `members` | 成员数组，每个成员含 `alias`（必须已存在）和 `weight`（默认 1，>0 才参与抽取）。 |
 

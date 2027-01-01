@@ -10,7 +10,15 @@ import {
 } from "./utils/model-media";
 import { taskRawModelName } from "./utils/model-name";
 import { selectVersionFallback } from "./utils/model-version";
-import { isPriceUnit, isValidPriceText, normalizePriceText, resolveModelPrices } from "./utils/model-price";
+import {
+  isPriceUnit,
+  isValidPriceText,
+  normalizePriceText,
+  normalizePriceTiers,
+  normalizePriceTimeRules,
+  normalizePriceTimezone,
+  resolveModelPrices
+} from "./utils/model-price";
 import { MODEL_MODALITIES } from "./types";
 import { isModality, normalizeModality } from "./utils/modality";
 import type {
@@ -476,6 +484,9 @@ export function listModels(config: GatewayConfig): ModelConfig[] {
         existing.output_price = existing.output_price ?? prices.output_price ?? undefined;
         existing.cache_price = existing.cache_price ?? prices.cache_price ?? undefined;
         existing.price_unit = existing.price_unit ?? prices.price_unit ?? undefined;
+        existing.price_time_rules = existing.price_time_rules ?? prices.price_time_rules ?? undefined;
+        existing.price_tiers = existing.price_tiers ?? prices.price_tiers ?? undefined;
+        existing.price_timezone = existing.price_timezone ?? prices.price_timezone ?? undefined;
         existing.upstream_meta = existing.upstream_meta ?? upstreamModel.upstream_meta;
         if (existing.status === "hidden" && upstreamModel.status !== "hidden") {
           existing.status = upstreamModel.status || "active";
@@ -497,6 +508,9 @@ export function listModels(config: GatewayConfig): ModelConfig[] {
           output_price: prices.output_price ?? undefined,
           cache_price: prices.cache_price ?? undefined,
           price_unit: prices.price_unit ?? undefined,
+          price_time_rules: prices.price_time_rules ?? undefined,
+          price_tiers: prices.price_tiers ?? undefined,
+          price_timezone: prices.price_timezone ?? undefined,
           custom_fields: upstreamModel.custom_fields,
           watermark: upstreamModel.watermark,
           upstream_meta: upstreamModel.upstream_meta,
@@ -753,8 +767,8 @@ function validateUpstreamModelMeta(owner: string, value: unknown): void {
 }
 
 /**
- * 三档价格（输入 / 输出 / 缓存）与计费单位校验。
- * 价格必须是非负十进制数字字符串；计费单位见 PRICE_UNITS；未配置允许缺省。
+ * 三档价格（输入 / 输出 / 缓存）、计费单位与多重计费方式校验。
+ * 价格必须是非负十进制数字字符串；计费单位见 PRICE_UNITS；时间段规则与阶梯档位见 model-price.ts；未配置允许缺省。
  */
 function validateModelPriceFields(
   owner: string,
@@ -764,6 +778,9 @@ function validateModelPriceFields(
     output_price?: unknown;
     cache_price?: unknown;
     price_unit?: unknown;
+    price_time_rules?: unknown;
+    price_tiers?: unknown;
+    price_timezone?: unknown;
   }
 ): void {
   for (const field of ["price", "input_price", "output_price", "cache_price"] as const) {
@@ -786,6 +803,10 @@ function validateModelPriceFields(
   if (value.price_unit !== undefined && !isPriceUnit(value.price_unit)) {
     throw new Error(`${owner} 的 price_unit 无效：${String(value.price_unit)}`);
   }
+
+  normalizePriceTimeRules(owner, value.price_time_rules);
+  normalizePriceTiers(owner, value.price_tiers);
+  normalizePriceTimezone(owner, value.price_timezone);
 }
 
 function validateUpstreamCredentials(upstreamId: string, upstream: UpstreamConfig): void {

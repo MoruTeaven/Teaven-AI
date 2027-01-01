@@ -1805,6 +1805,9 @@ Content-Type: application/json</code></pre></div>
                 <tr><td><code>output_price</code></td><td>string | null</td><td>输出价格（生成内容 / 输出 Token），未设定时为 <code>null</code>。</td></tr>
                 <tr><td><code>cache_price</code></td><td>string | null</td><td>缓存命中价格（缓存输入 Token），未设定时为 <code>null</code>。</td></tr>
                 <tr><td><code>price_unit</code></td><td>string | null</td><td>三档价格共用的计费单位：<code>per_1m_tokens</code>（每百万 Token）、<code>per_call</code>（每次调用）或 <code>per_second</code>（每秒，适用于视频、音频等按时长计费的模型），未设定时为 <code>null</code>。</td></tr>
+                <tr><td><code>price_timezone</code></td><td>string | null</td><td>时间段规则的计费时区（IANA 时区名，如 <code>Asia/Shanghai</code>），未设定时为 <code>null</code>（按默认时区解释）。</td></tr>
+                <tr><td><code>price_time_rules</code></td><td>array | null</td><td>时间段价格规则：每项含 <code>start</code> / <code>end</code>（<code>HH:MM</code>，可跨午夜）、可选 <code>name</code> 与 <code>days</code>（1~7，1=周一），以及该时段的 <code>input_price</code> / <code>output_price</code> / <code>cache_price</code>；命中时段时按该时段单价标记价格，未设定时为 <code>null</code>。</td></tr>
+                <tr><td><code>price_tiers</code></td><td>array | null</td><td>阶梯价格档位：每项含 <code>up_to</code>（含上限，最后一档可不填表示以上不封顶）与该档的 <code>input_price</code> / <code>output_price</code> / <code>cache_price</code>，按计费周期内用量落档取价；未设定时为 <code>null</code>。</td></tr>
               </tbody>
             </table>
           </div>
@@ -2108,7 +2111,11 @@ Content-Type: application/json</code></pre></div>
         if (prices.input_price) parts.push('输入 ' + prices.input_price);
         if (prices.output_price) parts.push('输出 ' + prices.output_price);
         if (prices.cache_price) parts.push('缓存 ' + prices.cache_price);
-        return parts.length ? parts.join(' / ') + unit : '未配置';
+        var text = parts.length ? parts.join(' / ') + unit : '未配置';
+        var extra = [];
+        if (Array.isArray(prices.price_time_rules) && prices.price_time_rules.length) extra.push('时间段 ' + prices.price_time_rules.length + ' 条');
+        if (Array.isArray(prices.price_tiers) && prices.price_tiers.length) extra.push('阶梯 ' + prices.price_tiers.length + ' 档');
+        return text + (extra.length ? '（' + extra.join('、') + '）' : '');
       }
 
       function imageModeText(value) {
@@ -2528,7 +2535,7 @@ Content-Type: application/json</code></pre></div>
           data: [
             { id: 'gpt-4o-mini', object: 'model', owned_by: 'teaven', modality: 'llm', input_price: '0.15', output_price: '0.6', cache_price: '0.075', price_unit: 'per_1m_tokens' },
             { id: 'image-basic', object: 'model', owned_by: 'teaven', modality: 'image_generation', input_price: '0.02', output_price: '0.02', cache_price: null, price_unit: 'per_call' },
-            { id: 'video-basic', object: 'model', owned_by: 'teaven', modality: 'video_generation', input_price: null, output_price: '0.5', cache_price: null, price_unit: 'per_second' }
+            { id: 'video-basic', object: 'model', owned_by: 'teaven', modality: 'video_generation', input_price: null, output_price: '0.5', cache_price: null, price_unit: 'per_second', price_timezone: 'Asia/Shanghai', price_time_rules: [{ name: '夜间优惠', start: '22:00', end: '06:00', output_price: '0.25' }], price_tiers: [{ up_to: '600', output_price: '0.5' }, { output_price: '0.4' }] }
           ]
         }, null, 2)
       ].join('\n');

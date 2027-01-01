@@ -677,3 +677,106 @@ test("价格：支持按秒计费 per_second（视频、音频），模型与模
   assert.equal(rejected.data.valid, false);
   assert.match(String(rejected.data.error), /price_unit/);
 });
+
+test("价格：支持时间段与阶梯计费（模型与模型组），非法配置被拒绝", async () => {
+  const { db } = createFakeDb(CONFIG);
+  const env = { ADMIN_TOKEN, DB: db } as unknown as Env;
+
+  const timeRules = [{ name: "夜间优惠", start: "22:00", end: "06:00", output_price: "0.25" }];
+  const tiers = [{ up_to: "600", output_price: "0.5" }, { output_price: "0.4" }];
+
+  const savedModel = await callAdmin(env, "POST", "/admin/api/models", {
+    model: {
+      upstream_id: "up1",
+      alias: "up1/video-b",
+      provider_model: "video-b",
+      modality: "video_generation",
+      output_price: "0.5",
+      price_unit: "per_second",
+      price_timezone: "Asia/Shanghai",
+      price_time_rules: timeRules,
+      price_tiers: tiers
+    }
+  });
+  assert.equal(savedModel.status, 200);
+  assert.equal(savedModel.data.model.price_timezone, "Asia/Shanghai");
+  assert.deepEqual(savedModel.data.model.price_time_rules, timeRules);
+  assert.deepEqual(savedModel.data.model.price_tiers, tiers);
+
+  const savedGroup = await callAdmin(env, "POST", "/admin/api/model-groups", {
+    group: {
+      alias: "tier:video2",
+      name: "视频分时组",
+      modality: "video_generation",
+      kind: "model_group",
+      status: "active",
+      output_price: "0.5",
+      price_unit: "per_second",
+      price_timezone: "UTC",
+      price_time_rules: timeRules,
+      price_tiers: tiers,
+      members: [{ alias: "up1/video-b" }]
+    }
+  });
+  assert.equal(savedGroup.status, 200);
+  assert.equal(savedGroup.data.group.price_timezone, "UTC");
+  assert.deepEqual(savedGroup.data.group.price_time_rules, timeRules);
+  assert.deepEqual(savedGroup.data.group.price_tiers, tiers);
+
+  await callAdmin(env, "PUT", "/admin/api/settings", { model_list_kinds: ["model", "model_group"] });
+  const models = await listModelIds(env, {}, "?modality=video_generation");
+  const video = models.find((item) => item.id === "up1/video-b");
+  assert.equal(video.price_unit, "per_second");
+  assert.equal(video.price_timezone, "Asia/Shanghai");
+  assert.deepEqual(video.price_time_rules, timeRules);
+  assert.deepEqual(video.price_tiers, tiers);
+  const group = models.find((item) => item.id === "tier:video2");
+  assert.equal(group.price_timezone, "UTC");
+  assert.deepEqual(group.price_time_rules, timeRules);
+  assert.deepEqual(group.price_tiers, tiers);
+
+  // 表单文本域提交的 JSON 字符串同样可以保存
+  const fromString = await callAdmin(env, "POST", "/admin/api/models", {
+    model: {
+      upstream_id: "up1",
+      alias: "up1/audio-b",
+      provider_model: "audio-b",
+      modality: "tts",
+      output_price: "0.2",
+      price_unit: "per_second",
+      price_time_rules: JSON.stringify([{ start: "09:00", end: "18:00", output_price: "0.3" }]),
+      price_tiers: JSON.stringify([{ output_price: "0.6" }])
+    }
+  });
+  assert.equal(fromString.status, 200);
+  assert.deepEqual(fromString.data.model.price_time_rules, [{ start: "09:00", end: "18:00", output_price: "0.3" }]);
+  assert.deepEqual(fromString.data.model.price_tiers, [{ output_price: "0.6" }]);
+
+  // 非法配置被拒绝
+  const invalidCases: Array<[Record<string, unknown>, RegExp]> = [
+    [{ price_time_rules: [{ start: "22:00", end: "22:00", output_price: "1" }] }, /start 与 end 不能相同/],
+    [{ price_time_rules: [{ start: "22:00", end: "06:00", days: [9], output_price: "1" }] }, /days 只能包含 1~7 的整数/],
+    [{ price_time_rules: [{ start: "22:00", end: "06:00" }] }, /至少需要配置/],
+    [{ price_tiers: [{ output_price: "1" }, { output_price: "0.5" }] }, /up_to 不能为空/],
+    [{ price_tiers: [{ up_to: "100", output_price: "1" }, { up_to: "50", output_price: "0.5" }] }, /必须大于上一档上限/],
+    [{ price_tiers: [{ up_to: "abc", output_price: "1" }] }, /up_to 必须是非负数字/],
+    [{ price_timezone: "Mars/Olympus" }, /price_timezone 无效/],
+    [{ price_time_rules: "[not json" }, /不是合法 JSON/]
+  ];
+  for (let index = 0; index < invalidCases.length; index++) {
+    const [extra, pattern] = invalidCases[index];
+    await assert.rejects(
+      () =>
+        callAdmin(env, "POST", "/admin/api/models", {
+          model: {
+            upstream_id: "up1",
+            alias: "up1/bad-extras-" + index,
+            provider_model: "bad-extras",
+            modality: "video_generation",
+            ...extra
+          }
+        }),
+      pattern
+    );
+  }
+});

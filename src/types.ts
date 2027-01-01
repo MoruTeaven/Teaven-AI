@@ -131,6 +131,39 @@ export type CredentialStatus = "active" | "disabled";
 export type PriceUnit = "per_1m_tokens" | "per_call" | "per_second";
 
 /**
+ * 时间段（分时）价格规则：命中时段的调用按该规则给出的单价标记价格。
+ * 未给出的价格字段回退到模型的基础价（已配置阶梯价时先回退到命中的阶梯价）。
+ */
+export interface PriceTimeRule {
+  /** 规则名称（如「夜间优惠」「高峰时段」），可选 */
+  name?: string;
+  /** 适用星期：1=周一 … 7=周日；不填表示每天。跨午夜规则按开始时刻所在星期判断 */
+  days?: number[];
+  /** 开始时间 HH:MM（含） */
+  start: string;
+  /** 结束时间 HH:MM（不含），可取 24:00；小于开始时间表示跨午夜，如 22:00–06:00 */
+  end: string;
+  /** 该时段的输入价格 */
+  input_price?: string;
+  /** 该时段的输出价格 */
+  output_price?: string;
+  /** 该时段的缓存命中价格 */
+  cache_price?: string;
+}
+
+/**
+ * 阶梯价格档位：按计费周期内累计用量（计量单位同 price_unit）落在哪一档取对应单价。
+ * 档位按 up_to 升序排列，up_to 为含上限；最后一档可不填 up_to 表示以上不封顶。
+ */
+export interface PriceTier {
+  /** 档位上限（含），十进制数字字符串；不填表示不封顶（仅最后一档允许） */
+  up_to?: string;
+  input_price?: string;
+  output_price?: string;
+  cache_price?: string;
+}
+
+/**
  * 图片尺寸预设档位
  */
 export interface ImageSizePreset {
@@ -235,6 +268,12 @@ export interface UpstreamModelConfig {
   cache_price?: string;
   /** 三档价格共用的计费单位 */
   price_unit?: PriceUnit;
+  /** 时间段价格规则（可选）；命中时段的单价覆盖基础价 */
+  price_time_rules?: PriceTimeRule[];
+  /** 阶梯价格档位（可选）；按用量落档取价，需按 up_to 升序 */
+  price_tiers?: PriceTier[];
+  /** 时间段规则的计费时区（IANA 时区名，如 Asia/Shanghai）；未配置时按 Asia/Shanghai */
+  price_timezone?: string;
   /**
    * 模型级自定义字段：转发到上游时注入请求体。
    * 与上游级 custom_fields 合并，模型级优先；用户请求中的同名字段优先级最高。
@@ -333,6 +372,12 @@ export interface ModelConfig {
   cache_price?: string;
   /** 三档价格共用的计费单位 */
   price_unit?: PriceUnit;
+  /** 时间段价格规则（可选） */
+  price_time_rules?: PriceTimeRule[];
+  /** 阶梯价格档位（可选） */
+  price_tiers?: PriceTier[];
+  /** 时间段规则的计费时区（IANA 时区名） */
+  price_timezone?: string;
   /** 模型级自定义字段（与首个路由保持一致，便于后台展示） */
   custom_fields?: Record<string, unknown>;
   /** 图片模型的水印开关（与首个路由保持一致，便于后台展示） */
@@ -416,6 +461,12 @@ export interface ModelGroup {
   cache_price?: string;
   /** 组三档价格共用的计费单位 */
   price_unit?: PriceUnit;
+  /** 组时间段价格规则（可选） */
+  price_time_rules?: PriceTimeRule[];
+  /** 组阶梯价格档位（可选） */
+  price_tiers?: PriceTier[];
+  /** 组时间段规则的计费时区（IANA 时区名） */
+  price_timezone?: string;
   members: ModelGroupMember[];
 }
 

@@ -217,7 +217,7 @@ http://localhost:8787/admin
 - 功能状态矩阵、接口清单、告警和部署缺口提示。
 - 模型管理：创建、更新、删除、重置模型配置，并立即作为网关实际路由配置生效。
 - 模型分组分两种：**模型组**（如 `tier:advanced`，多个裸模型的公开别名，调用时按权重随机挑选成员，失败自动回退；`model` 返回组别名，`actual_model` 返回实际命中的 `上游标识符/模型名`）与**聚合组**（透明路由，可聚合模型组或裸模型；不返回聚合组自身别名——命中模型组时 `model` 返回该模型组别名，命中裸模型时返回具体模型名，`actual_model` 始终是真实裸模型名）。裸模型也可直接调用，此时 `model` 返回它在 `上游标识符/模型名` 格式下的具体模型名。公开模型目录默认只列出模型组，可在「站点设置 → 模型列表展示」中多选展示裸模型、模型组、聚合组。支持一键初始化默认三组骨架。
-- 模型与模型组、聚合组均可在管理后台配置三档价格——**输入价格**（`input_price`）、**输出价格**（`output_price`）、**缓存价格**（`cache_price`），三档共用计费单位 `price_unit`（元 / 1M Token、元 / 次 或 元 / 秒；视频、音频等按时长计费的模型可按秒计价），在模型详情、分组卡片与 `/v1/models` 中展示；未配置的档位为空。
+- 模型与模型组、聚合组均可在管理后台配置三档价格——**输入价格**（`input_price`）、**输出价格**（`output_price`）、**缓存价格**（`cache_price`），三档共用计费单位 `price_unit`（元 / 1M Token、元 / 次 或 元 / 秒；视频、音频等按时长计费的模型可按秒计价），在模型详情、分组卡片与 `/v1/models` 中展示；未配置的档位为空。另支持两种多重计费方式（同样仅作价格标记）：**时间段价格** `price_time_rules`（按每天或指定星期、时段设置单价，支持跨午夜，时区由 `price_timezone` 指定，默认 `Asia/Shanghai`）与**阶梯价格** `price_tiers`（按计费周期内累计用量分档设置单价）。
 - 用户管理：创建用户、启用/禁用用户、查看/启用/禁用 API Key、配置 Key 可访问模型。API Key 创建应由用户中心提供。
 - 模型用量：记录聊天补全和任务创建用量，按模型聚合请求数、token 和媒体单位。
 - 上游配置、上游模型、运行时路由、Provider 插件和上游凭证状态查看。
@@ -342,6 +342,9 @@ http://localhost:8787/account
 | `model` | `output_price` | 输出价格（生成内容 / 输出 Token），未配置为 `null` |
 | `model` | `cache_price` | 缓存命中价格（缓存输入 Token），未配置为 `null` |
 | `model` | `price_unit` | 三档价格共用的计费单位：`per_1m_tokens`（每百万 Token）、`per_call`（每次调用）或 `per_second`（每秒，适用于视频、音频等按时长计费的模型），未配置为 `null` |
+| `model` | `price_timezone` | 时间段规则的计费时区（IANA 时区名），未配置为 `null`（按 `Asia/Shanghai` 解释） |
+| `model` | `price_time_rules` | 时间段价格规则数组：每项含 `start` / `end`（`HH:MM`，可跨午夜，`end` 可取 `24:00`）、可选 `name` 与 `days`（1~7，1=周一，不填表示每天），以及 `input_price` / `output_price` / `cache_price`；多条重叠时取第一条命中的。未配置为 `null` |
+| `model` | `price_tiers` | 阶梯价格档位数组：每项含 `up_to`（含上限，升序，最后一档可不填表示以上不封顶）与 `input_price` / `output_price` / `cache_price`；按用量落档取价。未配置为 `null` |
 | `model` | `supports_stream` | 是否支持流式文本调用 |
 | `model` | `supports_async` | 是否支持异步任务 |
 | `model` | `image_mode` | 图片生成模式标签，仅 `image_generation` 模态有值：`text-to-image`（文生图）、`image-to-image`（图生图）、`both`（都支持） |
