@@ -1,5 +1,5 @@
 /**
- * DeepL 翻译适配：POST /v2/translate。
+ * DeepL 翻译适配：上游 DeepL 原生 POST /v2/translate（仅上游路径；网关入口为 /v1/translate）。
  * 请求/响应与 DeepL API v2 兼容，认证使用 `Authorization: DeepL-Auth-Key <key>`。
  */
 import { jsonResponse } from "../http/response";

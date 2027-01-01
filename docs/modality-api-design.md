@@ -13,7 +13,7 @@
 | `music_generation` | `POST /v1/music` | ElevenLabs Music API（compose） | 返回音频二进制 |
 | `asr` | `POST /v1/audio/transcriptions` | OpenAI Audio Transcriptions | 已有接口 |
 | `tts` | `POST /v1/audio/speech` | OpenAI Audio Speech | 已有接口 |
-| `translation` | `POST /v1/translate` | DeepL API v2 `/v2/translate` | 请求/响应字段兼容 DeepL；`model` 为网关扩展字段 |
+| `translation` | `POST /v1/translate` | DeepL API v2（请求/响应字段兼容） | 网关统一使用 `/v1` 前缀；`model` 为网关扩展字段 |
 | `ocr` | `POST /v1/ocr` | Mistral OCR API `POST /v1/ocr` | 请求/响应字段兼容 Mistral |
 | `file` | `/v1/files`（OpenAI Files API）+ `POST /v1/tasks`（`type: "file"`） | OpenAI Files API | 文件处理没有统一行业标准，处理任务复用网关统一异步任务契约 |
 
@@ -25,7 +25,7 @@
 
 ### 翻译 `POST /v1/translate`
 
-请求字段兼容 [DeepL API v2 `/v2/translate`](https://developers.deepl.com/api-reference/translate/request-translation)：
+请求字段兼容 [DeepL API v2](https://developers.deepl.com/api-reference/translate/request-translation)（仅字段兼容；网关统一入口为 `POST /v1/translate`）：
 
 ```json
 {
@@ -52,7 +52,7 @@
 }
 ```
 
-网关在上游使用 DeepL 插件时，请求发往 `POST {base_url}/v2/translate`，认证头为 `Authorization: DeepL-Auth-Key <key>`；使用 `openai-compatible` 插件时，默认转发到 `POST {base_url}/translate`，可用上游 `config.translate_path` 覆盖路径。
+网关在上游使用 DeepL 插件时，转发到上游 DeepL 原生 `POST {base_url}/v2/translate`（仅上游路径；网关对外仍为 `/v1/translate`），认证头为 `Authorization: DeepL-Auth-Key <key>`；使用 `openai-compatible` 插件时，默认转发到上游 `POST {base_url}/translate`，可用上游 `config.translate_path` 覆盖路径。
 
 ### OCR `POST /v1/ocr`
 

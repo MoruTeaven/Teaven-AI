@@ -550,7 +550,7 @@ export interface AudioTranscriptionRequest {
 
 /**
  * 文本翻译请求（/v1/translate）。
- * 请求/响应字段兼容 DeepL API v2 `/v2/translate`；`model` 为网关扩展字段，
+ * 请求/响应字段兼容 DeepL API v2；网关统一入口为 `/v1/translate`；`model` 为网关扩展字段，
  * 省略时使用第一个启用的 translation 模态模型。
  */
 export interface TranslationRequest {

@@ -104,7 +104,7 @@ Adapter 建议实现以下能力：
 | `verifyWebhook` | 回调上游必需 | 校验上游 webhook。 |
 | `healthCheck` | 可选 | 校验凭证和 endpoint 可用性。 |
 | `listModels` | 可选 | 从上游拉取可用模型列表，供管理后台「一键拉取模型」。 |
-| `translate` | 可选 | 文本翻译，契约兼容 DeepL `/v2/translate`。 |
+| `translate` | 可选 | 文本翻译，契约字段兼容 DeepL API v2；网关入口为 `/v1/translate`。 |
 | `ocr` | 可选 | OCR，契约兼容 Mistral `POST /v1/ocr`。 |
 | `musicGenerations` | 可选 | 音乐生成，契约兼容 ElevenLabs `POST /v1/music`。 |
 | `videoGenerations` / `videoContent` | 可选 | 视频任务创建与内容读取，契约兼容 OpenAI Videos / Azure OpenAI v1。 |

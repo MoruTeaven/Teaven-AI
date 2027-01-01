@@ -167,7 +167,7 @@ export interface ProviderAdapter {
   imageEdits?: (request: ImageEditRequest, context: ProviderRequestContext) => Promise<Response>;
   /** OpenAI Images Variations 契约的同步透传 */
   imageVariations?: (request: ImageVariationRequest, context: ProviderRequestContext) => Promise<Response>;
-  /** 文本翻译（DeepL /v2/translate 兼容契约） */
+  /** 文本翻译（DeepL v2 字段兼容契约；网关入口 /v1/translate） */
   translate?: (request: TranslationRequest, context: ProviderRequestContext) => Promise<Response>;
   /** OCR（Mistral OCR /v1/ocr 兼容契约） */
   ocr?: (request: OcrRequest, context: ProviderRequestContext) => Promise<Response>;

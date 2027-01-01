@@ -277,7 +277,7 @@ GET /v1/aggregation-groups
 | `POST /v1/audio/speech` | OpenAI TTS | JSON 请求（`input`、`voice` 必填），响应为音频二进制，保留上游 Content-Type。 |
 | `POST /v1/images/edits` | OpenAI 图生图/局部重绘 | multipart/form-data，字段 `model`、`prompt`、`image`，可选 `mask`、`strength`、`n`、`size`。 |
 | `POST /v1/images/variations` | OpenAI 图像变体 | multipart/form-data，字段 `model`、`image`，可选 `n`、`size`。 |
-| `POST /v1/translate` | DeepL API v2 `/v2/translate` | JSON 请求，字段 `text`、`target_lang`，可选 `model`、`source_lang` 等；响应 `translations[]`。 |
+| `POST /v1/translate` | DeepL API v2（字段兼容） | JSON 请求，字段 `text`、`target_lang`，可选 `model`、`source_lang` 等；响应 `translations[]`。 |
 | `POST /v1/ocr` | Mistral OCR `POST /v1/ocr` | JSON 请求，字段 `model`、`document`（`document_url`/`image_url`）；响应 `pages[]`。 |
 | `POST /v1/music` | ElevenLabs Music `POST /v1/music` | JSON 请求，字段 `model`、`prompt`/`composition_plan` 等；响应音频二进制。 |
 | `POST /v1/files`、`GET /v1/files`、`GET /v1/files/{id}`、`GET /v1/files/{id}/content`、`DELETE /v1/files/{id}` | OpenAI Files API | 上传字节存 FILES（R2），元数据存 KV（生产经 kv-pg 落 PostgreSQL），按租户隔离。 |
