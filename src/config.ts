@@ -10,7 +10,7 @@ import {
 } from "./utils/model-media";
 import { taskRawModelName } from "./utils/model-name";
 import { selectVersionFallback } from "./utils/model-version";
-import { isValidPriceText, normalizePriceText, resolveModelPrices } from "./utils/model-price";
+import { isPriceUnit, isValidPriceText, normalizePriceText, resolveModelPrices } from "./utils/model-price";
 import { MODEL_MODALITIES } from "./types";
 import { isModality, normalizeModality } from "./utils/modality";
 import type {
@@ -754,7 +754,7 @@ function validateUpstreamModelMeta(owner: string, value: unknown): void {
 
 /**
  * 三档价格（输入 / 输出 / 缓存）与计费单位校验。
- * 价格必须是非负十进制数字字符串；未配置允许缺省。
+ * 价格必须是非负十进制数字字符串；计费单位见 PRICE_UNITS；未配置允许缺省。
  */
 function validateModelPriceFields(
   owner: string,
@@ -783,7 +783,7 @@ function validateModelPriceFields(
     }
   }
 
-  if (value.price_unit !== undefined && !["per_1m_tokens", "per_call"].includes(value.price_unit as string)) {
+  if (value.price_unit !== undefined && !isPriceUnit(value.price_unit)) {
     throw new Error(`${owner} 的 price_unit 无效：${String(value.price_unit)}`);
   }
 }

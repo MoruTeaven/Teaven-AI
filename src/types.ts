@@ -121,7 +121,13 @@ export type ModelStatus = "active" | "hidden" | "disabled";
 export type UpstreamModelStatus = "active" | "hidden" | "disabled";
 export type CredentialStatus = "active" | "disabled";
 
-export type PriceUnit = "per_1m_tokens" | "per_call";
+/**
+ * 价格计费单位（三档价格共用）。
+ * - per_1m_tokens: 每百万 Token（文本类模型）
+ * - per_call:      每次调用（图片等按次计费的模型）
+ * - per_second:    每秒（视频、音频等按时长计费的模型）
+ */
+export type PriceUnit = "per_1m_tokens" | "per_call" | "per_second";
 
 /**
  * 图片尺寸预设档位

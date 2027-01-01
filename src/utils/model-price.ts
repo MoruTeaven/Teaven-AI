@@ -4,12 +4,34 @@ import type { PriceUnit } from "../types";
  * 模型/模型组的计费价格。
  *
  * 三档价格共用同一个计费单位（`price_unit`）：
- * - `input_price`  输入价格（提示词 / 输入 Token）
- * - `output_price` 输出价格（生成内容 / 输出 Token）
+ * - `per_1m_tokens` 每百万 Token（文本类模型）
+ * - `per_call`      每次调用（图片等按次计费的模型）
+ * - `per_second`    每秒（视频、音频等按时长计费的模型）
+ *
+ * 三档价格：
+ * - `input_price`  输入价格（提示词 / 输入 Token / 输入时长秒数）
+ * - `output_price` 输出价格（生成内容 / 输出 Token / 生成时长秒数）
  * - `cache_price`  缓存命中价格（缓存输入 Token）
  *
  * 旧版单一字段 `price` 作为兼容写法：未显式设置输入/输出价格时，两者都取该值。
  */
+
+/** 支持的计费单位（与 PriceUnit 保持一致，校验与界面下拉共用这一份清单）。 */
+export const PRICE_UNITS = ["per_1m_tokens", "per_call", "per_second"] as const satisfies readonly PriceUnit[];
+
+export type KnownPriceUnit = (typeof PRICE_UNITS)[number];
+
+/** 是否为受支持的计费单位。 */
+export function isPriceUnit(value: unknown): value is PriceUnit {
+  return typeof value === "string" && (PRICE_UNITS as readonly string[]).includes(value);
+}
+
+/** 计费单位对应的中文价格后缀（展示用，如 `0.5 元 / 秒`）。 */
+export const PRICE_UNIT_SUFFIXES: Record<KnownPriceUnit, string> = {
+  per_1m_tokens: " 元 / 1M Token",
+  per_call: " 元 / 次",
+  per_second: " 元 / 秒"
+};
 
 /** 三档价格的字段名。 */
 export const MODEL_PRICE_FIELDS = ["input_price", "output_price", "cache_price"] as const;

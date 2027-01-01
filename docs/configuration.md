@@ -352,7 +352,7 @@ PROVIDER_SECRET_ALLOWLIST=OPENAI_COMPATIBLE_API_KEY,CLOUDFLARE_API_TOKEN
 | `input_price` | upstream model | 输入价格（提示词 / 输入 Token），非负数字字符串，可选。 |
 | `output_price` | upstream model | 输出价格（生成内容 / 输出 Token），非负数字字符串，可选。 |
 | `cache_price` | upstream model | 缓存命中价格（缓存输入 Token），非负数字字符串，可选。 |
-| `price_unit` | upstream model | 三档价格共用的计费单位：`per_1m_tokens`（元 / 1M Token，默认）或 `per_call`（元 / 次）。 |
+| `price_unit` | upstream model | 三档价格共用的计费单位：`per_1m_tokens`（元 / 1M Token，默认）、`per_call`（元 / 次）或 `per_second`（元 / 秒，适用于视频、音频等按时长计费的模型）。 |
 | `price` | upstream model | 旧版单一价格（已弃用）。读取时视为输入与输出同价，保存时自动展开为 `input_price` / `output_price`。 |
 | `custom_fields` | upstream model | 模型级自定义字段（JSON 对象），转发时注入请求体，优先于上游级。详见「自定义字段注入」。 |
 | `watermark` | upstream model | 图片模型的水印开关：`true` 开启、`false` 关闭、不设置则默认关闭。生图请求注入 `watermark` 字段，用户显式传入的同名字段优先级更高。 |
@@ -517,7 +517,7 @@ PROVIDER_SECRET_ALLOWLIST=OPENAI_COMPATIBLE_API_KEY,CLOUDFLARE_API_TOKEN
 | `input_price` | 组输入价格（可选）。 |
 | `output_price` | 组输出价格（可选）。 |
 | `cache_price` | 组缓存命中价格（可选）。 |
-| `price_unit` | 组三档价格共用的计费单位：`per_1m_tokens`（元 / 1M Token）或 `per_call`（元 / 次）。 |
+| `price_unit` | 组三档价格共用的计费单位：`per_1m_tokens`（元 / 1M Token）、`per_call`（元 / 次）或 `per_second`（元 / 秒）。 |
 | `price` | 旧版组单一价格（已弃用），读取时视为输入与输出同价。 |
 | `members` | 成员数组，每个成员含 `alias`（必须已存在）和 `weight`（默认 1，>0 才参与抽取）。 |
 

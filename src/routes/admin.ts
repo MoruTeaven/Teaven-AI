@@ -73,7 +73,7 @@ import {
   resolveModelOutputTypes,
   toModelArchitecture
 } from "../utils/model-media";
-import { isValidPriceText, normalizePriceText, resolveModelPrices } from "../utils/model-price";
+import { isPriceUnit, isValidPriceText, normalizePriceText, resolveModelPrices } from "../utils/model-price";
 
 const DEFAULT_TASK_LIMIT = 50;
 const MAX_TASK_LIMIT = 100;
@@ -1841,8 +1841,7 @@ function normalizePriceInputs(
     input_price: read("input_price") ?? legacy,
     output_price: read("output_price") ?? legacy,
     cache_price: read("cache_price"),
-    price_unit:
-      input.price_unit === "per_1m_tokens" || input.price_unit === "per_call" ? input.price_unit : undefined
+    price_unit: isPriceUnit(input.price_unit) ? input.price_unit : undefined
   };
 }
 
@@ -3356,7 +3355,8 @@ const ADMIN_APP_HTML = `<!doctype html>
           <label>输入价格<input id="model-input-price" placeholder="例如: 2"></label>
           <label>输出价格<input id="model-output-price" placeholder="例如: 8"></label>
           <label>缓存价格<input id="model-cache-price" placeholder="例如: 0.5"></label>
-          <label>计费单位<select id="model-price-unit"><option value="per_1m_tokens">元 / 1M Token</option><option value="per_call">元 / 次</option></select></label>
+          <label>计费单位<select id="model-price-unit"><option value="per_1m_tokens">元 / 1M Token</option><option value="per_call">元 / 次</option><option value="per_second">元 / 秒</option></select></label>
+          <span class="muted" style="font-size:11px; grid-column: 1 / -1;">视频、音频等按时长计费的模型可选「元 / 秒」：输出价格即每秒生成内容的价格，输入价格即每秒输入内容的价格。</span>
           <label>所属上游<select id="model-upstream-select"></select></label>
           <label style="grid-column: 1 / -1;">自定义字段（JSON 对象，仅作用于该模型）<textarea id="model-custom-fields" rows="4" placeholder='{"enable_thinking":true}' style="width:100%;font-family:monospace;resize:vertical;"></textarea><span class="muted" style="font-size:11px;">注入到上游请求体；优先于上游级自定义字段，用户请求同名字段优先级最高。model / messages / stream 不可覆盖。</span></label>
         </div>
@@ -3391,7 +3391,8 @@ const ADMIN_APP_HTML = `<!doctype html>
           <label>输入价格<input id="group-input-price" placeholder="例如: 2"></label>
           <label>输出价格<input id="group-output-price" placeholder="例如: 8"></label>
           <label>缓存价格<input id="group-cache-price" placeholder="例如: 0.5"></label>
-          <label>计费单位<select id="group-price-unit"><option value="per_1m_tokens">元 / 1M Token</option><option value="per_call">元 / 次</option></select></label>
+          <label>计费单位<select id="group-price-unit"><option value="per_1m_tokens">元 / 1M Token</option><option value="per_call">元 / 次</option><option value="per_second">元 / 秒</option></select></label>
+          <span class="muted" style="font-size:11px; grid-column: 1 / -1;">视频、音频等按时长计费的模型可选「元 / 秒」：输出价格即每秒生成内容的价格，输入价格即每秒输入内容的价格。</span>
           <label>回退成员<select id="group-fallback"><option value="">不指定</option></select></label>
         </div>
         <div style="margin-top: 14px;">
@@ -3504,7 +3505,7 @@ const ADMIN_APP_HTML = `<!doctype html>
       document.getElementById('open-upstream-modal').addEventListener('click', function () { resetUpstreamForm(); openModal('upstream-modal', 'upstream-modal-title', '添加上游'); });
       document.getElementById('open-user-modal').addEventListener('click', function () { resetUserForm(); openModal('user-modal', 'user-modal-title', '添加用户'); });
       document.getElementById('save-model-form').addEventListener('click', function () { runWrite(this, saveModelFromForm); });
-      document.getElementById('model-modality').addEventListener('change', function () { toggleImageModeField(this.value); toggleImageSizesSection(this.value); toggleStreamField(this.value); applyDefaultMediaTypeChecks(this.value, value('model-image-mode')); });
+      document.getElementById('model-modality').addEventListener('change', function () { toggleImageModeField(this.value); toggleImageSizesSection(this.value); toggleStreamField(this.value); applyDefaultMediaTypeChecks(this.value, value('model-image-mode')); applyDefaultPriceUnitForModality(this.value, 'model'); });
       document.getElementById('image-size-add').addEventListener('click', function () { appendImageSizeRow({ name: '', width: 1024, height: 1024, quality: '' }); });
       document.getElementById('image-sizes-list').addEventListener('click', function (event) {
         var remove = event.target.closest('[data-image-size-remove]');
@@ -3519,7 +3520,7 @@ const ADMIN_APP_HTML = `<!doctype html>
       document.getElementById('init-default-groups').addEventListener('click', function () { runWrite(this, initDefaultGroups); });
       document.getElementById('save-group-form').addEventListener('click', function () { runWrite(this, saveGroupFromForm); });
       document.getElementById('group-add-member').addEventListener('click', function () { appendGroupMemberRow({ alias: '', weight: 1 }); refreshGroupFallbackOptions(); });
-      document.getElementById('group-modality').addEventListener('change', function () { refreshGroupMemberOptions(); refreshGroupFallbackOptions(); });
+      document.getElementById('group-modality').addEventListener('change', function () { refreshGroupMemberOptions(); refreshGroupFallbackOptions(); applyDefaultPriceUnitForModality(this.value, 'group'); });
       document.getElementById('model-groups-list').addEventListener('click', handleGroupAction);
       document.getElementById('aggregation-groups-list').addEventListener('click', handleGroupAction);
       document.getElementById('upstream-view-content').addEventListener('click', handleModelAction);
@@ -4524,6 +4525,16 @@ const ADMIN_APP_HTML = `<!doctype html>
         setModelMediaTypeChecks('model-output-types', defaultOutputTypesForModality(modality));
       }
 
+      // 视频、音频类模型默认按秒计费；仅在尚未填写任何价格时切换，避免覆盖已填配置。
+      var PER_SECOND_MODALITIES = ['video_generation', 'music_generation', 'asr', 'tts'];
+      function applyDefaultPriceUnitForModality(modality, prefix) {
+        var p = prefix || 'model';
+        var select = document.getElementById(p + '-price-unit');
+        if (!select) return;
+        if (value(p + '-input-price') || value(p + '-output-price') || value(p + '-cache-price')) return;
+        select.value = PER_SECOND_MODALITIES.indexOf(modality) !== -1 ? 'per_second' : 'per_1m_tokens';
+      }
+
       function resetModelForm() {
         state.editingModelAlias = null;
         document.getElementById('model-alias').value = '';
@@ -5093,8 +5104,8 @@ const ADMIN_APP_HTML = `<!doctype html>
       }
       function yesNo(value) { return value ? '已绑定' : '未绑定'; }
       function taskStoreText(value) { return value === 'kv' ? 'KV' : value === 'memory' ? '内存' : value; }
-      function priceText(price, unit) { if (!price) return '未设置'; var p = esc(price); if (unit === 'per_call') return p + ' 元 / 次'; return p + ' 元 / 1M Token'; }
-      function priceUnitSuffix(unit) { return unit === 'per_call' ? ' 元 / 次' : ' 元 / 1M Token'; }
+      function priceText(price, unit) { if (!price) return '未设置'; return esc(price) + priceUnitSuffix(unit); }
+      function priceUnitSuffix(unit) { if (unit === 'per_call') return ' 元 / 次'; if (unit === 'per_second') return ' 元 / 秒'; return ' 元 / 1M Token'; }
       function priceTripletText(inputPrice, outputPrice, cachePrice, unit) {
         var parts = [];
         if (inputPrice) parts.push('输入 ' + esc(inputPrice));

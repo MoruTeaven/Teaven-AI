@@ -14,6 +14,7 @@
 - 新增 各模态标准接口：`POST /v1/translate`（DeepL 兼容）、`POST /v1/ocr`（Mistral OCR 兼容）、`POST /v1/music`（ElevenLabs Music 兼容）、`POST/GET/DELETE /v1/videos`（OpenAI Videos / Azure OpenAI v1 兼容，异步任务）。
 - 新增 管理后台「拉取上游模型」弹窗新增搜索框与模态下拉筛选，可按名称/标识/上游类型搜索、按模态分类查看，切换筛选时已勾选的模型保持不变。
 
+- 新增 模型与模型组的价格计费单位新增「元 / 秒」，视频、音频等按时长计费的模型可按秒计价，管理后台、`/v1/models` 与用户中心同步展示。
 ## 0.1.1-dev.2 — 2026-12-19
 
 - 新增 OpenAI 通用接口适配：`POST /v1/embeddings`（文本向量化）、`POST /v1/audio/transcriptions` 与 `/v1/audio/translations`（语音转写与翻译）、`POST /v1/audio/speech`（语音合成）、`POST /v1/images/edits` 与 `/v1/images/variations`（图生图与图像变体）、Files API（`/v1/files` 上传、列表、元数据、下载、删除）。调用方换 base_url 即可直接用 OpenAI 官方 SDK。

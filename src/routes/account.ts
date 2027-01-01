@@ -1804,7 +1804,7 @@ Content-Type: application/json</code></pre></div>
                 <tr><td><code>input_price</code></td><td>string | null</td><td>输入价格（提示词 / 输入 Token），未设定时为 <code>null</code>。</td></tr>
                 <tr><td><code>output_price</code></td><td>string | null</td><td>输出价格（生成内容 / 输出 Token），未设定时为 <code>null</code>。</td></tr>
                 <tr><td><code>cache_price</code></td><td>string | null</td><td>缓存命中价格（缓存输入 Token），未设定时为 <code>null</code>。</td></tr>
-                <tr><td><code>price_unit</code></td><td>string | null</td><td>三档价格共用的计费单位：<code>per_1m_tokens</code>（每百万 Token）或 <code>per_call</code>（每次调用），未设定时为 <code>null</code>。</td></tr>
+                <tr><td><code>price_unit</code></td><td>string | null</td><td>三档价格共用的计费单位：<code>per_1m_tokens</code>（每百万 Token）、<code>per_call</code>（每次调用）或 <code>per_second</code>（每秒，适用于视频、音频等按时长计费的模型），未设定时为 <code>null</code>。</td></tr>
               </tbody>
             </table>
           </div>
@@ -2103,7 +2103,7 @@ Content-Type: application/json</code></pre></div>
 
       function pricesText(prices) {
         if (!prices) return '未配置';
-        var unit = prices.price_unit === 'per_call' ? ' 元 / 次' : ' 元 / 1M Token';
+        var unit = prices.price_unit === 'per_call' ? ' 元 / 次' : prices.price_unit === 'per_second' ? ' 元 / 秒' : ' 元 / 1M Token';
         var parts = [];
         if (prices.input_price) parts.push('输入 ' + prices.input_price);
         if (prices.output_price) parts.push('输出 ' + prices.output_price);
@@ -2527,7 +2527,8 @@ Content-Type: application/json</code></pre></div>
           object: 'list',
           data: [
             { id: 'gpt-4o-mini', object: 'model', owned_by: 'teaven', modality: 'llm', input_price: '0.15', output_price: '0.6', cache_price: '0.075', price_unit: 'per_1m_tokens' },
-            { id: 'image-basic', object: 'model', owned_by: 'teaven', modality: 'image_generation', input_price: '0.02', output_price: '0.02', cache_price: null, price_unit: 'per_call' }
+            { id: 'image-basic', object: 'model', owned_by: 'teaven', modality: 'image_generation', input_price: '0.02', output_price: '0.02', cache_price: null, price_unit: 'per_call' },
+            { id: 'video-basic', object: 'model', owned_by: 'teaven', modality: 'video_generation', input_price: null, output_price: '0.5', cache_price: null, price_unit: 'per_second' }
           ]
         }, null, 2)
       ].join('\n');

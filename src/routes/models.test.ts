@@ -608,3 +608,72 @@ test("价格：旧版单一 price 兼容为输入/输出同价，非法价格被
     );
   }
 });
+
+test("价格：支持按秒计费 per_second（视频、音频），模型与模型组均可保存并在模型目录返回", async () => {
+  const { db } = createFakeDb(CONFIG);
+  const env = { ADMIN_TOKEN, DB: db } as unknown as Env;
+
+  const savedModel = await callAdmin(env, "POST", "/admin/api/models", {
+    model: {
+      upstream_id: "up1",
+      alias: "up1/video-a",
+      provider_model: "video-a",
+      modality: "video_generation",
+      output_price: "0.5",
+      price_unit: "per_second"
+    }
+  });
+  assert.equal(savedModel.status, 200);
+  assert.equal(savedModel.data.model.price_unit, "per_second");
+  assert.equal(savedModel.data.model.output_price, "0.5");
+
+  const savedGroup = await callAdmin(env, "POST", "/admin/api/model-groups", {
+    group: {
+      alias: "tier:video",
+      name: "视频模型组",
+      modality: "video_generation",
+      kind: "model_group",
+      status: "active",
+      input_price: "0.1",
+      output_price: "0.8",
+      price_unit: "per_second",
+      members: [{ alias: "up1/video-a" }]
+    }
+  });
+  assert.equal(savedGroup.status, 200);
+  assert.equal(savedGroup.data.group.price_unit, "per_second");
+
+  await callAdmin(env, "PUT", "/admin/api/settings", { model_list_kinds: ["model", "model_group"] });
+  const models = await listModelIds(env, {}, "?modality=video_generation");
+  const video = models.find((item) => item.id === "up1/video-a");
+  assert.equal(video.output_price, "0.5");
+  assert.equal(video.price_unit, "per_second");
+  const group = models.find((item) => item.id === "tier:video");
+  assert.equal(group.price_unit, "per_second");
+  assert.equal(group.output_price, "0.8");
+
+  const configWith = (unit: string) =>
+    JSON.stringify({
+      upstreams: [
+        {
+          id: "up1",
+          plugin_id: "openai-compatible",
+          base_url: "https://example.com/v1",
+          models: [
+            {
+              alias: "up1/video-a",
+              provider_model: "video-a",
+              modality: "video_generation",
+              output_price: "0.5",
+              price_unit: unit
+            }
+          ]
+        }
+      ]
+    });
+  const accepted = await callAdmin(env, "POST", "/admin/api/config/validate", { config_json: configWith("per_second") });
+  assert.equal(accepted.data.valid, true);
+  const rejected = await callAdmin(env, "POST", "/admin/api/config/validate", { config_json: configWith("per_minute") });
+  assert.equal(rejected.data.valid, false);
+  assert.match(String(rejected.data.error), /price_unit/);
+});
