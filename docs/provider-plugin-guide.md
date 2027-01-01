@@ -163,6 +163,8 @@ R2 文件默认保存 24 小时，受 `storage_ttl_seconds` 控制，最大 24 �
 
 类型（模态）会从上游类型字段推断成网关的 `modality` 与 `input_types` / `output_types`：支持 OpenRouter 的 `architecture.modality`（如 `text+image->text`）与 `input_modalities` / `output_modalities`、Cloudflare 的 `task.name`（如 `Text-to-Image`、`Automatic Speech Recognition`），以及通用的 `type` / `modality` / `category` 字符串（方向式 `text-to-image`、`text to speech`、关键词等）。添加模型时若请求未显式给 `modality`，按上游类型推断（文生图→`image_generation`、文生视频→`video_generation`、语音识别→`asr`、语音合成→`tts`、音乐生成→`music_generation`、翻译→`translation`、OCR→`ocr`、嵌入→`embedding`、文本→`llm`），识别不了时回退 `llm`；上游原始类型描述存入 `upstream_meta.upstream_type`。
 
+标准 OpenAI 兼容 `/v1/models` 只返回 `id / object / created / owned_by`，不带任何模态字段；这类上游在条目没有任何显式类型信息时，会按模型 id / 名称做兜底推断（如 `video` / `t2v` / `i2v` / `seedance` / `kling` / `sora` / `veo` / `vidu` / `hailuo` → 视频生成；`image` / `flux` / `sd` / `dall-e` / `gpt-image` / `seedream` / `imagen` → 图片生成；`whisper` / `asr` → ASR；`tts` / `cosyvoice` → TTS；`embed` → 嵌入 等）。显式类型字段优先于 id 推断。
+
 价格与上下文长度也会直接同步到模型条目：上游原生 `input_price` / `output_price` / `cache_price` / `price_unit` 原样采用；OpenRouter 风格 `pricing.prompt` / `pricing.completion` / `pricing.input_cache_read`（每 token 价格）换算为每 1M token 写入三档价格（`price_unit: per_1m_tokens`）；只有 `pricing.request` 时按 `per_call` 写入。上下文长度取自 `context_length` / `context_window` / `max_context_length` / `top_provider.context_length`。已添加的模型可通过 `POST /admin/api/upstreams/:id/models/sync`（后台弹窗「同步已添加模型」）用上游最新条目更新这些字段，优先级、权重、状态等其余配置保持不变。
 
 ## 10. Remote Plugin 要求

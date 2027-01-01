@@ -195,6 +195,50 @@ export function inferModelTypeFromLabel(raw: string): InferredModelType | undefi
   return undefined;
 }
 
+/**
+ * 从模型 id / 名称推断类型：通用 OpenAI 兼容上游的 `/v1/models` 只有 `id / object / created / owned_by`，
+ * 不带模态字段，只能按模型族关键字兜底（如 seedance / kling / sora / veo / vidu / wan t2v → 视频生成）。
+ * 仅在条目没有显式类型信息时使用。
+ */
+export function inferModelTypeFromId(raw: string): InferredModelType | undefined {
+  const id = raw.trim().toLowerCase();
+  if (!id) {
+    return undefined;
+  }
+  // 语音识别 / 语音合成 / 音乐
+  if (/whisper|speech[\s_-]*recognition|\basr\b|transcri|paraformer|sensevoice|fireredasr|tele-?speech/.test(id)) {
+    return { modality: "asr", input_types: ["audio"], output_types: ["text"] };
+  }
+  if (/\btts\b|text[\s_-]*to[\s_-]*speech|cosyvoice|fish[\s_-]*speech|chattts|speech[\s_-]*synth|voice[\s_-]*design|audio[\s_-]*speech|gpt-4o-mini-tts|minimax.*speech|hunyuan.*speech/.test(id)) {
+    return { modality: "tts", input_types: ["text"], output_types: ["audio"] };
+  }
+  if (/music|suno|udio|mureka|lyria/.test(id)) {
+    return { modality: "music_generation", input_types: ["text"], output_types: ["audio"] };
+  }
+  // 嵌入 / OCR / 翻译 / 决策
+  if (/embed|bge-|m3e|gte-|text-embedding/.test(id)) {
+    return { modality: "embedding", input_types: ["text"], output_types: ["text"] };
+  }
+  if (/\bocr\b|ocr-|mistral-ocr|paddleocr/.test(id)) {
+    return { modality: "ocr", input_types: ["image"], output_types: ["text"] };
+  }
+  if (/translat|deepl/.test(id)) {
+    return { modality: "translation", input_types: ["text"], output_types: ["text"] };
+  }
+  if (/decision|system[\s_-]*one|\bjev\b/.test(id)) {
+    return { modality: "decision", input_types: ["text"], output_types: ["text"] };
+  }
+  // 视频生成
+  if (/video|t2v|i2v|img2vid|text2video|image2video|seedance|kling|sora|veo|hailuo|cogvideo|vidu|pixverse|runway|luma|pika|jimeng/.test(id)) {
+    return { modality: "video_generation", input_types: ["text"], output_types: ["video"] };
+  }
+  // 图片生成
+  if (/image|flux|kolors|sdxl|stable-diffusion|sd3|dall-?e|gpt-image|seedream|imagen|midjourney|\bmj\b|recraft|ideogram|z-image|nano-banana|cogview|kandinsky|text2image|\bt2i\b|img2img|\bi2i\b/.test(id)) {
+    return { modality: "image_generation", input_types: ["text"], output_types: ["image"] };
+  }
+  return undefined;
+}
+
 /** 从上游模型条目中提取类型信息（可能缺失）。 */
 function extractModelType(item: Record<string, unknown>): {
   modality?: Modality;
@@ -234,6 +278,14 @@ function extractModelType(item: Record<string, unknown>): {
   }
   if (input_types || output_types) {
     modality = modalityFromTypes(input_types ?? [], output_types ?? [], label || "");
+  }
+
+  if (!modality && !input_types && !output_types) {
+    // 上游没有提供任何类型字段（通用 OpenAI 兼容 /v1/models 只有 id / owned_by）：按模型 id / 名称兜底推断
+    const fallback = inferModelTypeFromId(nonEmptyString(item.id) ?? nonEmptyString(item.name) ?? "");
+    if (fallback) {
+      return { ...fallback };
+    }
   }
 
   if (!label && !input_types && !output_types) {
