@@ -1,4 +1,4 @@
-import { findModel, findUpstream, loadGatewayConfig, pickAvailableCredential, resolvePublicModelAlias, resolveTaskModelNames, selectRoute } from "../config";
+import { findModel, findUpstream, loadGatewayConfig, pickAvailableCredential, resolvePublicModelAlias, resolveTaskModelNames, selectRoute, selectRouteForResolved } from "../config";
 import { loadSiteSettings } from "../admin/store";
 import { resolveModelVersionFallbackMode } from "../utils/model-version";
 import { conflict, invalidRequest, notFound, permissionDenied, providerUnavailable } from "../http/errors";
@@ -15,6 +15,7 @@ import { optionalHttpsUrl, readJsonObject, requireObject, requireString } from "
 import { taskRawModelName } from "../utils/model-name";
 import { userEnabledModelAllows } from "../utils/model-access";
 import { processTask } from "../tasks/processor";
+import { resolveStoreOutput } from "../tasks/store-output";
 
 const DEFAULT_STORAGE_TTL_SECONDS = 24 * 60 * 60;
 
@@ -41,13 +42,16 @@ export async function handleCreateTask(request: Request, env: Env, auth: AuthCon
   const input = requireObject(body.input, "input");
   const callbackUrl = optionalHttpsUrl(body.callback_url, "callback_url");
   const metadata = body.metadata === undefined ? undefined : requireObject(body.metadata, "metadata");
-  const storeOutput = body.store_output === true;
-  const storageTtlSeconds = normalizeStorageTtl(body.storage_ttl_seconds);
-  const idempotencyKey = request.headers.get("Idempotency-Key") || undefined;
-
   if (body.store_output !== undefined && typeof body.store_output !== "boolean") {
     throw invalidRequest("store_output must be a boolean", "store_output");
   }
+  // 优先级：请求显式 store_output > API Key 转存设置 > 默认转存
+  const storeOutput = resolveStoreOutput(
+    typeof body.store_output === "boolean" ? body.store_output : undefined,
+    auth
+  );
+  const storageTtlSeconds = normalizeStorageTtl(body.storage_ttl_seconds);
+  const idempotencyKey = request.headers.get("Idempotency-Key") || undefined;
 
   const result = await createTask(env, auth, requestId, {
     type,
@@ -74,7 +78,8 @@ export async function createTask(
   const input = params.input;
   const callbackUrl = params.callbackUrl;
   const metadata = params.metadata;
-  const storeOutput = params.storeOutput === true;
+  // 优先级：调用方显式 storeOutput > API Key 转存设置 > 默认转存
+  const storeOutput = resolveStoreOutput(params.storeOutput, auth);
   const storageTtlSeconds = normalizeStorageTtl(params.storageTtlSeconds);
   const idempotencyKey = params.idempotencyKey;
   const now = new Date().toISOString();
@@ -114,7 +119,7 @@ export async function createTask(
   if (!modelCfg) {
     throw invalidRequest(`Unknown model: ${requestedModelName}`, "model", "model_not_found");
   }
-  const route = selectRoute(modelCfg, false);
+  const route = selectRouteForResolved(modelCfg, resolved, false);
   if (!route) {
     throw providerUnavailable(`No active provider route for model: ${requestedModelName}`);
   }

@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS api_keys (
   key_prefix         TEXT NOT NULL DEFAULT '',
   allowed_models     TEXT,
   allowed_modalities TEXT,   -- 0009
+  store_output       INTEGER NOT NULL DEFAULT 1,   -- 0013 API Key 级默认转存设置（1=转存，0=不转存）
   status             TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','disabled','expired')),
   expires_at         TEXT,
   last_used_at       TEXT,
@@ -257,3 +258,17 @@ CREATE TABLE IF NOT EXISTS model_latency_rollups (
   computed_at  TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_latency_rollups_computed ON model_latency_rollups(computed_at);  -- 0012
+
+-- ============================================================
+-- api_keys.store_output —— API Key 级默认转存设置（0013）
+-- 1 = 转存（默认），0 = 不转存；仅作为未显式指定时的最低优先级兜底。
+-- ============================================================
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_name = 'api_keys' AND column_name = 'store_output'
+  ) THEN
+    ALTER TABLE api_keys ADD COLUMN store_output INTEGER NOT NULL DEFAULT 1;
+  END IF;
+END $$;

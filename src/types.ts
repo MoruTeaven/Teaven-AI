@@ -39,6 +39,11 @@ export interface AuthContext {
   allowed_models?: string[];
   /** 用户自主启用的模型白名单；未设置表示不限制，空数组表示全部弃用 */
   enabled_models?: string[];
+  /**
+   * API Key 级默认转存设置：请求未显式指定 store_output 时的最低优先级兜底。
+   * true（默认）表示转存上游输出到平台存储，false 表示直接返回上游链接。
+   */
+  store_output?: boolean;
 }
 
 /**

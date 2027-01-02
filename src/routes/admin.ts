@@ -61,7 +61,6 @@ import { MODEL_MODALITIES } from "../types";
 import { MODALITY_LABELS, MEDIA_TYPE_LABELS, normalizeModality } from "../utils/modality";
 import { readJsonObject, requireString } from "../utils/request";
 import { createId } from "../utils/ids";
-import { rawModelName } from "../utils/model-name";
 import { isModelListKind, normalizeModelListKinds, resolveModelListKinds } from "../utils/model-list";
 import {
   isModelVersionFallbackMode,
@@ -630,7 +629,8 @@ async function handleFetchUpstreamModels(upstreamId: string, env: Env, requestId
       supported: true,
       upstream_id: upstream.id,
       models: models.map((model) => {
-        const alias = rawModelName(upstream.id, model.id) || model.id;
+        // 默认别名就是上游模型名本身，不占用「上游标识符/模型名」格式（该格式仅用于直连调用）
+        const alias = model.id;
         const meta = providerModelMeta(model);
         const synced = resolveUpstreamSyncedFields(model);
         return {
@@ -663,7 +663,7 @@ async function handleFetchUpstreamModels(upstreamId: string, env: Env, requestId
 
 /**
  * 批量添加拉取到的模型（管理后台勾选后一键添加）。
- * alias 缺省时使用 上游唯一标识符/上游模型名；同别名重复添加视为替换。
+ * alias 缺省时使用上游模型名本身（不占用 上游标识符/模型名 格式）；同别名重复添加视为替换。
  */
 async function handleBatchAddUpstreamModels(
   upstreamId: string,
@@ -689,8 +689,8 @@ async function handleBatchAddUpstreamModels(
     }
     const input = item as Record<string, unknown>;
     const providerModel = requireString(input.id, "models[].id");
-    // 裸模型默认命名：上游唯一标识符/上游模型名
-    const alias = requireString(input.alias || rawModelName(upstreamId, providerModel), "models[].alias");
+    // 裸模型默认别名：上游模型名本身；直连调用名 上游标识符/模型名 由路由推导
+    const alias = requireString(input.alias || providerModel, "models[].alias");
     const typeInfo = resolveUpstreamModelType(input);
     const synced = resolveUpstreamSyncedFields(input);
 
@@ -1224,6 +1224,9 @@ async function handleUpdateAdminApiKey(apiKeyId: string, request: Request, env: 
   if (body.expires_at !== undefined) {
     apiKey.expires_at = optionalBodyString(body.expires_at, "expires_at") || null;
   }
+  if (body.store_output !== undefined) {
+    apiKey.store_output = normalizeApiKeyStoreOutput(body.store_output);
+  }
   apiKey.updated_at = new Date().toISOString();
   await saveAdminApiKey(env, apiKey);
 
@@ -1710,6 +1713,7 @@ function publicApiKey(apiKey: AdminApiKey): Record<string, unknown> {
     name: apiKey.name,
     key_prefix: apiKey.key_prefix,
     allowed_models: apiKey.allowed_models || [],
+    store_output: apiKey.store_output !== false,
     status: apiKey.status,
     expires_at: apiKey.expires_at || null,
     created_at: apiKey.created_at,
@@ -1789,9 +1793,9 @@ function normalizeModelInput(value: unknown): AdminModelMutation {
   const input = value as Record<string, unknown>;
   const upstream_id = requireString(input.upstream_id, "upstream_id");
   const provider_model = requireString(input.provider_model, "provider_model");
-  // 裸模型默认命名：上游唯一标识符/上游模型名；留空时自动生成
+  // 裸模型默认别名：上游模型名本身；留空时自动生成（不占用 上游标识符/模型名 格式）
   const alias = requireString(
-    typeof input.alias === "string" && input.alias.trim() ? input.alias : rawModelName(upstream_id, provider_model),
+    typeof input.alias === "string" && input.alias.trim() ? input.alias : provider_model,
     "alias"
   );
   const rawModality = requireString(input.modality, "modality");
@@ -2381,6 +2385,13 @@ function normalizeAllowedModels(value: unknown): string[] | undefined {
     return item.trim();
   });
   return models.length > 0 ? models : undefined;
+}
+
+function normalizeApiKeyStoreOutput(value: unknown): boolean {
+  if (typeof value !== "boolean") {
+    throw invalidRequest("store_output 必须是布尔值", "store_output");
+  }
+  return value;
 }
 
 function optionalBodyString(value: unknown, name: string): string | undefined {
@@ -3526,7 +3537,7 @@ const ADMIN_APP_HTML = `<!doctype html>
           <button class="secondary compact" type="button" data-modal-close>关闭</button>
         </div>
         <div class="form-grid modal-form">
-          <label>模型别名<input id="model-alias" placeholder="留空自动生成：上游标识符/模型名"></label>
+          <label>模型别名<input id="model-alias" placeholder="留空默认使用上游模型名"></label>
           <label>上游模型名<input id="route-provider-model" placeholder="gpt-4o-mini"></label>
           <label>模态<select id="model-modality">${MODALITY_OPTIONS_HTML}</select></label>
           <label>模型类型<select id="model-type"><option value="ai">AI 模型</option><option value="traditional">传统模型</option></select></label>
@@ -3587,7 +3598,7 @@ const ADMIN_APP_HTML = `<!doctype html>
           <div>
             <div class="eyebrow">模型分组</div>
             <h3 id="model-group-modal-title">添加分组</h3>
-            <p class="subtitle">只有分组对外可见；成员为内部裸模型（上游标识符/模型名）。组别名不可与现有模型别名冲突，成员必须为同一模态。</p>
+            <p class="subtitle">只有分组对外可见；成员为内部裸模型（模型别名）。组别名不可与现有模型别名冲突，成员必须为同一模态。</p>
           </div>
           <button class="secondary compact" type="button" data-modal-close>关闭</button>
         </div>
@@ -4104,6 +4115,7 @@ const ADMIN_APP_HTML = `<!doctype html>
             '<div class="entity-meta">' +
               '<div class="entity-row"><span>用户</span><code>' + esc(key.user_id) + '</code></div>' +
               '<div class="entity-row"><span>模型权限</span><div>' + esc((key.allowed_models || []).join(', ') || '全部') + '</div></div>' +
+              '<div class="entity-row"><span>输出转存</span><div>' + (key.store_output === false ? '不转存（直返上游链接）' : '转存到平台') + '</div></div>' +
             '</div>' +
             '<div class="actions entity-actions"><button type="button" class="secondary compact" data-key-view="' + esc(key.id) + '">查看密钥</button><button type="button" class="secondary compact" data-key-toggle="' + esc(key.id) + '">' + (key.status === 'active' ? '禁用' : '启用') + '</button></div>' +
           '</article>';

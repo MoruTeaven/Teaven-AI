@@ -1,4 +1,4 @@
-import { findModel, findUpstream, loadGatewayConfig, pickAvailableCredential, resolvePublicModelAlias, resolveTaskModelNames, selectRoute } from "../config";
+import { findModel, findUpstream, loadGatewayConfig, pickAvailableCredential, resolvePublicModelAlias, resolveTaskModelNames, selectRoute, selectRouteForResolved } from "../config";
 import { invalidRequest, permissionDenied, providerUnavailable } from "../http/errors";
 import { createProviderRegistry, resolveProviderCredential } from "../providers/registry";
 import { loadSiteSettings, recordChatUsage } from "../admin/store";
@@ -16,6 +16,7 @@ import { resolveImageSize } from "../utils/image-size";
 import { applyWatermarkConfig } from "../utils/image-watermark";
 import { userEnabledModelAllows } from "../utils/model-access";
 import { resolveModelVersionFallbackMode } from "../utils/model-version";
+import { resolveStoreOutput } from "../tasks/store-output";
 
 interface UpstreamCallResult {
   response: Response;
@@ -66,7 +67,11 @@ export async function handleAsyncImageGenerations(
     throw invalidRequest("store_output must be a boolean", "store_output");
   }
 
-  const storeOutput = body.store_output === true;
+  // 优先级：请求显式 store_output > API Key 转存设置 > 默认转存
+  const storeOutput = resolveStoreOutput(
+    typeof body.store_output === "boolean" ? body.store_output : undefined,
+    auth
+  );
   const storageTtlSeconds = normalizeStorageTtl(body.storage_ttl_seconds);
   const callbackUrl = optionalHttpsUrl(body.callback_url, "callback_url");
 
@@ -152,7 +157,7 @@ export async function handleAsyncImageGenerations(
     specKey = resolveImageSpecKey(body);
   }
 
-  const route = selectRoute(model, false);
+  const route = selectRouteForResolved(model, resolved, false);
   if (!route) {
     throw providerUnavailable(`No active provider route for model: ${requestedModelName}`);
   }

@@ -638,7 +638,7 @@ CF 部署已改为手动触发（`.github/workflows/deploy.yml` 的 `workflow_di
 5. 网关创建本地异步任务记录并返回 `202 Accepted` 和 `task_id` 给用户。
 6. 用户可通过 `GET /v1/tasks/{task_id}` 查询任务状态。
 7. 后台通过异步队列对已发送到上游的任务进行轮询，获取最终结果。
-8. `store_output` 默认为 `false`，成功后直接返回上游 URL；只有显式传 `store_output: true` 时才会等待下载并转存到 R2。
+8. `store_output` 未显式传入时按 API Key 的转存设置执行（默认转存，下载并转存到 R2 后返回平台链接）；Key 设置为不转存时直接返回上游 URL，省去转存耗时；请求显式传入的 `store_output` 优先级最高。
 
 ### 配置示例
 
@@ -834,7 +834,7 @@ curl -X POST http://localhost:3010/v1/async/images/generations \
   }'
 ```
 
-返回 `202` 和平台 `task_id`，之后用 `GET /v1/tasks/{task_id}` 查询；任务成功时 `output` 里是上游图片 URL（`store_output: true` 时转存到 R2）。
+返回 `202` 和平台 `task_id`，之后用 `GET /v1/tasks/{task_id}` 查询；任务成功时 `output` 里是上游图片 URL 或平台链接（是否转存由请求显式 `store_output`、API Key 转存设置依次决定）。
 
 ### 参数映射
 

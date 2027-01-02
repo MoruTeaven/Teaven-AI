@@ -338,7 +338,7 @@ POST /v1/tasks
 | `type` | string | 必填 | 任务类型，例如 `image.generation`。 |
 | `model` | string | 必填 | 对外模型名。 |
 | `input` | object | 必填 | 标准化任务输入。 |
-| `store_output` | boolean | `false` | 是否把上游输出文件转存到平台 R2。 |
+| `store_output` | boolean | 按 API Key 设置（Key 默认 `true`） | 是否把上游输出文件转存到平台 R2。显式传入时以此为准；未传时按 API Key 的转存设置兜底。 |
 | `storage_ttl_seconds` | integer | `86400` | 平台文件存储时长，仅在发生 R2 存储时生效，最大 86400 秒。 |
 | `callback_url` | string | 可选 | 任务完成后的用户 webhook。 |
 | `metadata` | object | 可选 | 用户自定义元数据。 |
@@ -364,8 +364,10 @@ POST /v1/tasks
 
 文件转存规则：
 
-- `store_output` 默认为 `false`，上游返回可访问 URL 时，平台直接返回上游 URL，不写入 R2。
-- `store_output` 为 `true` 时，平台下载或接收上游文件，写入 R2，再返回平台受控 URL。
+- 转存优先级（从高到低）：请求显式传入的 `store_output` > 其它会强制转存的参数或输出形态 > API Key 上的转存设置 > 默认值 `true`。
+- API Key 的转存设置（`store_output`）默认 `true`（转存）：新建或编辑 Key 时可通过复选框选择是否转存。
+- 生效结果为 `true` 时，平台下载或接收上游文件，写入 R2，再返回平台受控 URL。
+- 生效结果为 `false` 时，上游返回可访问 URL 时平台直接返回上游 URL，不写入 R2，省去转存耗时。
 - 上游只返回 base64 或二进制内容时，无论 `store_output` 是否为 `true`，平台都必须强制写入 R2。
 - `storage_ttl_seconds` 只控制平台 R2 文件的保留时长，默认 86400 秒，最大 86400 秒。
 - 如果未发生 R2 存储，`storage_ttl_seconds` 不生效，平台不承诺上游 URL 的可用时长。
@@ -475,7 +477,7 @@ Webhook body 与任务查询响应保持一致。平台需要对 webhook 投递�
 - 如果上游是原生异步，平台任务和上游任务建立映射。
 - 如果上游是同步接口，平台也不能直接把结果作为创建任务响应返回，而是在后台执行后更新任务。
 - 如果上游需要上传文件，平台先把用户文件保存到 R2，再由 Adapter 转换为上游需要的上传方式。
-- 如果上游返回文件 URL，默认直接返回上游 URL；只有 `store_output` 为 `true` 时才转存到 R2。
+- 如果上游返回文件 URL，是否转存到 R2 取决于：请求显式 `store_output` > API Key 的转存设置 > 默认转存；结果为 `false` 时直接返回上游 URL。
 - 如果上游返回 base64 或二进制文件，平台强制转存到 R2，再返回平台受控 URL。
 - 如果上游支持 webhook，平台可以接收上游回调，但仍要通过平台任务查询接口和用户 webhook 对外通知。
 - 如果上游只支持轮询，平台由后台任务按 `pollPolicy` 查询并更新状态。
@@ -811,6 +813,7 @@ Remote Plugin 必须遵循同一输入输出协议，并由平台做超时、重
 | key_prefix | 展示和排障用前缀。 |
 | scopes | 权限范围。 |
 | allowed_models | 允许模型列表。 |
+| store_output | 默认转存设置：`true`（默认）把图片、视频等上游输出转存到平台存储；`false` 直接返回上游链接。仅作请求未显式指定时的最低优先级兜底。 |
 | rate_limit | 限流配置。 |
 | status | active、disabled、expired。 |
 | expires_at | 过期时间。 |
@@ -945,7 +948,7 @@ Remote Plugin 必须遵循同一输入输出协议，并由平台做超时、重
 | status | queued、running、succeeded、failed、canceled、expired。 |
 | input | 标准化输入 JSON。 |
 | output | 标准化输出 JSON。 |
-| store_output | 是否转存输出文件。 |
+| store_output | 是否转存输出文件；任务创建时按「请求显式参数 > API Key 设置 > 默认转存」解析并落库。 |
 | storage_ttl_seconds | 文件存储时长，默认 86400，最大 86400。 |
 | output_expires_at | 平台托管文件的过期时间。 |
 | callback_url | 回调地址。 |

@@ -68,6 +68,11 @@ export interface AdminApiKey {
   encrypted_key?: string;
   encrypted_key_iv?: string;
   allowed_models?: string[];
+  /**
+   * API Key 级默认转存设置：控制图片、视频等任务输出是否默认转存到平台存储。
+   * 默认 true（转存）；false 表示直接返回上游链接。仅作为请求未显式指定时的兜底。
+   */
+  store_output: boolean;
   status: "active" | "disabled" | "expired";
   expires_at?: string | null;
   created_at: string;
@@ -379,7 +384,8 @@ export async function listAdminApiKeys(env: Env): Promise<AdminApiKey[]> {
     }
   }
 
-  return listStoredObjects<AdminApiKey>(env, API_KEY_PREFIX, MEMORY.apiKeys, isAdminApiKey);
+  const stored = await listStoredObjects<AdminApiKey>(env, API_KEY_PREFIX, MEMORY.apiKeys, isAdminApiKey);
+  return stored.map(withApiKeyDefaults);
 }
 
 export async function getAdminApiKey(env: Env, apiKeyId: string): Promise<AdminApiKey | undefined> {
@@ -394,12 +400,13 @@ export async function getAdminApiKey(env: Env, apiKeyId: string): Promise<AdminA
     }
   }
 
-  return getStoredObject<AdminApiKey>(env, `${API_KEY_PREFIX}${apiKeyId}`, MEMORY.apiKeys, apiKeyId, isAdminApiKey);
+  const stored = await getStoredObject<AdminApiKey>(env, `${API_KEY_PREFIX}${apiKeyId}`, MEMORY.apiKeys, apiKeyId, isAdminApiKey);
+  return stored ? withApiKeyDefaults(stored) : undefined;
 }
 
 export async function createAdminApiKey(
   env: Env,
-  input: Pick<AdminApiKey, "organization_id" | "user_id" | "name"> & Partial<Pick<AdminApiKey, "allowed_models" | "expires_at">>
+  input: Pick<AdminApiKey, "organization_id" | "user_id" | "name"> & Partial<Pick<AdminApiKey, "allowed_models" | "expires_at" | "store_output">>
 ): Promise<CreatedAdminApiKey> {
   const now = new Date().toISOString();
   const token = createApiToken();
@@ -414,6 +421,7 @@ export async function createAdminApiKey(
     encrypted_key: encrypted.ciphertext,
     encrypted_key_iv: encrypted.iv,
     allowed_models: input.allowed_models,
+    store_output: input.store_output !== false,
     status: "active",
     expires_at: input.expires_at || null,
     created_at: now,
@@ -468,13 +476,9 @@ export async function findAdminApiKeyByToken(env: Env, token: string): Promise<A
 export async function saveAdminApiKey(env: Env, apiKey: AdminApiKey): Promise<void> {
   if (env.DB) {
     try {
-      await insertAdminApiKey(env.DB, apiKey, true);
+      await insertAdminApiKeyCompat(env.DB, apiKey);
       return;
     } catch (error) {
-      if (isMissingD1ColumnError(error, "encrypted_key") || isMissingD1ColumnError(error, "encrypted_key_iv")) {
-        await insertAdminApiKey(env.DB, apiKey, false);
-        return;
-      }
       if (!isMissingD1TableError(error, "api_keys")) {
         throw error;
       }
@@ -496,10 +500,42 @@ export async function saveAdminApiKey(env: Env, apiKey: AdminApiKey): Promise<vo
   }
 }
 
-async function insertAdminApiKey(db: D1Database, apiKey: AdminApiKey, includeEncryptedFields: boolean): Promise<void> {
+/**
+ * 兼容旧库：encrypted_key / encrypted_key_iv / store_output 列可能尚未迁移，
+ * 缺列时逐列降级重试（与旧版 encrypted_key 的降级策略保持一致）。
+ */
+async function insertAdminApiKeyCompat(db: D1Database, apiKey: AdminApiKey): Promise<void> {
+  let includeEncryptedFields = true;
+  let includeStoreOutput = true;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      await insertAdminApiKey(db, apiKey, includeEncryptedFields, includeStoreOutput);
+      return;
+    } catch (error) {
+      const missingEncrypted = includeEncryptedFields
+        && (isMissingD1ColumnError(error, "encrypted_key") || isMissingD1ColumnError(error, "encrypted_key_iv"));
+      const missingStoreOutput = includeStoreOutput && isMissingD1ColumnError(error, "store_output");
+      if (!missingEncrypted && !missingStoreOutput) {
+        throw error;
+      }
+      if (missingEncrypted) {
+        includeEncryptedFields = false;
+      }
+      if (missingStoreOutput) {
+        includeStoreOutput = false;
+      }
+    }
+  }
+  await insertAdminApiKey(db, apiKey, includeEncryptedFields, includeStoreOutput);
+}
+
+async function insertAdminApiKey(db: D1Database, apiKey: AdminApiKey, includeEncryptedFields: boolean, includeStoreOutput: boolean): Promise<void> {
   const encryptedColumns = includeEncryptedFields ? ",\n        encrypted_key,\n        encrypted_key_iv" : "";
   const encryptedPlaceholders = includeEncryptedFields ? ", ?, ?" : "";
   const encryptedUpdates = includeEncryptedFields ? ",\n        encrypted_key = excluded.encrypted_key,\n        encrypted_key_iv = excluded.encrypted_key_iv" : "";
+  const storeOutputColumn = includeStoreOutput ? ",\n        store_output" : "";
+  const storeOutputPlaceholder = includeStoreOutput ? ", ?" : "";
+  const storeOutputUpdate = includeStoreOutput ? ",\n        store_output = excluded.store_output" : "";
   const bindValues = [
     apiKey.id,
     apiKey.organization_id,
@@ -509,6 +545,7 @@ async function insertAdminApiKey(db: D1Database, apiKey: AdminApiKey, includeEnc
     apiKey.key_prefix,
     ...(includeEncryptedFields ? [apiKey.encrypted_key || null, apiKey.encrypted_key_iv || null] : []),
     apiKey.allowed_models ? JSON.stringify(apiKey.allowed_models) : null,
+    ...(includeStoreOutput ? [apiKey.store_output !== false ? 1 : 0] : []),
     apiKey.status,
     apiKey.expires_at || null,
     apiKey.last_used_at || null,
@@ -524,20 +561,20 @@ async function insertAdminApiKey(db: D1Database, apiKey: AdminApiKey, includeEnc
       name,
       key_hash,
       key_prefix${encryptedColumns},
-      allowed_models,
+      allowed_models${storeOutputColumn},
       status,
       expires_at,
       last_used_at,
       created_at,
       updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?${encryptedPlaceholders}, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?${encryptedPlaceholders}, ?${storeOutputPlaceholder}, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       organization_id = excluded.organization_id,
       user_id = excluded.user_id,
       name = excluded.name,
       key_hash = excluded.key_hash,
       key_prefix = excluded.key_prefix${encryptedUpdates},
-      allowed_models = excluded.allowed_models,
+      allowed_models = excluded.allowed_models${storeOutputUpdate},
       status = excluded.status,
       expires_at = excluded.expires_at,
       last_used_at = excluded.last_used_at,
@@ -972,12 +1009,18 @@ function adminApiKeyFromRow(row: D1Row): AdminApiKey {
     encrypted_key: optionalString(row.encrypted_key),
     encrypted_key_iv: optionalString(row.encrypted_key_iv),
     allowed_models: parseStringArray(row.allowed_models),
+    store_output: row.store_output !== 0 && row.store_output !== false,
     status: stringValue(row.status) as AdminApiKey["status"],
     expires_at: optionalString(row.expires_at) || null,
     created_at: stringValue(row.created_at),
     updated_at: stringValue(row.updated_at),
     last_used_at: optionalString(row.last_used_at) || null
   };
+}
+
+/** 旧版 KV / 内存里保存的密钥没有 store_output 字段，按默认值 true（转存）补齐。 */
+function withApiKeyDefaults(apiKey: AdminApiKey): AdminApiKey {
+  return apiKey.store_output === false ? apiKey : { ...apiKey, store_output: true };
 }
 
 function usageRecordFromRow(row: D1Row): UsageRecord {
@@ -1040,7 +1083,11 @@ function isMissingD1TableError(error: unknown, table: string): boolean {
 function isMissingD1ColumnError(error: unknown, column: string): boolean {
   const message = errorMessage(error);
   const normalizedColumn = column.toLowerCase();
-  return message.includes(`no such column: ${normalizedColumn}`) || message.includes(`no column named ${normalizedColumn}`);
+  return (
+    message.includes(`no such column: ${normalizedColumn}`)
+    || message.includes(`no column named ${normalizedColumn}`)
+    || (message.includes(`column "${normalizedColumn}"`) && message.includes("does not exist"))
+  );
 }
 
 function errorMessage(error: unknown): string {

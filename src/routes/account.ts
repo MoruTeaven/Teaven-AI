@@ -8,7 +8,7 @@ import {
   verifyAccountAccessToken
 } from "../auth/account";
 import { enforceSameOriginForUnsafeRequest } from "../auth/csrf";
-import { loadGatewayConfig, findModel, resolveExposedModelName, resolvePublicModelAlias, resolveTaskModelNames, selectRoute } from "../config";
+import { loadGatewayConfig, findModel, resolveExposedModelName, resolvePublicModelAlias, resolveTaskModelNames, selectRoute, selectRouteForResolved, type ResolvedModel } from "../config";
 import { conflict, invalidRequest, notFound, providerUnavailable } from "../http/errors";
 import { jsonResponse } from "../http/response";
 import {
@@ -285,12 +285,14 @@ async function handleCreateAccountApiKey(user: AdminUser, request: Request, env:
   const name = requireString(body.name || "默认密钥", "name").trim();
   const allowedModels = normalizeAllowedModels(body.allowed_models);
   const expiresAt = normalizeExpiresAt(body.expires_at);
+  const storeOutput = normalizeApiKeyStoreOutput(body.store_output);
   const created = await createAdminApiKey(env, {
     organization_id: user.organization_id,
     user_id: user.id,
     name,
     allowed_models: allowedModels,
-    expires_at: expiresAt
+    expires_at: expiresAt,
+    store_output: storeOutput
   });
 
   return jsonResponse(
@@ -329,6 +331,10 @@ async function handleUpdateAccountApiKey(
   }
   if (body.expires_at !== undefined) {
     apiKey.expires_at = normalizeExpiresAt(body.expires_at);
+  }
+  const storeOutput = normalizeApiKeyStoreOutput(body.store_output);
+  if (storeOutput !== undefined) {
+    apiKey.store_output = storeOutput;
   }
   apiKey.updated_at = new Date().toISOString();
   await saveAdminApiKey(env, apiKey);
@@ -525,7 +531,7 @@ async function handleAccountTest(user: AdminUser, request: Request, env: Env, re
     if (!isAsyncTaskModality(model.modality)) {
       throw invalidRequest(`该模态暂不支持在用户中心测试：${model.modality}`, "model");
     }
-    return handleAccountAsyncTest(user, body, modelName, modelAlias, model, env, requestId);
+    return handleAccountAsyncTest(user, body, modelName, modelAlias, model, env, requestId, resolved);
   }
 
   const mode = typeof body.mode === "string" ? body.mode : "sync";
@@ -540,7 +546,7 @@ async function handleAccountTest(user: AdminUser, request: Request, env: Env, re
     throw invalidRequest(`Model does not support stream: ${modelName}`, "mode");
   }
 
-  const route = selectRoute(model, mode === "stream");
+  const route = selectRouteForResolved(model, resolved, mode === "stream");
   if (!route) {
     throw invalidRequest(`No active provider route for model: ${modelName}`);
   }
@@ -632,9 +638,10 @@ async function handleAccountAsyncTest(
   modelAlias: string,
   model: ModelConfig,
   env: Env,
-  requestId: string
+  requestId: string,
+  resolved: ResolvedModel
 ): Promise<Response> {
-  const route = selectRoute(model, false);
+  const route = selectRouteForResolved(model, resolved, false);
   if (!route) {
     throw invalidRequest(`No active provider route for model: ${modelName}`);
   }
@@ -832,6 +839,7 @@ function publicApiKey(apiKey: AdminApiKey): Record<string, unknown> {
     name: apiKey.name,
     key_prefix: apiKey.key_prefix,
     allowed_models: apiKey.allowed_models || [],
+    store_output: apiKey.store_output !== false,
     status: apiKey.status,
     expires_at: apiKey.expires_at || null,
     created_at: apiKey.created_at,
@@ -1012,6 +1020,17 @@ function normalizeAllowedModels(value: unknown): string[] | undefined {
     return item.trim();
   });
   return models.length > 0 ? [...new Set(models)] : undefined;
+}
+
+/** API Key 转存设置：仅接受布尔值；未传返回 undefined（创建时默认转存，更新时保持原值）。 */
+function normalizeApiKeyStoreOutput(value: unknown): boolean | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value !== "boolean") {
+    throw invalidRequest("store_output 必须是布尔值", "store_output");
+  }
+  return value;
 }
 
 /**
@@ -1526,6 +1545,7 @@ function renderAccountAppHtml(env: Env): string {
     .checkbox-label input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; margin: 0; }
     .key-features { margin-top: 4px; }
     .key-features .badge { font-size: 11px; }
+    .key-hint { color: var(--muted); font-size: 11px; line-height: 1.6; margin-top: -6px; }
     .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
     .actions { display: flex; gap: 6px; flex-wrap: wrap; }
     .image-param-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; align-items: end; }
@@ -1840,7 +1860,7 @@ Content-Type: application/json</code></pre></div>
                 <tr><td><code>type</code></td><td>string</td><td>任务类型，例如 <code>image</code>、<code>video</code>。</td></tr>
                 <tr><td><code>model</code></td><td>string</td><td>模型别名，建议从“可用模型”或本页媒体模型列表选择。</td></tr>
                 <tr><td><code>input</code></td><td>object</td><td>模型输入。图片模型推荐使用下方平台标准参数；视频、文件参数仍以具体模型和 Provider 支持为准。</td></tr>
-                <tr><td><code>store_output</code></td><td>boolean</td><td>是否把结果文件转存到平台存储，默认 <code>false</code>。</td></tr>
+                <tr><td><code>store_output</code></td><td>boolean</td><td>是否把结果文件转存到平台存储。未传时按 API Key 的转存设置执行（默认转存）；显式传入时以本参数为准。</td></tr>
                 <tr><td><code>storage_ttl_seconds</code></td><td>integer</td><td>平台文件保留时间，默认且最大 <code>86400</code> 秒。</td></tr>
                 <tr><td><code>callback_url</code></td><td>string</td><td>可选，任务完成后回调地址。</td></tr>
                 <tr><td><code>metadata</code></td><td>object</td><td>可选，自定义业务元数据，会随任务记录返回。</td></tr>
@@ -1936,8 +1956,10 @@ Content-Type: application/json</code></pre></div>
         <div class="full row"><label class="checkbox-label"><input id="keyPermanent" type="checkbox" checked><span>永不过期</span></label></div>
         <div class="full row"><label class="checkbox-label"><input id="keyAllModels" type="checkbox" checked><span>不限模型</span></label></div>
         <label class="full" id="modelsLabel" style="opacity:0.45;">指定模型<select id="keyModels" name="allowed_models" multiple size="4" disabled></select></label>
-        <div class="full row key-features"><span class="badge ok">用量：不限</span><span class="badge ok" id="expiresBadge">过期：永不</span><span class="badge ok" id="modelsBadge">模型：全部</span></div>
-        <button type="submit">创建密钥</button>
+        <div class="full row"><label class="checkbox-label"><input id="keyStoreOutput" type="checkbox" checked><span>转存输出文件</span></label></div>
+        <div class="full key-hint">开启后，图片、视频等上游结果会转存到平台并返回平台链接；关闭则直接返回上游链接，省去转存耗时。请求中显式指定的存储参数仍然优先。</div>
+        <div class="full row key-features"><span class="badge ok">用量：不限</span><span class="badge ok" id="expiresBadge">过期：永不</span><span class="badge ok" id="modelsBadge">模型：全部</span><span class="badge ok" id="storeOutputBadge">转存：开启</span></div>
+        <button type="submit" id="keySubmit">创建密钥</button>
       </form>
       <div id="secretBox" class="secret"></div>
     </section>
@@ -1971,6 +1993,7 @@ Content-Type: application/json</code></pre></div>
     let actionInFlight = false;
     let profileDirty = false;
     let activeSectionId = null;
+    let editingKeyId = null;
     const $ = (selector) => document.querySelector(selector);
     const fmt = new Intl.NumberFormat('zh-CN');
     const pageTitles = { dashboard: '仪表盘', profile: '个人资料', 'api-keys': 'API Key', models: '可用模型', test: '测试体验', 'api-docs': '接口文档', usage: '用量统计', tasks: '任务管理' };
@@ -2520,7 +2543,7 @@ Content-Type: application/json</code></pre></div>
         }
       }
     function renderKeys() {
-      $('#keyList').innerHTML = state.api_keys.length ? state.api_keys.map((key) => '<article class="item"><header><div><strong>' + escapeHtml(key.name) + '</strong><div class="muted"><code>' + escapeHtml(key.key_prefix) + '...</code></div></div><span class="badge ' + escapeHtml(key.status) + '">' + escapeHtml(key.status) + '</span></header><div class="entity-meta"><div class="entity-row"><span>模型</span><span>' + escapeHtml(key.allowed_models.length ? key.allowed_models.join(', ') : '全部模型') + '</span></div><div class="entity-row"><span>过期</span><span>' + escapeHtml(key.expires_at ? formatDate(key.expires_at) : '永不过期') + '</span></div><div class="entity-row"><span>最后使用</span><span>' + escapeHtml(key.last_used_at ? formatDate(key.last_used_at) : '尚未使用') + '</span></div></div><div class="actions"><button class="compact" data-reveal-key="' + escapeHtml(key.id) + '">查看密钥</button><button class="compact" data-toggle-key="' + escapeHtml(key.id) + '">' + (key.status === 'disabled' ? '启用' : '禁用') + '</button><button class="compact danger" data-delete-key="' + escapeHtml(key.id) + '">删除</button></div><div id="reveal-' + escapeHtml(key.id) + '" class="secret" style="display:none;"></div></article>').join('') : '<div class="notice">还没有 API Key。创建第一个密钥后即可调用 /v1 接口。</div>';
+      $('#keyList').innerHTML = state.api_keys.length ? state.api_keys.map((key) => '<article class="item"><header><div><strong>' + escapeHtml(key.name) + '</strong><div class="muted"><code>' + escapeHtml(key.key_prefix) + '...</code></div></div><span class="badge ' + escapeHtml(key.status) + '">' + escapeHtml(key.status) + '</span></header><div class="entity-meta"><div class="entity-row"><span>模型</span><span>' + escapeHtml(key.allowed_models.length ? key.allowed_models.join(', ') : '全部模型') + '</span></div><div class="entity-row"><span>转存</span><span>' + (key.store_output === false ? '不转存（直返上游链接）' : '转存到平台') + '</span></div><div class="entity-row"><span>过期</span><span>' + escapeHtml(key.expires_at ? formatDate(key.expires_at) : '永不过期') + '</span></div><div class="entity-row"><span>最后使用</span><span>' + escapeHtml(key.last_used_at ? formatDate(key.last_used_at) : '尚未使用') + '</span></div></div><div class="actions"><button class="compact" data-edit-key="' + escapeHtml(key.id) + '">编辑</button><button class="compact" data-reveal-key="' + escapeHtml(key.id) + '">查看密钥</button><button class="compact" data-toggle-key="' + escapeHtml(key.id) + '">' + (key.status === 'disabled' ? '启用' : '禁用') + '</button><button class="compact danger" data-delete-key="' + escapeHtml(key.id) + '">删除</button></div><div id="reveal-' + escapeHtml(key.id) + '" class="secret" style="display:none;"></div></article>').join('') : '<div class="notice">还没有 API Key。创建第一个密钥后即可调用 /v1 接口。</div>';
     }
 
     function renderUsage() {
@@ -2741,6 +2764,9 @@ Content-Type: application/json</code></pre></div>
     }
 
     function resetKeyForm() {
+      editingKeyId = null;
+      $('#key-modal-title').textContent = '新建 API Key';
+      $('#keySubmit').textContent = '创建密钥';
       $('#keyName').value = '默认密钥';
       $('#keyPermanent').checked = true;
       $('#keyExpires').disabled = true;
@@ -2752,12 +2778,51 @@ Content-Type: application/json</code></pre></div>
       Array.from($('#keyModels').options).forEach((option) => { option.selected = false; });
       $('#modelsLabel').style.opacity = '0.45';
       $('#modelsBadge').textContent = '模型：全部';
+      $('#keyStoreOutput').checked = true;
+      $('#storeOutputBadge').textContent = '转存：开启';
       $('#secretBox').style.display = 'none';
       $('#secretBox').innerHTML = '';
     }
 
     function openKeyModal() {
       resetKeyForm();
+      keyModal.classList.add('open');
+      keyModal.setAttribute('aria-hidden', 'false');
+      document.body.classList.add('modal-open');
+      lastFocused = document.activeElement;
+      $('#keyName').focus();
+    }
+
+    function openEditKeyModal(keyId) {
+      const key = state && state.api_keys.find((item) => item.id === keyId);
+      if (!key) return;
+      resetKeyForm();
+      editingKeyId = key.id;
+      $('#key-modal-title').textContent = '编辑 API Key';
+      $('#keySubmit').textContent = '保存修改';
+      $('#keyName').value = key.name || '';
+      const permanent = !key.expires_at;
+      $('#keyPermanent').checked = permanent;
+      $('#keyExpires').disabled = permanent;
+      $('#expiresLabel').style.opacity = permanent ? '0.45' : '1';
+      if (!permanent) {
+        const date = new Date(key.expires_at);
+        if (!Number.isNaN(date.getTime())) {
+          const pad = (value) => String(value).padStart(2, '0');
+          $('#keyExpires').value = date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate()) + 'T' + pad(date.getHours()) + ':' + pad(date.getMinutes());
+        }
+      }
+      $('#expiresBadge').textContent = permanent ? '过期：永不' : '过期：已设定';
+      const allowedModels = Array.isArray(key.allowed_models) ? key.allowed_models : [];
+      const allModels = allowedModels.length === 0;
+      $('#keyAllModels').checked = allModels;
+      $('#keyModels').disabled = allModels;
+      Array.from($('#keyModels').options).forEach((option) => { option.selected = allowedModels.includes(option.value); });
+      $('#modelsLabel').style.opacity = allModels ? '0.45' : '1';
+      $('#modelsBadge').textContent = allModels ? '模型：全部' : '模型：已限定';
+      const storeOutput = key.store_output !== false;
+      $('#keyStoreOutput').checked = storeOutput;
+      $('#storeOutputBadge').textContent = storeOutput ? '转存：开启' : '转存：关闭';
       keyModal.classList.add('open');
       keyModal.setAttribute('aria-hidden', 'false');
       document.body.classList.add('modal-open');
@@ -3054,9 +3119,18 @@ Content-Type: application/json</code></pre></div>
         const allModels = $('#keyAllModels').checked;
         const allowedModels = allModels ? [] : Array.from($('#keyModels').selectedOptions).map((option) => option.value);
         const expiresAt = permanent ? null : ($('#keyExpires').value ? new Date($('#keyExpires').value).toISOString() : null);
+        const storeOutput = $('#keyStoreOutput').checked;
+        const payload = { name: $('#keyName').value, allowed_models: allowedModels, expires_at: expiresAt, store_output: storeOutput };
         $('#secretBox').style.display = 'none';
         $('#secretBox').innerHTML = '';
-        const created = await api('/account/api/api-keys', { method: 'POST', body: JSON.stringify({ name: $('#keyName').value, allowed_models: allowedModels, expires_at: expiresAt }) });
+        if (editingKeyId) {
+          await api('/account/api/api-keys/' + encodeURIComponent(editingKeyId), { method: 'PATCH', body: JSON.stringify(payload) });
+          await load();
+          closeKeyModal();
+          $('#status').textContent = 'API Key 已更新';
+          return;
+        }
+        const created = await api('/account/api/api-keys', { method: 'POST', body: JSON.stringify(payload) });
         $('#secretBox').style.display = 'block';
         $('#secretBox').innerHTML = '<strong>密钥已创建，请立即复制：</strong><p><code>' + escapeHtml(created.secret) + '</code></p><button class="compact" id="copySecret" type="button">复制</button><p class="muted">' + escapeHtml(created.warning) + '</p>';
         const copyBtn = $('#copySecret');
@@ -3070,7 +3144,7 @@ Content-Type: application/json</code></pre></div>
         });
         await load();
       } catch (error) {
-        $('#status').textContent = '创建密钥失败：' + (error.message || '未知错误');
+        $('#status').textContent = (editingKeyId ? '保存密钥失败：' : '创建密钥失败：') + (error.message || '未知错误');
       } finally {
         if (submitBtn) submitBtn.disabled = false;
       }
@@ -3090,6 +3164,10 @@ Content-Type: application/json</code></pre></div>
       if (allModels) Array.from($('#keyModels').options).forEach((option) => { option.selected = false; });
       $('#modelsLabel').style.opacity = allModels ? '0.45' : '1';
       $('#modelsBadge').textContent = allModels ? '模型：全部' : '模型：已限定';
+    });
+
+    $('#keyStoreOutput').addEventListener('change', () => {
+      $('#storeOutputBadge').textContent = $('#keyStoreOutput').checked ? '转存：开启' : '转存：关闭';
     });
 
     $('#openKeyModal').addEventListener('click', openKeyModal);
@@ -3198,6 +3276,11 @@ Content-Type: application/json</code></pre></div>
           await load();
           $('#status').textContent = key.status === 'active' ? '已禁用 API Key' : '已启用 API Key';
         });
+        return;
+      }
+      const editKey = event.target.closest('[data-edit-key]');
+      if (editKey) {
+        openEditKeyModal(editKey.dataset.editKey);
         return;
       }
       const deleteKey = event.target.closest('[data-delete-key]');

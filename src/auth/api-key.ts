@@ -8,7 +8,8 @@ export async function authenticate(request: Request, env: Env): Promise<AuthCont
   if (env.AUTH_MODE === "none") {
     return {
       organization_id: "dev_organization",
-      api_key_id: "dev_key"
+      api_key_id: "dev_key",
+      store_output: true
     };
   }
 
@@ -38,7 +39,8 @@ export async function authenticate(request: Request, env: Env): Promise<AuthCont
   if (env.DEV_API_KEY && token === env.DEV_API_KEY) {
     return {
       organization_id: "dev_organization",
-      api_key_id: "dev_key"
+      api_key_id: "dev_key",
+      store_output: true
     };
   }
 
@@ -83,6 +85,7 @@ export async function authenticate(request: Request, env: Env): Promise<AuthCont
     organization_id: managedKey.organization_id,
     api_key_id: managedKey.id,
     allowed_models: managedKey.allowed_models,
-    enabled_models: user.enabled_models
+    enabled_models: user.enabled_models,
+    store_output: managedKey.store_output !== false
   };
 }

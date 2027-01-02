@@ -131,7 +131,7 @@ Adapter 建议实现以下能力：
 
 | 上游结果 | 插件输出 | 平台处理 |
 | --- | --- | --- |
-| URL | `source: upstream_url` | 默认直接返回上游 URL。 |
+| URL | `source: upstream_url` | 按请求显式 `store_output` > API Key 转存设置 > 默认转存决定：转存时平台下载到 R2 并返回平台链接，不转存时直接返回上游 URL。 |
 | URL + 用户要求转存 | `source: upstream_url` | 平台下载到 R2。 |
 | base64 | `source: base64` | 平台强制转存到 R2。 |
 | binary | `source: binary` | 平台强制转存到 R2。 |

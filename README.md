@@ -47,7 +47,8 @@ Teaven AI Gateway 是一个多租户 AI 基础设施项目。它面向平台用�
 - 用户提交任务后获得 `task_id`。
 - 用户通过查询接口或 webhook 获取最终结果。
 - 文件仅在需要平台托管时存储到 Cloudflare R2，默认最多保存 24 小时，到期删除。
-- 任务支持 `store_output` 控制是否转存结果文件，默认不转存，任务完成后直接返回上游链接，以减少等待 R2 下载和上传的时间。
+- 任务支持 `store_output` 控制是否转存结果文件：请求未显式指定时按 API Key 的转存设置（默认转存）执行；关闭后直接返回上游链接，省去等待 R2 下载和上传的时间。请求显式传入 `store_output` 时以请求为准。
+- 转存设置属于 API Key（`store_output`，默认开启），可在用户中心新建或编辑密钥时切换；启用该字段需先执行 `migrations/0013_api_key_store_output.sql` 与 `migrations_pg/schema.sql` 的追加段。
 - 如果上游只返回 base64 或二进制内容，平台会强制转存到 R2，并按文件存储时长删除。
 
 ### OpenAI 兼容端点

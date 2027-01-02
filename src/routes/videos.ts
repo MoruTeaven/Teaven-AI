@@ -25,7 +25,8 @@ export async function handleCreateVideo(
 ): Promise<Response> {
   const contentType = request.headers.get("Content-Type") || "";
   let body: Record<string, unknown>;
-  if (contentType.toLowerCase().includes("multipart/form-data")) {
+  const isMultipart = contentType.toLowerCase().includes("multipart/form-data");
+  if (isMultipart) {
     const multipart = await readMultipartRequest(request);
     body = { ...multipart.fields };
     const reference = multipart.files.input_reference;
@@ -62,6 +63,18 @@ export async function handleCreateVideo(
     throw invalidRequest("input_reference must be a URL or data URI string", "input_reference");
   }
 
+  // 可选：显式指定是否转存输出；未指定时由 createTask 按 API Key 设置兜底。
+  let explicitStoreOutput: boolean | undefined;
+  if (body.store_output !== undefined) {
+    if (typeof body.store_output === "boolean") {
+      explicitStoreOutput = body.store_output;
+    } else if (isMultipart && (body.store_output === "true" || body.store_output === "false")) {
+      explicitStoreOutput = body.store_output === "true";
+    } else {
+      throw invalidRequest("store_output must be a boolean", "store_output");
+    }
+  }
+
   const result = await createTask(env, auth, requestId, {
     type: "video",
     model,
@@ -71,7 +84,7 @@ export async function handleCreateVideo(
       ...(body.size ? { size: body.size } : {}),
       ...(inputReference ? { input_reference: inputReference } : {})
     },
-    storeOutput: false,
+    storeOutput: explicitStoreOutput,
     idempotencyKey: request.headers.get("Idempotency-Key") || undefined
   });
 
