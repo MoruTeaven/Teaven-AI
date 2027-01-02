@@ -3300,6 +3300,21 @@ const ADMIN_APP_HTML = `<!doctype html>
         </div>
       </section>
 
+      <section id="upstream-model-detail" class="section">
+        <div class="grid">
+          <div class="card span-12">
+            <div class="card-head">
+              <div>
+                <h3 id="upstream-model-detail-title">模型详情</h3>
+                <p id="upstream-model-detail-subtitle" class="subtitle">从「上游列表」卡片的「模型详情」进入，查看该上游下的全部模型及其详情。</p>
+              </div>
+              <button id="upstream-model-detail-back" class="secondary" type="button"><i class="ri-arrow-left-line"></i>返回上游列表</button>
+            </div>
+            <div id="upstream-model-detail-content" class="stack"></div>
+          </div>
+        </div>
+      </section>
+
 
 
       <section id="model-groups" class="section">
@@ -3673,8 +3688,8 @@ const ADMIN_APP_HTML = `<!doctype html>
   </div>
   <script>
     (function () {
-      var state = { overview: null, config: null, models: [], selectedModelAlias: null, editingModelAlias: null, modelGroups: [], editingGroupAlias: null, upstreamModelsModalId: null, upstreamModels: [], upstreamModelChecked: {}, users: [], apiKeys: [], usage: null, tasks: [], taskDetailId: null };
-      var titles = { dashboard: '仪表盘', upstreams: '上游管理', 'upstream-models': '上游模型', 'model-groups': '模型组', 'aggregation-groups': '聚合组', users: '用户管理', usage: '模型用量', tasks: '任务管理', config: '配置工具', settings: '站点设置' };
+      var state = { overview: null, config: null, models: [], selectedModelAlias: null, editingModelAlias: null, modelGroups: [], editingGroupAlias: null, upstreamModelsModalId: null, upstreamModels: [], upstreamModelChecked: {}, modelDetailUpstreamId: null, users: [], apiKeys: [], usage: null, tasks: [], taskDetailId: null };
+      var titles = { dashboard: '仪表盘', upstreams: '上游管理', 'upstream-models': '上游模型', 'upstream-model-detail': '模型详情', 'model-groups': '模型组', 'aggregation-groups': '聚合组', users: '用户管理', usage: '模型用量', tasks: '任务管理', config: '配置工具', settings: '站点设置' };
       var MODALITY_LABELS = ${JSON.stringify(MODALITY_LABELS)};
       var MEDIA_TYPE_LABELS = ${JSON.stringify(MEDIA_TYPE_LABELS)};
       var CHAT_MODALITIES = ['llm', 'translation', 'ocr'];
@@ -3743,6 +3758,8 @@ const ADMIN_APP_HTML = `<!doctype html>
       ['um-upstream', 'um-modality', 'um-status'].forEach(function (id) { var el = document.getElementById(id); if (el) el.addEventListener('change', renderUpstreamModelsPage); });
       document.getElementById('um-search').addEventListener('input', renderUpstreamModelsPage);
       document.getElementById('upstream-models-table').addEventListener('click', handleModelAction);
+      document.getElementById('upstream-model-detail-content').addEventListener('click', handleModelAction);
+      document.getElementById('upstream-model-detail-back').addEventListener('click', function () { showSection('upstreams'); closeMobileNav(); });
       document.getElementById('upstream-models-upstream').addEventListener('change', function () { setUpstreamModelsTarget(this.value); });
       document.getElementById('open-user-modal').addEventListener('click', function () { resetUserForm(); openModal('user-modal', 'user-modal-title', '添加用户'); });
       document.getElementById('save-model-form').addEventListener('click', function () { runWrite(this, saveModelFromForm); });
@@ -3879,6 +3896,7 @@ const ADMIN_APP_HTML = `<!doctype html>
         renderUpstreamManagement();
         renderModels();
         renderUpstreamModelsPage();
+        renderUpstreamModelDetailPage();
         renderModelGroups();
         renderUsers();
         renderUsage();
@@ -3915,7 +3933,7 @@ const ADMIN_APP_HTML = `<!doctype html>
               '<div class="entity-row"><span>凭证</span><div>' + credentialSummaryHtml(upstream) + '</div></div>' +
               '<div class="entity-row"><span>模型</span><div><strong>' + esc(upstream.models_active + '/' + upstream.models_total) + '</strong><div>' + modelPills + '</div></div></div>' +
             '</div>' +
-            '<div class="actions entity-actions"><button type="button" class="secondary compact" data-upstream-view="' + esc(upstream.id) + '">查看</button><button type="button" class="secondary compact" data-upstream-edit="' + esc(upstream.id) + '">编辑</button><button type="button" class="danger compact" data-upstream-delete="' + esc(upstream.id) + '"' + deleteDisabled + '>删除</button></div>' +
+            '<div class="actions entity-actions"><button type="button" class="secondary compact" data-upstream-model-detail="' + esc(upstream.id) + '">模型详情</button><button type="button" class="secondary compact" data-upstream-view="' + esc(upstream.id) + '">查看</button><button type="button" class="secondary compact" data-upstream-edit="' + esc(upstream.id) + '">编辑</button><button type="button" class="danger compact" data-upstream-delete="' + esc(upstream.id) + '"' + deleteDisabled + '">删除</button></div>' +
           '</article>';
         }).join('') : '<div class="empty">暂无上游配置。</div>';
       }
@@ -4020,7 +4038,8 @@ const ADMIN_APP_HTML = `<!doctype html>
         json.textContent = JSON.stringify(model, null, 2);
       }
 
-      function renderModelDetailContent(model) {
+      function renderModelDetailContent(model, options) {
+        options = options || {};
         var providers = (state.overview && state.overview.providers) || [];
         var routeRows = (model.routes || []).length ? (model.routes || []).map(function (route) {
           var plugin = findProvider(providers, route.plugin_id);
@@ -4049,7 +4068,7 @@ const ADMIN_APP_HTML = `<!doctype html>
           '<div class="entity-row"><span>路由数</span><strong>' + esc((model.routes || []).length) + '</strong></div>' +
         '</div>' +
         '<div><h3>路由明细</h3><div class="table-wrap"><table><thead><tr><th>上游</th><th>上游模型</th><th>插件</th><th>API Key</th><th>状态</th><th>优先级</th><th>权重</th></tr></thead><tbody>' + routeRows + '</tbody></table></div></div>' +
-        '<div class="status">下方 JSON 为当前模型完整信息。</div>';
+        (options.hideJsonNote ? '' : '<div class="status">下方 JSON 为当前模型完整信息。</div>');
       }
 
       function upstreamMetaRowsHtml(model) {
@@ -5162,6 +5181,8 @@ const ADMIN_APP_HTML = `<!doctype html>
 
       async function handleUpstreamAction(event) {
         var view = event.target.closest('[data-upstream-view]'); var edit = event.target.closest('[data-upstream-edit]'); var del = event.target.closest('[data-upstream-delete]');
+        var modelDetail = event.target.closest('[data-upstream-model-detail]');
+        if (modelDetail) { openUpstreamModelDetail(modelDetail.getAttribute('data-upstream-model-detail')); return; }
         if (view) { viewUpstream(view.getAttribute('data-upstream-view')); }
         if (edit) { if (fillUpstreamEditor(edit.getAttribute('data-upstream-edit'))) openModal('upstream-modal', 'upstream-modal-title', '编辑上游'); }
         if (del && !del.disabled && confirm('确定删除上游 ' + del.getAttribute('data-upstream-delete') + '？')) { runWrite(del, async function () { await api('/admin/api/upstreams/' + encodeURIComponent(del.getAttribute('data-upstream-delete')), { method: 'DELETE' }); await loadAll(); }); }
@@ -5204,6 +5225,43 @@ const ADMIN_APP_HTML = `<!doctype html>
         var detail = document.getElementById('model-detail-content');
         if (detail && detail.scrollIntoView) detail.scrollIntoView({ block: 'center' });
         setStatus('正在查看模型：' + alias + '（模型详情见「配置工具」）', 'ok');
+      }
+      // ── 上游模型详情页（从「上游列表」卡片的「模型详情」进入）──
+      function openUpstreamModelDetail(id) {
+        state.modelDetailUpstreamId = id || null;
+        renderUpstreamModelDetailPage();
+        showSection('upstream-model-detail');
+        closeMobileNav();
+      }
+      function renderUpstreamModelDetailPage() {
+        var container = document.getElementById('upstream-model-detail-content');
+        var titleEl = document.getElementById('upstream-model-detail-title');
+        var subEl = document.getElementById('upstream-model-detail-subtitle');
+        if (!container || !titleEl || !subEl) return;
+        var id = state.modelDetailUpstreamId;
+        var upstream = id ? findOverviewUpstream(id) : null;
+        if (!upstream) {
+          titleEl.textContent = '模型详情';
+          subEl.textContent = '请从「上游列表」卡片的「模型详情」进入，查看该上游下的全部模型及其详情。';
+          container.innerHTML = '<div class="empty">' + (id ? '未找到上游：<code>' + esc(id) + '</code>' : '请从「上游列表」卡片的「模型详情」进入。') + '</div>';
+          return;
+        }
+        var name = upstream.name || upstream.id;
+        var models = upstream.models || [];
+        titleEl.textContent = '模型详情：' + name;
+        subEl.textContent = '上游 ' + name + '（' + upstream.id + '）下的全部模型，共 ' + models.length + ' 个。';
+        if (!models.length) {
+          container.innerHTML = '<div class="empty">该上游暂无模型。可到「上游模型」页面拉取或添加。</div>';
+          return;
+        }
+        container.innerHTML = models.map(function (model) {
+          var full = (state.models || []).find(function (item) { return item.alias === model.alias; });
+          return '<article class="entity-card" data-upstream-model-card="' + esc(model.alias) + '">' +
+            '<header><div class="entity-title"><strong><code>' + esc(model.alias) + '</code></strong><div class="status">上游模型 ' + esc(model.provider_model || '') + '</div></div>' +
+            '<div class="actions" style="gap:4px;"><button type="button" class="secondary compact" data-model-edit="' + esc(model.alias) + '">编辑</button><button type="button" class="danger compact" data-model-delete="' + esc(model.alias) + '">删除</button></div></header>' +
+            (full ? renderModelDetailContent(full, { hideJsonNote: true }) : '<div class="empty">未找到模型详情：<code>' + esc(model.alias) + '</code></div>') +
+          '</article>';
+        }).join('');
       }
       function toModelInput(model) { var route = model.routes && model.routes[0] ? model.routes[0] : {}; return { original_alias: model.alias, upstream_id: route.upstream_id, alias: model.alias, provider_model: route.provider_model, modality: model.modality, input_types: model.input_types || [], output_types: model.output_types || [], model_type: model.model_type || 'ai', reasoning_type: model.reasoning_type || 'standard', supports_stream: model.supports_stream, image_mode: model.image_mode || null, supported_image_sizes: model.supported_image_sizes || null, watermark: model.watermark ?? null, status: model.status, priority: route.priority, weight: route.weight, input_price: model.input_price || '', output_price: model.output_price || '', cache_price: model.cache_price || '', price_unit: model.price_unit || '', price_time_rules: model.price_time_rules || null, price_tiers: model.price_tiers || null, price_timezone: model.price_timezone || '', custom_fields: model.custom_fields || null, context_length: model.context_length ?? null, upstream_meta: model.upstream_meta || null }; }
       function fillUpstreamEditor(id) {
@@ -5542,8 +5600,11 @@ const ADMIN_APP_HTML = `<!doctype html>
       function showSection(section, options) {
         options = options || {};
         section = titles[section] ? section : 'dashboard';
+        // 模型详情页依赖具体上游；刷新或直接访问 #upstream-model-detail 时回落到上游管理
+        if (section === 'upstream-model-detail' && !state.modelDetailUpstreamId) section = 'upstreams';
         document.querySelectorAll('.section').forEach(function (el) { el.classList.toggle('active', el.id === section); });
-        document.querySelectorAll('.nav a').forEach(function (el) { el.classList.toggle('active', el.getAttribute('data-section') === section); });
+        var navSection = section === 'upstream-model-detail' ? 'upstreams' : section;
+        document.querySelectorAll('.nav a').forEach(function (el) { el.classList.toggle('active', el.getAttribute('data-section') === navSection); });
         document.getElementById('page-title').textContent = titles[section];
         var breadcrumb = document.getElementById('breadcrumb-section'); if (breadcrumb) breadcrumb.textContent = titles[section];
         var changed = activeSection !== section;
