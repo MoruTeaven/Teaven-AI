@@ -3047,6 +3047,8 @@ const ADMIN_APP_HTML = `<!doctype html>
     .stat span, label { color: var(--muted); font-size: 12px; font-weight: 500; }
     .form-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: end; }
     .form-grid label { display: grid; gap: 4px; }
+    .filter-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; align-items: end; margin-bottom: 12px; }
+    .filter-grid label { display: grid; gap: 4px; }
     .stack { display: grid; gap: 10px; }
     .status { color: var(--muted); font-size: 13px; min-height: 20px; }
     .status.ok { color: var(--ok); }
@@ -3174,7 +3176,7 @@ const ADMIN_APP_HTML = `<!doctype html>
       .toolbar { justify-content: flex-start; }
       .mobile-menu { display: inline-flex; }
       #sidebar-collapse { display: none; }
-      .stat-grid, .form-grid { grid-template-columns: 1fr; }
+      .stat-grid, .form-grid, .filter-grid { grid-template-columns: 1fr; }
       .card-head, .modal-head { display: grid; }
       .card-head button, .modal-head button { width: 100%; }
       .entity-row { grid-template-columns: 1fr; gap: 4px; }
@@ -3198,6 +3200,7 @@ const ADMIN_APP_HTML = `<!doctype html>
       <nav class="nav" id="nav">
         <a href="#dashboard" data-section="dashboard"><i class="ri-dashboard-3-line"></i><span>仪表盘</span></a>
         <a href="#upstreams" data-section="upstreams"><i class="ri-plug-line"></i><span>上游管理</span></a>
+        <a href="#upstream-models" data-section="upstream-models"><i class="ri-cube-line"></i><span>上游模型</span></a>
         <a href="#model-groups" data-section="model-groups"><i class="ri-stack-line"></i><span>模型组</span></a>
         <a href="#aggregation-groups" data-section="aggregation-groups"><i class="ri-git-merge-line"></i><span>聚合组</span></a>
         <a href="#users" data-section="users"><i class="ri-user-settings-line"></i><span>用户管理</span></a>
@@ -3247,11 +3250,41 @@ const ADMIN_APP_HTML = `<!doctype html>
             <div class="card-head">
               <div>
                 <h3>上游列表</h3>
-                <p class="subtitle">先配置上游的类型和凭证，再在上游卡片「查看」详情页里添加/编辑模型（也可「拉取模型」一键添加）。</p>
+                <p class="subtitle">先配置上游的类型和凭证，再到「上游模型」页面拉取或添加模型（上游卡片「查看」里也可维护该上游下的模型）。</p>
               </div>
               <button id="open-upstream-modal" type="button">添加上游</button>
             </div>
             <div id="upstreams-list" class="entity-grid"></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="upstream-models" class="section">
+        <div class="grid">
+          <div class="card span-12">
+            <div class="card-head">
+              <div>
+                <h3>上游模型</h3>
+                <p class="subtitle">统一查看并管理全部上游下的模型：从上游拉取、手动添加、编辑或删除都在这里进行；上游的类型与凭证请先在「上游管理」中配置。</p>
+              </div>
+              <div class="actions" style="gap: 8px;">
+                <button id="open-upstream-fetch" type="button"><i class="ri-cloud-download-line"></i>拉取模型</button>
+                <button id="open-model-add" class="secondary" type="button"><i class="ri-add-line"></i>添加模型</button>
+              </div>
+            </div>
+            <div class="filter-grid">
+              <label>上游<select id="um-upstream"><option value="">全部上游</option></select></label>
+              <label>模态<select id="um-modality"><option value="">全部模态</option>${MODALITY_OPTIONS_HTML}</select></label>
+              <label>状态<select id="um-status"><option value="">全部状态</option><option value="active">启用</option><option value="hidden">隐藏</option><option value="disabled">停用</option></select></label>
+              <label>关键词<input id="um-search" type="search" placeholder="模型别名 / 上游模型名" autocomplete="off"></label>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <colgroup><col style="width:18%"><col style="width:18%"><col style="width:14%"><col style="width:10%"><col style="width:10%"><col style="width:16%"><col style="width:14%"></colgroup>
+                <thead><tr><th>模型别名</th><th>上游模型</th><th>上游</th><th>模态</th><th>状态</th><th>价格</th><th>操作</th></tr></thead>
+                <tbody id="upstream-models-table"></tbody>
+              </table>
+            </div>
           </div>
         </div>
       </section>
@@ -3446,6 +3479,7 @@ const ADMIN_APP_HTML = `<!doctype html>
           <button class="secondary compact" type="button" data-modal-close>关闭</button>
         </div>
         <div class="modal-form">
+          <label style="display:block; margin-bottom:10px;">上游<select id="upstream-models-upstream"></select></label>
           <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:10px;">
             <button id="fetch-upstream-models-btn" type="button">从上游拉取</button>
             <button id="select-all-models-btn" class="secondary compact" type="button" disabled>全选</button>
@@ -3629,7 +3663,7 @@ const ADMIN_APP_HTML = `<!doctype html>
   <script>
     (function () {
       var state = { overview: null, config: null, models: [], selectedModelAlias: null, editingModelAlias: null, modelGroups: [], editingGroupAlias: null, upstreamModelsModalId: null, upstreamModels: [], upstreamModelChecked: {}, users: [], apiKeys: [], usage: null, tasks: [], taskDetailId: null };
-      var titles = { dashboard: '仪表盘', upstreams: '上游管理', 'model-groups': '模型组', 'aggregation-groups': '聚合组', users: '用户管理', usage: '模型用量', tasks: '任务管理', config: '配置工具', settings: '站点设置' };
+      var titles = { dashboard: '仪表盘', upstreams: '上游管理', 'upstream-models': '上游模型', 'model-groups': '模型组', 'aggregation-groups': '聚合组', users: '用户管理', usage: '模型用量', tasks: '任务管理', config: '配置工具', settings: '站点设置' };
       var MODALITY_LABELS = ${JSON.stringify(MODALITY_LABELS)};
       var MEDIA_TYPE_LABELS = ${JSON.stringify(MEDIA_TYPE_LABELS)};
       var CHAT_MODALITIES = ['llm', 'translation', 'ocr'];
@@ -3693,6 +3727,12 @@ const ADMIN_APP_HTML = `<!doctype html>
         });
       }
       document.getElementById('open-upstream-modal').addEventListener('click', function () { resetUpstreamForm(); openModal('upstream-modal', 'upstream-modal-title', '添加上游'); });
+      document.getElementById('open-upstream-fetch').addEventListener('click', function () { openUpstreamModelsModal(value('um-upstream') || null); });
+      document.getElementById('open-model-add').addEventListener('click', function () { resetModelForm(); openModal('model-modal', 'model-modal-title', '添加模型'); });
+      ['um-upstream', 'um-modality', 'um-status'].forEach(function (id) { var el = document.getElementById(id); if (el) el.addEventListener('change', renderUpstreamModelsPage); });
+      document.getElementById('um-search').addEventListener('input', renderUpstreamModelsPage);
+      document.getElementById('upstream-models-table').addEventListener('click', handleModelAction);
+      document.getElementById('upstream-models-upstream').addEventListener('change', function () { setUpstreamModelsTarget(this.value); });
       document.getElementById('open-user-modal').addEventListener('click', function () { resetUserForm(); openModal('user-modal', 'user-modal-title', '添加用户'); });
       document.getElementById('save-model-form').addEventListener('click', function () { runWrite(this, saveModelFromForm); });
       document.getElementById('model-modality').addEventListener('change', function () { toggleImageModeField(this.value); toggleImageSizesSection(this.value); toggleStreamField(this.value); applyDefaultMediaTypeChecks(this.value, value('model-image-mode')); applyDefaultPriceUnitForModality(this.value, 'model'); });
@@ -3827,6 +3867,7 @@ const ADMIN_APP_HTML = `<!doctype html>
         renderDashboard();
         renderUpstreamManagement();
         renderModels();
+        renderUpstreamModelsPage();
         renderModelGroups();
         renderUsers();
         renderUsage();
@@ -3863,7 +3904,7 @@ const ADMIN_APP_HTML = `<!doctype html>
               '<div class="entity-row"><span>凭证</span><div>' + credentialSummaryHtml(upstream) + '</div></div>' +
               '<div class="entity-row"><span>模型</span><div><strong>' + esc(upstream.models_active + '/' + upstream.models_total) + '</strong><div>' + modelPills + '</div></div></div>' +
             '</div>' +
-            '<div class="actions entity-actions"><button type="button" class="compact" data-upstream-fetch="' + esc(upstream.id) + '">拉取模型</button><button type="button" class="secondary compact" data-upstream-view="' + esc(upstream.id) + '">查看</button><button type="button" class="secondary compact" data-upstream-edit="' + esc(upstream.id) + '">编辑</button><button type="button" class="danger compact" data-upstream-delete="' + esc(upstream.id) + '"' + deleteDisabled + '>删除</button></div>' +
+            '<div class="actions entity-actions"><button type="button" class="secondary compact" data-upstream-view="' + esc(upstream.id) + '">查看</button><button type="button" class="secondary compact" data-upstream-edit="' + esc(upstream.id) + '">编辑</button><button type="button" class="danger compact" data-upstream-delete="' + esc(upstream.id) + '"' + deleteDisabled + '>删除</button></div>' +
           '</article>';
         }).join('') : '<div class="empty">暂无上游配置。</div>';
       }
@@ -3900,6 +3941,49 @@ const ADMIN_APP_HTML = `<!doctype html>
         var modelModalOpen = modelModal && modelModal.classList.contains('open');
         if (modelJson && state.models[0] && !modelJson.value.trim() && !modelModalOpen) fillModelEditor(state.models[0].alias, false);
         renderModelDetail();
+      }
+
+      // ── 上游模型页面 ──
+      function populateUpstreamFilter() {
+        var select = document.getElementById('um-upstream');
+        if (!select) return;
+        var current = select.value;
+        var upstreams = (state.overview && state.overview.upstreams) || [];
+        select.innerHTML = '<option value="">全部上游</option>' + upstreams.map(function (u) { return '<option value="' + esc(u.id) + '">' + esc(u.name || u.id) + '</option>'; }).join('');
+        select.value = upstreams.some(function (u) { return u.id === current; }) ? current : '';
+      }
+
+      function renderUpstreamModelsPage() {
+        populateUpstreamFilter();
+        var tbody = document.getElementById('upstream-models-table');
+        if (!tbody) return;
+        var upstreamId = value('um-upstream');
+        var modality = value('um-modality');
+        var status = value('um-status');
+        var keyword = value('um-search').toLowerCase();
+        var models = (state.models || []).filter(function (m) {
+          var routes = m.routes || [];
+          if (upstreamId && !routes.some(function (r) { return r.upstream_id === upstreamId; })) return false;
+          if (modality && m.modality !== modality) return false;
+          if (status && (m.status || 'active') !== status) return false;
+          if (!keyword) return true;
+          var haystack = [m.alias, m.upstream_meta && m.upstream_meta.name, routes.map(function (r) { return (r.upstream_name || r.upstream_id || '') + ' ' + (r.provider_model || ''); }).join(' ')].join(' ').toLowerCase();
+          return haystack.indexOf(keyword) !== -1;
+        });
+        tbody.innerHTML = models.length ? models.map(function (m) {
+          var routes = m.routes || [];
+          var upstreamNames = routes.map(function (r) { return r.upstream_name || r.upstream_id || '-'; }).filter(function (v, i, arr) { return arr.indexOf(v) === i; }).join(' / ');
+          var providerModels = routes.map(function (r) { return r.provider_model || '-'; }).join(' / ');
+          return '<tr>' +
+            '<td><code>' + esc(m.alias) + '</code>' + (m.upstream_meta && m.upstream_meta.name ? '<div class="muted" style="font-size:12px;">' + esc(m.upstream_meta.name) + '</div>' : '') + '</td>' +
+            '<td><code>' + esc(providerModels) + '</code></td>' +
+            '<td>' + esc(upstreamNames || '-') + '</td>' +
+            '<td>' + esc(modalityText(m.modality)) + '</td>' +
+            '<td><span class="badge ' + statusClass(m.status || 'active') + '">' + esc(statusText(m.status || 'active')) + '</span></td>' +
+            '<td>' + priceTripletText(m.input_price, m.output_price, m.cache_price, m.price_unit) + priceExtrasText(m.price_time_rules, m.price_tiers) + '</td>' +
+            '<td><div class="actions" style="gap:4px;"><button type="button" class="secondary compact" data-model-view="' + esc(m.alias) + '">查看</button><button type="button" class="secondary compact" data-model-edit="' + esc(m.alias) + '">编辑</button><button type="button" class="danger compact" data-model-delete="' + esc(m.alias) + '">删除</button></div></td>' +
+          '</tr>';
+        }).join('') : '<tr><td colspan="7" class="empty">' + ((state.models || []).length ? '没有符合筛选条件的模型。' : '暂无模型。点击「拉取模型」从上游获取，或点击「添加模型」手动创建。') + '</td></tr>';
       }
 
       function renderModelDetail() {
@@ -5061,12 +5145,11 @@ const ADMIN_APP_HTML = `<!doctype html>
         var view = event.target.closest('[data-model-view]'); var edit = event.target.closest('[data-model-edit]'); var del = event.target.closest('[data-model-delete]');
         if (view) { closeModal('upstream-view-modal'); viewModel(view.getAttribute('data-model-view')); return; }
         if (edit) { closeModal('upstream-view-modal'); if (fillModelEditor(edit.getAttribute('data-model-edit'), true)) openModal('model-modal', 'model-modal-title', '编辑模型'); }
-        if (del && confirm('确定删除模型 ' + del.getAttribute('data-model-delete') + '？')) { runWrite(del, async function () { await api('/admin/api/models/' + encodeURIComponent(del.getAttribute('data-model-delete')), { method: 'DELETE' }); await loadAll(); if (state.viewingUpstreamId) viewUpstream(state.viewingUpstreamId); }); }
+        if (del && confirm('确定删除模型 ' + del.getAttribute('data-model-delete') + '？')) { runWrite(del, async function () { await api('/admin/api/models/' + encodeURIComponent(del.getAttribute('data-model-delete')), { method: 'DELETE' }); await loadAll(); var viewModal = document.getElementById('upstream-view-modal'); if (viewModal && viewModal.classList.contains('open') && state.viewingUpstreamId) viewUpstream(state.viewingUpstreamId); }); }
       }
 
       async function handleUpstreamAction(event) {
-        var fetchBtn = event.target.closest('[data-upstream-fetch]'); var view = event.target.closest('[data-upstream-view]'); var edit = event.target.closest('[data-upstream-edit]'); var del = event.target.closest('[data-upstream-delete]');
-        if (fetchBtn) { openUpstreamModelsModal(fetchBtn.getAttribute('data-upstream-fetch')); }
+        var view = event.target.closest('[data-upstream-view]'); var edit = event.target.closest('[data-upstream-edit]'); var del = event.target.closest('[data-upstream-delete]');
         if (view) { viewUpstream(view.getAttribute('data-upstream-view')); }
         if (edit) { if (fillUpstreamEditor(edit.getAttribute('data-upstream-edit'))) openModal('upstream-modal', 'upstream-modal-title', '编辑上游'); }
         if (del && !del.disabled && confirm('确定删除上游 ' + del.getAttribute('data-upstream-delete') + '？')) { runWrite(del, async function () { await api('/admin/api/upstreams/' + encodeURIComponent(del.getAttribute('data-upstream-delete')), { method: 'DELETE' }); await loadAll(); }); }
@@ -5138,22 +5221,34 @@ const ADMIN_APP_HTML = `<!doctype html>
       function viewUpstream(id) { var upstream = findOverviewUpstream(id); if (!upstream) { setStatus('未找到上游：' + id, 'error'); return; } var raw = findConfigUpstream(id) || upstream; var name = upstream.name || upstream.id; state.viewingUpstreamId = id; document.getElementById('upstream-view-title').textContent = '查看上游：' + name; document.getElementById('upstream-view-content').innerHTML = renderUpstreamDetail(upstream, raw); document.getElementById('upstream-view-json').textContent = JSON.stringify(toUpstreamDetailJson(upstream, raw), null, 2); openModal('upstream-view-modal', 'upstream-view-title', '查看上游：' + name); }
 
       // ── 一键拉取模型 ──
-      function openUpstreamModelsModal(id) {
+      // 切换/重置拉取弹窗的目标上游：清空上次列表并作废进行中的请求
+      function setUpstreamModelsTarget(id) {
         upstreamModelsSeq++;
         state.upstreamModelsModalId = id || null;
         state.upstreamModels = [];
         state.upstreamModelChecked = {};
-        document.getElementById('upstream-models-search').value = '';
-        document.getElementById('upstream-models-modality').value = 'all';
-        var upstream = id ? findOverviewUpstream(id) : null;
-        document.getElementById('upstream-models-title').textContent = '拉取上游模型：' + (upstream ? (upstream.name || upstream.id) : '');
         document.getElementById('upstream-models-list').innerHTML = '';
         document.getElementById('upstream-models-status').textContent = '点击「从上游拉取」获取该上游可用模型（名称、标识、类型、上游价格），勾选后一键添加。';
         document.getElementById('select-all-models-btn').disabled = true;
         document.getElementById('sync-upstream-models-btn').disabled = true;
         document.getElementById('add-selected-models-btn').disabled = true;
         document.getElementById('fetch-upstream-models-btn').disabled = !id;
-        openModal('upstream-models-modal', 'upstream-models-title', '拉取上游模型：' + (upstream ? (upstream.name || upstream.id) : ''));
+        var upstream = id ? findOverviewUpstream(id) : null;
+        var title = '拉取上游模型：' + (upstream ? (upstream.name || upstream.id) : '');
+        document.getElementById('upstream-models-title').textContent = title;
+        return title;
+      }
+
+      function openUpstreamModelsModal(id) {
+        var upstreams = (state.overview && state.overview.upstreams) || [];
+        var select = document.getElementById('upstream-models-upstream');
+        select.innerHTML = upstreams.length ? upstreams.map(function (u) { return '<option value="' + esc(u.id) + '">' + esc(u.name || u.id) + '</option>'; }).join('') : '<option value="">-- 暂无上游，请先到上游管理创建 --</option>';
+        var targetId = id || (upstreams[0] && upstreams[0].id) || '';
+        select.value = targetId;
+        document.getElementById('upstream-models-search').value = '';
+        document.getElementById('upstream-models-modality').value = 'all';
+        var title = setUpstreamModelsTarget(targetId || null);
+        openModal('upstream-models-modal', 'upstream-models-title', title);
       }
 
       async function fetchUpstreamModelsList() {
