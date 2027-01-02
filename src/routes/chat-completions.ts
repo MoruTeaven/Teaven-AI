@@ -1,4 +1,4 @@
-import { findModel, findUpstream, loadGatewayConfig, pickAvailableCredential, resolveExposedModelName, resolvePublicModelAlias, selectRoute } from "../config";
+import { findModel, findUpstream, loadGatewayConfig, pickAvailableCredential, resolveExposedModelName, resolvePublicModelAlias, selectRoute, selectRouteForResolved } from "../config";
 import { invalidRequest, permissionDenied, providerUnavailable } from "../http/errors";
 import { createProviderRegistry, resolveProviderCredential } from "../providers/registry";
 import { loadSiteSettings, recordChatUsage } from "../admin/store";
@@ -66,7 +66,7 @@ export async function handleChatCompletions(
 
   const modelAverageSpeed = await getModelSpeedSnapshot(env, requestedModelName).catch(() => null);
 
-  const route = selectRoute(model, streamRequested);
+  const route = selectRouteForResolved(model, resolved, streamRequested);
   if (!route) {
     throw providerUnavailable(`No active provider route for model: ${requestedModelName}`);
   }

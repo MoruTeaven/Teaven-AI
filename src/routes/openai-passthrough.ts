@@ -4,7 +4,7 @@
  * embeddings / audio / images edits / variations 等「同步透传」类端点共用这段逻辑，
  * 各自只负责请求体校验与 adapter 方法选择。
  */
-import { findModel, findUpstream, loadGatewayConfig, pickAvailableCredential, resolveExposedModelName, resolvePublicModelAlias, selectRoute } from "../config";
+import { findModel, findUpstream, loadGatewayConfig, pickAvailableCredential, resolveExposedModelName, resolvePublicModelAlias, selectRouteForResolved } from "../config";
 import { loadSiteSettings, recordChatUsage } from "../admin/store";
 import { recordCredentialUsage } from "../admin/credentials-store";
 import { createProviderRegistry, resolveProviderCredential } from "../providers/registry";
@@ -79,7 +79,7 @@ export async function runOpenAIPassthrough(
     );
   }
 
-  const route = selectRoute(model, false);
+  const route = selectRouteForResolved(model, resolved, false);
   if (!route) {
     throw providerUnavailable(`No active provider route for model: ${requestedModelName}`);
   }

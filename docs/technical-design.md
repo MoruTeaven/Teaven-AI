@@ -218,7 +218,7 @@ GET /v1/models
 - 同时返回顶层 `input_modalities` / `output_modalities` 与 `modalities: { input, output }`（大力喜鹊等下游直接读取这两类字段判断视频 / 图片 / 决策模型），以及 `architecture` 字段，兼容 OpenRouter 等聚合网关的事实标准：`modality` 形如 `text+image->text`，`input_modalities` / `output_modalities` 与上表中的 `input_types` / `output_types` 一致。保留 `input_types` / `output_types` 是为了兼容已有调用方。
 - 每个条目返回三档计费价格：`input_price`（输入价格）、`output_price`（输出价格）、`cache_price`（缓存命中价格），三档共用计费单位 `price_unit`（`per_1m_tokens`、`per_call` 或 `per_second`，后者按秒计价，适用于视频、音频等按时长计费的模型）。裸模型、模型组、聚合组均可在管理后台分别配置，未配置的档位返回 `null`。旧版单一 `price` 作为兼容写法保留：未显式设置输入/输出价格时，两者都取旧值。
 - 另支持两种多重计费方式（仅作价格标记与展示，不参与扣费）：时间段价格 `price_time_rules`（每项含 `start`/`end` 与可选 `days`/`name`，按 `price_timezone` 的本地时间匹配，支持跨午夜，重叠时取第一条命中）与阶梯价格 `price_tiers`（每项含 `up_to` 上限与单价，按计费周期内用量落档）。两者均按字段覆盖基础价，优先级：时间段价格 > 阶梯价格 > 基础三档价格；未配置时返回 `null`。`resolveEffectivePrices`（`src/utils/model-price.ts`）可解析指定时刻与用量下的生效价格。
-- 裸模型真实名为 `上游唯一标识符/上游模型名`（`upstream_id/provider_model`），可被直接调用。
+- 裸模型真实名（对外展示与直连调用名）为 `上游标识符/上游模型名`（`upstream_id/provider_model`），可被直接调用；直连调用按路由匹配并锁定到该上游。模型别名（`alias`）默认使用上游模型名本身，不占用该格式，避免与模型组别名冲突。
 - 聚合组是透明路由入口（可聚合模型组或裸模型），响应也不返回聚合组自己的别名。
 - 用户中心「我的模型」列表遵循同一展示设置。
 
@@ -294,7 +294,7 @@ GET /v1/aggregation-groups
 - 上述端点均为**同步透传**：请求校验在路由边界完成，响应原样回传（音频二进制除外，保留上游 Content-Type/Content-Length）。
 - 所有 OpenAI 兼容响应额外携带 `actual_model` 字段，标识本次实际执行的真实裸模型名（`上游标识符/上游模型名`）。
 - 响应 `model` 与实际命中的实体一致（模型组与裸模型同等待遇）：直接调用模型组或聚合组命中模型组时返回模型组别名；直接调用裸模型或聚合组命中裸模型时返回具体模型名（`上游标识符/上游模型名`）；聚合组自身别名永不返回。
-- 公开调用接受裸模型、模型组或聚合组别名；都不存在时返回 `model_not_found`。若管理后台开启了「模型版本回退路由」，则先在同一套模型（别名除版本号外完全一致）的其它版本中按设置挑选一个再执行，规则见 §14.2。
+- 公开调用接受模型组 / 聚合组别名、裸模型直连名 `上游标识符/上游模型名`（也兼容裸模型自身别名）；都不存在时返回 `model_not_found`。若管理后台开启了「模型版本回退路由」，则先在同一套模型（别名除版本号外完全一致）的其它版本中按设置挑选一个再执行，规则见 §14.2。
 - 聚合组可聚合裸模型或模型组（不能嵌套聚合组）；模型组的成员必须是裸模型。
 - 模型按 modality 匹配：`chat/completions` 接受 `llm`/`translation`/`ocr` 模型；`embeddings` 接受 `embedding` 模型；`audio/transcriptions` 接受 `asr` 模型；`audio/translations` 接受 `asr`/`translation` 模型；`audio/speech` 接受 `tts` 模型；图片生成相关端点接受 `image_generation` 模型；`translate` 接受 `translation` 模型；`decisions`/`systemone` 接受 `decision` 模型；`ocr` 接受 `ocr` 模型；`music` 接受 `music_generation` 模型；`videos` 接受 `video_generation` 模型。
 - 视频生成 `POST /v1/videos`、`GET /v1/videos/{id}`、`GET /v1/videos/{id}/content`、`DELETE /v1/videos/{id}` 采用 OpenAI Videos / Azure OpenAI v1 契约，底层复用统一异步任务（`type: "video"`），任务状态映射为 `queued` / `in_progress` / `completed` / `failed`。

@@ -174,6 +174,61 @@ test("拉取上游模型带回元数据，添加时落库且编辑不丢失", as
   }
 });
 
+test("裸模型默认别名使用上游模型名本身，不占用 上游标识符/模型名 格式", async () => {
+  const { db, getStored } = createFakeDb();
+  const env = { ADMIN_TOKEN, DB: db, TEST_API_KEY: "test-key" } as unknown as Env;
+
+  await callOk(env, "POST", "/admin/api/upstreams", {
+    upstream: {
+      id: "up1",
+      name: "U1",
+      plugin_id: "openai-compatible",
+      base_url: "https://example.com/v1",
+      credential_id: "env:TEST_API_KEY"
+    }
+  });
+
+  // 手动新增模型：alias 留空 → 使用 provider_model
+  await callOk(env, "POST", "/admin/api/models", {
+    model: {
+      upstream_id: "up1",
+      alias: "",
+      provider_model: "gpt-4o-mini",
+      modality: "llm",
+      supports_stream: true,
+      status: "active"
+    }
+  });
+
+  // 批量添加：未带 alias → 使用上游模型名本身
+  await callOk(env, "POST", "/admin/api/upstreams/up1/models", {
+    models: [{ id: "deepseek-chat", modality: "llm" }]
+  });
+
+  // 拉取列表：默认别名同样为上游模型名本身
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({ data: [{ id: "qwen-plus" }] }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" }
+    })) as unknown as typeof fetch;
+  try {
+    const listed = await callOk(env, "GET", "/admin/api/upstreams/up1/models");
+    const fetched = (listed.models || []).find((item: any) => item.id === "qwen-plus");
+    assert.ok(fetched);
+    assert.equal(fetched.alias, "qwen-plus");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  const stored = JSON.parse(getStored() || "{}");
+  const aliases = stored.upstreams
+    .find((item: any) => item.id === "up1")
+    .models.map((item: any) => item.alias)
+    .sort();
+  assert.deepEqual(aliases, ["deepseek-chat", "gpt-4o-mini"]);
+});
+
 test("拉取上游模型带回类型，添加时按上游类型推断模态与输入/输出类型", async () => {
   const { db, getStored } = createFakeDb();
   const env = { ADMIN_TOKEN, DB: db, TEST_API_KEY: "test-key" } as unknown as Env;

@@ -269,6 +269,11 @@ export interface ResolvedModel {
    * 未发生版本回退时为 undefined。
    */
   versionFallbackAlias?: string;
+  /**
+   * 直连上游模型时锁定的上游路由（上游标识符 + 上游模型名）。
+   * 同别名可能合并多个上游的路由，直连调用必须只落到请求指定的那个上游。
+   */
+  directRoute?: { upstream_id: string; provider_model: string };
 }
 
 export interface ResolvePublicModelOptions {
@@ -334,7 +339,9 @@ function resolveMemberAliasToRaw(config: GatewayConfig, alias: string): string |
 /**
  * 公开模型解析：裸模型、模型组、聚合组都可以作为调用入口。
  *
- * - 裸模型：直接按自身 alias 执行（返回的 model 为具体模型名）。
+ * - 裸模型直连：调用名为 `上游标识符/上游模型名`（upstream_id/provider_model），
+ *   按路由匹配到对应上游模型并锁定该上游路由；也兼容直接按裸模型自身 alias 调用。
+ *   存储别名默认是上游模型名本身，不占用 `上游标识符/模型名` 格式，避免与模型组别名冲突。
  * - 模型组：在自己的裸模型成员中按权重挑选。
  * - 聚合组：在成员（裸模型或模型组）中按权重挑选；若选中模型组，再从其成员中挑选裸模型。
  *   聚合组自身的别名只作为调用入口，不出现在响应 model 中。
@@ -348,6 +355,16 @@ export function resolvePublicModelAlias(
 ): ResolvedModel | undefined {
   const group = findModelGroup(config, alias);
   if (!group) {
+    // 裸模型直连：上游标识符/上游模型名（或 上游标识符/模型别名）
+    const direct = findDirectUpstreamModel(config, alias);
+    if (direct) {
+      return {
+        requestedAlias: alias,
+        resolvedAlias: direct.model.alias,
+        directRoute: { upstream_id: direct.upstreamId, provider_model: direct.providerModel }
+      };
+    }
+
     // 裸模型可被直接调用：返回自身 alias，不做成员挑选
     if (findModel(config, alias)) {
       return { requestedAlias: alias, resolvedAlias: alias };
@@ -394,6 +411,45 @@ export function resolvePublicModelAlias(
     group,
     fallbackAlias
   };
+}
+
+/**
+ * 直连上游模型调用名解析：`上游标识符/上游模型名`（也接受 `上游标识符/模型别名`）。
+ * 只在未命中模型组时调用，因此不会与模型组别名冲突。
+ */
+function findDirectUpstreamModel(
+  config: GatewayConfig,
+  name: string
+): { model: ModelConfig; upstreamId: string; providerModel: string } | undefined {
+  for (const upstream of config.upstreams) {
+    if (upstream.status === "disabled") {
+      continue;
+    }
+    const prefix = `${upstream.id}/`;
+    if (!name.startsWith(prefix)) {
+      continue;
+    }
+    const rest = name.slice(prefix.length);
+    if (!rest) {
+      continue;
+    }
+    const entry = upstream.models.find(
+      (model) => model.status !== "disabled" && (model.provider_model === rest || model.alias === rest)
+    );
+    if (!entry) {
+      continue;
+    }
+    const model = listModels(config).find((item) =>
+      item.routes.some(
+        (route) => route.upstream_id === upstream.id && route.provider_model === entry.provider_model
+      )
+    );
+    if (!model) {
+      continue;
+    }
+    return { model, upstreamId: upstream.id, providerModel: entry.provider_model };
+  }
+  return undefined;
 }
 
 /**
@@ -580,6 +636,30 @@ export function selectRoute(model: ModelConfig, stream = false): ProviderRouteCo
 
   const priority = candidates[0].priority || 100;
   return pickWeightedRoute(candidates.filter((route) => (route.priority || 100) === priority));
+}
+
+/**
+ * 为解析结果挑选执行路由：直连上游模型时只在该上游的路由中挑选，
+ * 其余情况（模型组、聚合组、按别名调用）走原有 selectRoute。
+ */
+export function selectRouteForResolved(
+  model: ModelConfig,
+  resolved: ResolvedModel,
+  stream = false
+): ProviderRouteConfig | undefined {
+  const direct = resolved.directRoute;
+  if (direct) {
+    return selectRoute(
+      {
+        ...model,
+        routes: model.routes.filter(
+          (route) => route.upstream_id === direct.upstream_id && route.provider_model === direct.provider_model
+        )
+      },
+      stream
+    );
+  }
+  return selectRoute(model, stream);
 }
 
 function pickWeightedRoute(routes: ProviderRouteConfig[]): ProviderRouteConfig | undefined {

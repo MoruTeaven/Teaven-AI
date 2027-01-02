@@ -1,4 +1,4 @@
-import { findModel, findUpstream, loadGatewayConfig, pickAvailableCredential, resolveExposedModelName, resolvePublicModelAlias, selectRoute } from "../config";
+import { findModel, findUpstream, loadGatewayConfig, pickAvailableCredential, resolveExposedModelName, resolvePublicModelAlias, selectRoute, selectRouteForResolved } from "../config";
 import { invalidRequest, permissionDenied, providerUnavailable } from "../http/errors";
 import { createProviderRegistry, resolveProviderCredential } from "../providers/registry";
 import { loadSiteSettings, recordChatUsage } from "../admin/store";
@@ -122,7 +122,7 @@ export async function handleImageGenerations(
     specKey = resolveImageSpecKey(body);
   }
 
-  const route = selectRoute(model, false);
+  const route = selectRouteForResolved(model, resolved, false);
   if (!route) {
     throw providerUnavailable(`No active provider route for model: ${requestedModelName}`);
   }

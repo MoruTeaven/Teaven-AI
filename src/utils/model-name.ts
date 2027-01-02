@@ -1,9 +1,11 @@
 /**
  * 裸模型（真实上游模型）命名与真实调用模型名解析。
  *
- * 公开模型目录只包含分组；裸模型不以公开模型名出现，统一用
- * `上游唯一标识符/上游模型名`（upstream_id/provider_model）作为真实名，
- * 例如 `openai/gpt-4o-mini`。想用干净的模型名调用，就为它建立一个分组。
+ * 裸模型的真实名（对外 model / actual_model 展示名）与直连调用名统一为
+ * `上游标识符/上游模型名`（upstream_id/provider_model），例如 `openai/gpt-4o-mini`。
+ * 该格式只用于直连调用寻址与对外展示，不作为模型存储别名的默认格式：
+ * 模型别名默认就是上游模型名本身，避免占用 `上游标识符/模型名` 格式而与模型组别名冲突。
+ * 想用干净的模型名调用，就为它建立一个分组。
  */
 import type { AsyncTaskRecord, ProviderRouteConfig } from "../types";
 
